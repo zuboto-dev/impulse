@@ -37,7 +37,7 @@ const SITE_DIR = path.join(ROOT_DIR, "site");
 const SHOWCASE_DEMOS = [
   {
     slug: "quantum_interference",
-    sourceRel: "dist/v10_showcase/quantum_interference",
+    sourceRel: "dist/v11_showcase/quantum_interference",
     domainLabel: "Quantum Computing",
     shortTab: "Quantum",
     shortSub: "Wave Interference",
@@ -47,7 +47,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "history_year_without_summer",
-    sourceRel: "dist/v10_showcase/history_year_without_summer",
+    sourceRel: "dist/v11_showcase/history_year_without_summer",
     domainLabel: "World History",
     shortTab: "History",
     shortSub: "1816 Volcano",
@@ -57,7 +57,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "art_great_wave_secret",
-    sourceRel: "dist/v10_showcase/art_great_wave_secret",
+    sourceRel: "dist/v11_showcase/art_great_wave_secret",
     domainLabel: "Art History",
     shortTab: "Great Wave",
     shortSub: "Hokusai · 1831",
@@ -67,7 +67,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "lit_shakespeare_heartbeat",
-    sourceRel: "dist/v10_showcase/lit_shakespeare_heartbeat",
+    sourceRel: "dist/v11_showcase/lit_shakespeare_heartbeat",
     domainLabel: "Literature & Poetry",
     shortTab: "Literature",
     shortSub: "Hamlet's Meter",
@@ -77,7 +77,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "fantasy_dragon_hoard",
-    sourceRel: "dist/v10_showcase/fantasy_dragon_hoard",
+    sourceRel: "dist/v11_showcase/fantasy_dragon_hoard",
     domainLabel: "Fantasy World-Building",
     shortTab: "Fantasy",
     shortSub: "Dragon Gold",
@@ -87,7 +87,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "geo_wallace_line",
-    sourceRel: "dist/v10_showcase/geo_wallace_line",
+    sourceRel: "dist/v11_showcase/geo_wallace_line",
     domainLabel: "Physical Geography",
     shortTab: "Geography",
     shortSub: "Wallace Line",
@@ -97,7 +97,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "bio_crispr_cas9",
-    sourceRel: "dist/v15_five_domains/bio_crispr_cas9",
+    sourceRel: "dist/v11_showcase/bio_crispr_cas9",
     domainLabel: "Molecular Biology",
     shortTab: "Biology",
     shortSub: "CRISPR-Cas9",
@@ -107,7 +107,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "realty_moveout_deposit",
-    sourceRel: "dist/v15_five_domains/realty_moveout_deposit",
+    sourceRel: "dist/v11_showcase/realty_moveout_deposit",
     domainLabel: "Living & Moving",
     shortTab: "Living",
     shortSub: "Deposit Math",
@@ -117,7 +117,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "craft_knit_vs_crochet",
-    sourceRel: "dist/v15_five_domains/craft_knit_vs_crochet",
+    sourceRel: "dist/v11_showcase/craft_knit_vs_crochet",
     domainLabel: "Knitting & Crochet",
     shortTab: "Knitting",
     shortSub: "Loop Physics",
@@ -127,7 +127,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "mba_accrual_vs_cashflow",
-    sourceRel: "dist/v15_five_domains/mba_accrual_vs_cashflow",
+    sourceRel: "dist/v11_showcase/mba_accrual_vs_cashflow",
     domainLabel: "Accounting & MBA",
     shortTab: "MBA",
     shortSub: "Accrual vs Cash",
@@ -137,7 +137,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "music_ai_transcription",
-    sourceRel: "dist/v15_five_domains/music_ai_transcription",
+    sourceRel: "dist/v11_showcase/music_ai_transcription",
     domainLabel: "Music AI Transcription",
     shortTab: "Music AI",
     shortSub: "Audio to Score",
@@ -147,7 +147,7 @@ const SHOWCASE_DEMOS = [
   },
   {
     slug: "ai_kv_cache",
-    sourceRel: "dist/v141_arcade_kv",
+    sourceRel: "dist/v11_showcase/ai_kv_cache",
     domainLabel: "AI Systems / ML",
     shortTab: "AI Systems",
     shortSub: "KV-Cache",
@@ -1392,8 +1392,14 @@ function buildFaviconDataUri() {
 const STANDALONE_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Impulse"><title>Impulse</title><rect width="32" height="32" rx="6" fill="#0d0f12"/><polygon points="7.4,8.2 9.4,8.2 6.8,23.8 4.8,23.8" fill="#ffffff" opacity="0.35"/><polygon points="11.5,7.4 15.1,7.4 12.2,24.6 8.6,24.6" fill="#ffffff" opacity="0.72"/><polygon points="17.2,6.6 25.0,6.6 21.0,25.4 13.2,25.4" fill="#00d9a3"/><polygon points="20.7,6.6 25.0,6.6 23.0,16.0 18.7,16.0" fill="#ffffff"/></svg>\n`;
 
 async function generateExportPreviews(targetSiteDir) {
-  const src16 = path.join(ROOT_DIR, "dist", "v16_exports", "bio_1080p", "bio_crispr_cas9_1080p_16x9.mp4");
-  const src9 = path.join(ROOT_DIR, "dist", "v16_exports", "bio_1080p", "bio_crispr_cas9_1080p_9x16.mp4");
+  const v11Src16 = path.join(ROOT_DIR, "dist", "v11_showcase", "bio_crispr_cas9", "exports", "bio_crispr_v11_16x9.mp4");
+  const v11Src9 = path.join(ROOT_DIR, "dist", "v11_showcase", "bio_crispr_cas9", "exports", "bio_crispr_v11_9x16.mp4");
+  const src16 = fsSync.existsSync(v11Src16)
+    ? v11Src16
+    : path.join(ROOT_DIR, "dist", "v16_exports", "bio_1080p", "bio_crispr_cas9_1080p_16x9.mp4");
+  const src9 = fsSync.existsSync(v11Src9)
+    ? v11Src9
+    : path.join(ROOT_DIR, "dist", "v16_exports", "bio_1080p", "bio_crispr_cas9_1080p_9x16.mp4");
   const out = { mp4DesktopUrl: "", mp4MobileUrl: "", gifUrl: "", bytes: {} };
   if (!fsSync.existsSync(src16)) return out;
 
