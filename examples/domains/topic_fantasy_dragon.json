@@ -1,0 +1,18 @@
+{
+  "id": "fantasy_dragon_hoard",
+  "title": "The Morning After You Slay the Dragon: Fantasy World-Building Economics",
+  "domain": "Fantasy Fiction & World-Building",
+  "sourceLabel": "Speculative World-Building & Medieval Monetary Economics",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "pop_zine_brutalist",
+  "preferredLayouts": ["editorial-poster", "sankey-flow", "hero-chart", "before-after"],
+  "learnerContext": "Fantasy novel readers, D&D game masters, and aspiring fiction writers who love clever world-building twists and want to see why real-world cause-and-effect makes fictional worlds feel unforgettable.",
+  "facts": [
+    "Classic fantasy trope: the hero slays the ancient dragon, claims 20 metric tons of dormant hoard gold, and rides triumphantly into a 3,000-person medieval market town to spend it",
+    "The monetary shock: a medieval town's entire annual economy circulates roughly 50–100 kg of silver/gold equivalent — injecting 20,000 kg overnight expands the local money supply by >200x while grain, iron, and bread output stay fixed",
+    "Immediate price spiral: following the Quantity Theory (M × V = P × Y), a 1-copper loaf of bread spikes to 12+ silver within weeks, wiping out fixed-wage guards, farmers, and blacksmiths while tavern owners refuse gold coins",
+    "Historical parallel: Mansa Musa's 1324 pilgrimage to Cairo injected so much gold into Egypt that gold lost ~10–25% of its value across the Mediterranean for over a decade",
+    "Three world-building rules great fantasy authors use to fix the plot hole: sovereign vaults/taxation (locking the gold), trade-route outflows to rival empires, or turning the hoard itself into a political succession crisis"
+  ]
+}

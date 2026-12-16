@@ -1,0 +1,1109 @@
+/**
+ * impulse/test/run-tests.mjs — Deterministic Test Suite for Impulse (Apache-2.0)
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  IMPULSE_VIEWPORTS,
+  IMPULSE_LAYOUTS,
+  NATIVE_FORMAT_IDS,
+  MOTION_KIT_BROWSER_SOURCE,
+  computeSceneBeatStarts,
+} from "../src/motion-kit.mjs";
+import {
+  IMPULSE_THEMES,
+  PRECISION_THEME_IDS,
+  CASUAL_THEME_IDS,
+  ALL_THEME_IDS,
+  normalizeThemeId,
+  assertReferenceFree,
+} from "../src/themes.mjs";
+import {
+  IMPULSE_CRAFT_PLAYBOOK,
+  LAYOUT_REFERENCE_SHOTS,
+  validateImpulseSceneJs,
+  sanitizeImpulseSceneJs,
+} from "../src/playbook.mjs";
+import {
+  normTok,
+  computeAudioCacheKey,
+  parseFfmpegSilences,
+  buildSentenceLockedSubtitles,
+  auditSubtitlePauseGaps,
+  validateTtsProvider,
+  synthesizeAndAlignScenes,
+} from "../src/audio-align.mjs";
+import { compilePharosEmbedBundle, compileStandalonePlayerHtml } from "../src/player-compiler.mjs";
+import { detectChromeBinary, getChromeSandboxArgs, checkMustShowCoverage, createChromeAuditPool, countDomIssues } from "../src/chrome-gate.mjs";
+import { normalizeAgentSpec, parseAgentSpec, callImpulseModel } from "../src/adapters.mjs";
+import {
+  NARRATIVE_ARCS,
+  IMPULSE_VIBES,
+  normalizeVibe,
+  auditScriptAntiSlop,
+  auditVisualCraft,
+  enforceThemeToneCongruence,
+  buildStoryArchitectPrompt,
+  buildCinematographerPrompt,
+} from "../src/story-craft.mjs";
+import { parseFilmCriticJson, resolveCriticProviders, critiqueSceneFrames } from "../src/film-critic.mjs";
+import { IMPULSE_SYMBOLS, SYMBOL_DOMAINS, suggestSymbolsForTopic, SYMBOLS_BROWSER_SOURCE } from "../src/symbols.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { exportImpulseVideo, VIDEO_EXPORT_PRESETS } from "../src/exporter-video.mjs";
+import { exportImpulsePptx, exportImpulsePdf, buildMinimalZip } from "../src/exporter-deck.mjs";
+import { exportImpulseSlides } from "../src/exporter-slides.mjs";
+import { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport } from "../src/ingest.mjs";
+import { extractThumbnailHook, generateImpulseThumbnails } from "../src/thumbnails.mjs";
+import { IMPULSE_VERSION, buildImpulseVideo } from "../src/engine.mjs";
+import { createPerfTracker, resolveModelPricing } from "../src/perf-telemetry.mjs";
+import { buildImpulseBatch } from "../src/batch-runner.mjs";
+import { pathToFileURL } from "node:url";
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed++;
+  console.log(`  PASS  ${name}`);
+}
+
+console.log(`Running Impulse v${IMPULSE_VERSION} deterministic test suite...\n`);
+
+await test("All 11 native multi-ratio formats are registered and all 3 SVG slot layouts have zero overlaps across 16:9, 4:3, 9:16", () => {
+  assert.equal(NATIVE_FORMAT_IDS.length, 11, "Expected exactly 11 native multi-ratio formats");
+  for (const id of NATIVE_FORMAT_IDS) {
+    assert.ok(IMPULSE_LAYOUTS[id], `Missing layout spec for ${id}`);
+    assert.ok(LAYOUT_REFERENCE_SHOTS[id], `Missing Apache-2.0 reference shot for ${id}`);
+  }
+  for (const [layId, lay] of Object.entries(IMPULSE_LAYOUTS)) {
+    if (lay.openCanvas || lay.hybrid) continue;
+    for (const [vpId, vp] of Object.entries(IMPULSE_VIEWPORTS)) {
+      const vpLay = lay[vpId];
+      assert.ok(vpLay, `Missing ${vpId} in ${layId}`);
+      const rects = vpLay.slots.map((s, idx) => {
+        const b = lay.slotBounds[idx];
+        const hw = b.hw * s.scale;
+        const hh = b.hh * s.scale;
+        return { idx, x1: s.cx - hw, y1: s.cy - hh, x2: s.cx + hw, y2: s.cy + hh };
+      });
+      for (const r of rects) {
+        assert.ok(r.x1 >= 10 && r.x2 <= vp.w - 10, `${layId}/${vpId} slot ${r.idx} horizontal bounds [${r.x1},${r.x2}] exceed ${vp.w}`);
+        assert.ok(r.y1 >= 55 && r.y2 <= vp.subFenceY - 8, `${layId}/${vpId} slot ${r.idx} vertical bounds [${r.y1},${r.y2}] exceed fence ${vp.subFenceY}`);
+      }
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i], b = rects[j];
+          const ix = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
+          const iy = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
+          assert.ok(ix <= 0 || iy <= 0, `${layId}/${vpId} slots ${i} and ${j} overlap (${ix.toFixed(1)}x${iy.toFixed(1)})`);
+        }
+      }
+    }
+  }
+});
+
+await test("Reference-IP guard blocks third-party creator names and allows all themes, playbook & 12 reference shots", () => {
+  for (const t of Object.values(IMPULSE_THEMES)) {
+    assert.equal(assertReferenceFree(t.spec, t.id), true);
+  }
+  assert.equal(assertReferenceFree(IMPULSE_CRAFT_PLAYBOOK, "playbook"), true);
+  for (const [k, shot] of Object.entries(LAYOUT_REFERENCE_SHOTS)) {
+    assert.equal(assertReferenceFree(shot, `shot_${k}`), true);
+  }
+  assert.throws(() => assertReferenceFree("Make it in Kurzgesagt style"), /IP-hygiene/);
+  assert.throws(() => assertReferenceFree("Add a 3Blue1Brown pi-creature"), /IP-hygiene/);
+});
+
+await test("Motion & CSP validator rejects boolean snap latches and network calls, accepts hybrid createStage & WebSocket labels", () => {
+  assert.throws(
+    () => validateImpulseSceneJs(`function f(root,api){return{update(S){if(S.cue("hi")){} api.placeSlot();}}}`, "f"),
+    /boolean/
+  );
+  assert.throws(
+    () => validateImpulseSceneJs(`function f(root,api){const latch={};return{update(S){latch[0]=S.beat(0);api.placeSlot();}}}`, "f"),
+    /latch/
+  );
+  assert.throws(
+    () => validateImpulseSceneJs(`function f(root,api){fetch("x");return{update(S){S.beat(0);api.placeSlot();}}}`, "f"),
+    /CSP/
+  );
+  const okSvg = `function f(root,api){const t=api.el("text",{},"RFC 6455 WebSocket /sync");return{update(S){api.placeSlot(t,0,"chambers",S.viewport,S.beat(0));}}}`;
+  validateImpulseSceneJs(okSvg, "f");
+  const okHybrid = `function h(root,api){const st=api.createStage(root);return{update(S){st.update(S.viewport);S.beat(0);}}}`;
+  validateImpulseSceneJs(okHybrid, "h");
+});
+
+await test("SVG namespace sanitizer strips literal http SVG namespace cleanly", () => {
+  const dirty = `document.createElementNS("http://www.w3.org/2000/svg", "g")`;
+  const clean = sanitizeImpulseSceneJs(dirty);
+  assert.equal(clean.includes("http://"), false);
+  assert.equal(clean.includes("api.NS"), true);
+});
+
+await test("All 12 Apache-2.0 reference shots (11 native formats + open-world) pass static validation cleanly", () => {
+  const names = {
+    chambers: "ref_chambers",
+    "hero-chart": "ref_heroChart",
+    "before-after": "ref_beforeAfter",
+    "editorial-poster": "ref_editorialPoster",
+    "media-spotlight": "ref_mediaSpotlight",
+    "incident-diff": "ref_incidentDiff",
+    "sankey-flow": "ref_sankeyFlow",
+    "spatial-atlas": "ref_spatialAtlas",
+    "canvas-sim": "ref_canvasSim",
+    "clause-redline": "ref_clauseRedline",
+    "depth-cutaway": "ref_depthCutaway",
+    "open-world": "ref_openWorld",
+  };
+  for (const [lay, fn] of Object.entries(names)) {
+    const raw = LAYOUT_REFERENCE_SHOTS[lay];
+    assert.ok(raw, `Missing reference shot for ${lay}`);
+    const code = raw.slice(raw.indexOf(`function ${fn}`));
+    validateImpulseSceneJs(code, fn);
+  }
+});
+
+await test("Acoustic silence clamping yields zero subtitle pause leaks and supports variable N-beat timing (2, 3, 4 beats)", () => {
+  const sils = parseFfmpegSilences("silence_start: 2.10\nsilence_end: 2.65\nsilence_start: 5.20\nsilence_end: 5.75\n");
+  assert.equal(sils.length, 2);
+  const scenes = [{ i: 0, s: 0, e: 8.5, narration: "First beat arrives now. Second beat explains why. Third beat settles cleanly." }];
+  const fakeWords = [
+    { w: "First", s: 0.2, e: 0.5 }, { w: "beat", s: 0.55, e: 0.85 }, { w: "arrives", s: 0.9, e: 1.4 }, { w: "now", s: 1.45, e: 2.55 },
+    { w: "Second", s: 2.2, e: 3.1 }, { w: "beat", s: 3.2, e: 3.6 }, { w: "explains", s: 3.7, e: 4.4 }, { w: "why", s: 4.5, e: 5.6 },
+    { w: "Third", s: 5.3, e: 6.1 }, { w: "beat", s: 6.2, e: 6.6 }, { w: "settles", s: 6.7, e: 7.3 }, { w: "cleanly", s: 7.4, e: 7.9 },
+  ];
+  const { chunks, sceneWordMaps } = buildSentenceLockedSubtitles(scenes, fakeWords, sils);
+  const audit = auditSubtitlePauseGaps(chunks);
+  assert.equal(audit.leakCount, 0, "Expected 0 subtitle pause leaks after acoustic clamping");
+  const beats3 = computeSceneBeatStarts({ scene: scenes[0], durationSec: 8.5, chunks, wordMap: sceneWordMaps[0] });
+  assert.equal(beats3.length, 3);
+  assert.ok(beats3[0] < beats3[1] && beats3[1] < beats3[2]);
+
+  const beats4 = computeSceneBeatStarts({
+    scene: { beats: [{ anchorWord: "one" }, { anchorWord: "two" }, { anchorWord: "three" }, { anchorWord: "four" }] },
+    durationSec: 12.0,
+    chunks: [],
+    wordMap: { one: 0.2, two: 3.1, three: 6.3, four: 9.2 },
+  });
+  assert.equal(beats4.length, 4);
+  assert.ok(beats4[0] < beats4[1] && beats4[1] < beats4[2] && beats4[2] < beats4[3]);
+
+  const beats2 = computeSceneBeatStarts({
+    scene: { beats: [{ anchorWord: "start" }, { anchorWord: "finish" }] },
+    durationSec: 6.0,
+    chunks: [],
+    wordMap: { start: 0.2, finish: 3.2 },
+  });
+  assert.equal(beats2.length, 2);
+  assert.ok(beats2[0] < beats2[1]);
+});
+
+await test("Unicode word normalization & Korean+English code-switching subtitle sync work cleanly", () => {
+  assert.equal(normTok("임펄스!"), "임펄스");
+  assert.equal(normTok("FlashAttention"), "flashattention");
+  assert.equal(normTok("Café-2026"), "café2026");
+  const scenes = [{ i: 0, s: 0, e: 6.0, narration: "임펄스 엔진은 빠릅니다. FlashAttention 성능을 높입니다." }];
+  const words = [
+    { w: "임펄스", s: 0.2, e: 0.8 }, { w: "엔진은", s: 0.9, e: 1.5 }, { w: "빠릅니다", s: 1.6, e: 2.3 },
+    { w: "FlashAttention", s: 3.0, e: 4.0 }, { w: "성능을", s: 4.1, e: 4.7 }, { w: "높입니다", s: 4.8, e: 5.5 },
+  ];
+  const { sceneWordMaps } = buildSentenceLockedSubtitles(scenes, words, []);
+  assert.equal(sceneWordMaps[0]["임펄스"], 0.2);
+  assert.equal(sceneWordMaps[0]["flashattention"], 3.0);
+  assert.equal(sceneWordMaps[0]["성능을"], 4.1);
+});
+
+await test("Audio SHA-256 cache key is deterministic, tracks local TTS model/endpoint, and unknown TTS provider fails fast", async () => {
+  const k1 = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello world." });
+  const k2 = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello world." });
+  const k3 = computeAudioCacheKey({ ttsProvider: "local", voice: "cedar", narration: "Hello world." });
+  const k4 = computeAudioCacheKey({ ttsProvider: "openai", voice: "marin", narration: "Hello world." });
+  const k5 = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello world.", voiceTone: "hook", pauseAfterSec: 0.45 });
+  const k6 = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello world.", voiceTone: "verdict", pauseAfterSec: 0.45 });
+  const k7 = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello world.", voiceTone: "hook", pauseAfterSec: 0.25 });
+  assert.equal(k1, k2);
+  assert.notEqual(k1, k3);
+  assert.notEqual(k1, k4);
+  assert.notEqual(k1, k5);
+  assert.notEqual(k5, k6);
+  assert.notEqual(k5, k7);
+  const kKokoro = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Hello." });
+  const kCompat = computeAudioCacheKey({ ttsProvider: "openai-compat", voice: "af_heart", narration: "Hello." });
+  assert.notEqual(kKokoro, kCompat, "kokoro and openai-compat TTS cache keys must stay isolated");
+  assert.notEqual(k1, kKokoro, "openai and kokoro TTS cache keys must stay isolated");
+
+  // Switching ttsModel or ttsBaseUrl on openai-compat / kokoro must invalidate cached audio
+  const kCompatModelA = computeAudioCacheKey({ ttsProvider: "openai-compat", voice: "af_heart", narration: "Hello.", ttsModel: "kokoro", ttsBaseUrl: "http://127.0.0.1:8880/v1" });
+  const kCompatModelB = computeAudioCacheKey({ ttsProvider: "openai-compat", voice: "af_heart", narration: "Hello.", ttsModel: "orpheus-3b", ttsBaseUrl: "http://127.0.0.1:8880/v1" });
+  const kCompatUrlB = computeAudioCacheKey({ ttsProvider: "openai-compat", voice: "af_heart", narration: "Hello.", ttsModel: "kokoro", ttsBaseUrl: "http://127.0.0.1:9999/v1" });
+  assert.notEqual(kCompatModelA, kCompatModelB, "openai-compat cache key must change when ttsModel changes");
+  assert.notEqual(kCompatModelA, kCompatUrlB, "openai-compat cache key must change when ttsBaseUrl changes");
+
+  const kKokoroModelA = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Hello.", ttsModel: "kokoro-v1", ttsBaseUrl: "http://127.0.0.1:8880/v1" });
+  const kKokoroModelB = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Hello.", ttsModel: "kokoro-v2", ttsBaseUrl: "http://127.0.0.1:8880/v1" });
+  const kKokoroUrlB = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Hello.", ttsModel: "kokoro-v1", ttsBaseUrl: "http://127.0.0.1:8881/v1" });
+  assert.notEqual(kKokoroModelA, kKokoroModelB, "kokoro cache key must change when ttsModel changes");
+  assert.notEqual(kKokoroModelA, kKokoroUrlB, "kokoro cache key must change when ttsBaseUrl changes");
+
+  // Custom OpenAI base URL must isolate OpenAI cache key without altering default OpenAI key
+  const kOpenAiDefault = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello." });
+  const kOpenAiCustom = computeAudioCacheKey({ ttsProvider: "openai", voice: "cedar", narration: "Hello.", ttsBaseUrl: "https://proxy.example.internal/v1" });
+  assert.notEqual(kOpenAiDefault, kOpenAiCustom, "custom OpenAI base URL must isolate audio cache key");
+
+  // Unknown TTS provider MUST fail fast upfront in engine, audio-align, and CLI (--tts=locla, --tts=, trailing --tts)
+  assert.throws(() => validateTtsProvider("locla"), /Unsupported TTS provider/);
+  await assert.rejects(
+    () =>
+      synthesizeAndAlignScenes({
+        scenes: [{ id: "s1", narration: "Never call paid OpenAI on a typo." }],
+        workDir: path.join(os.tmpdir(), "impulse-tts-invalid-test"),
+        ttsProvider: "locla",
+        noCache: true,
+      }),
+    /Unsupported TTS provider/
+  );
+  await assert.rejects(
+    () => buildImpulseVideo({ id: "bad_tts", title: "Bad TTS" }, { outDir: path.join(os.tmpdir(), "impulse-bad-tts"), ttsProvider: "locla", critic: "off" }),
+    /Unsupported TTS provider/
+  );
+  const cliPath = path.resolve(new URL("../bin/impulse.mjs", import.meta.url).pathname);
+  const sampleTopic = path.resolve(new URL("../examples/topic_impulse_launch.json", import.meta.url).pathname);
+  for (const badArgs of [
+    ["build", "--input", sampleTopic, "--out", path.join(os.tmpdir(), "impulse-cli-tts1"), "--tts=locla"],
+    ["build", "--input", sampleTopic, "--out", path.join(os.tmpdir(), "impulse-cli-tts2"), "--tts="],
+    ["build", "--input", sampleTopic, "--out", path.join(os.tmpdir(), "impulse-cli-tts3"), "--tts"],
+  ]) {
+    const r = spawnSync(process.execPath, [cliPath, ...badArgs], { encoding: "utf8" });
+    assert.notEqual(r.status, 0, `Expected non-zero CLI exit for ${badArgs.join(" ")}`);
+    assert.match(`${r.stderr}\n${r.stdout}`, /Unsupported TTS provider|requires a.*value/i);
+  }
+});
+
+await test("Story Architect anti-slop auditor rejects AI clichés, robotic intros, meta-narration & thin detail, passes high-detail documentary scripts", () => {
+  const topic = { title: "KV-Cache Memory & PagedAttention", domain: "Systems", facts: ["Fact 1: 70% waste", "Fact 2: 16-token blocks", "Fact 3: 3.5x throughput"] };
+  const sloppy = {
+    scenes: [
+      { narration: "In this video we will seamlessly delve into a robust paradigm to unlock the power of better memory.", mustShowExact: ["Memory"] },
+      { narration: "Mobile 9:16 rotates ribbons cleanly to streamline every comprehensive task.", mustShowExact: ["Fast"] },
+    ],
+  };
+  const bad = auditScriptAntiSlop(sloppy, topic);
+  assert.equal(bad.passed, false);
+  assert.ok(bad.stats.foundCliches.length >= 4, "Expected AI clichés to be caught");
+  assert.ok(bad.issues.some((x) => /Robotic intro/i.test(x)), "Expected robotic intro to be caught");
+  assert.ok(bad.issues.some((x) => /Meta-narration/i.test(x)), "Expected layout meta-narration to be caught");
+  assert.ok(bad.issues.some((x) => /detail/i.test(x)), "Expected thin concrete detail density to be caught");
+
+  const crisp = {
+    scenes: [
+      {
+        narration: "Your GPU is sitting idle—not out of compute, out of memory. One 128K-token prompt pre-allocates huge contiguous KV slabs, stranding 70% of VRAM before a single reply finishes.",
+        mustShowExact: ["128K tokens", "70% VRAM wasted", "Contiguous KV slab"],
+      },
+      {
+        narration: "PagedAttention borrows virtual memory from operating systems. Instead of reserving one giant buffer, it splits attention keys and values into non-contiguous 16-token physical blocks tracked by a lightweight block table, cutting fragmentation below 4%.",
+        mustShowExact: ["16-token blocks", "Block Table", "< 4% waste"],
+      },
+      {
+        narration: "Freeing that trapped VRAM lets servers batch 3.5x more live requests on the exact same silicon.",
+        mustShowExact: ["3.5x throughput", "Same GPU"],
+      },
+    ],
+  };
+  const good = auditScriptAntiSlop(crisp, topic);
+  assert.equal(good.passed, true, `Expected crisp documentary script to pass, got issues: ${JSON.stringify(good.issues)}`);
+  assert.equal(good.score, 100);
+});
+
+await test("Visual craft auditor flags rainbow clutter, placeholders & emoji spam; Writers' Room prompts pass IP-hygiene; Film Critic JSON parser works", async () => {
+  const slopCode = `const c = ["#ff0000","#00ff00","#0000ff","#ff00ff","#00ffff","#ffaa00","#aa00ff","#ff3399"]; const t = "Lorem ipsum 🚀🔥✨";`;
+  const badCraft = auditVisualCraft(slopCode);
+  assert.equal(badCraft.passed, false);
+  assert.equal(badCraft.warnings.length, 3);
+
+  const cleanCode = `const bg = "#faf8f5", ink = "#1c1917", accent = "#0f766e", alert = "#e11d48"; const lbl = "16-token block";`;
+  assert.equal(auditVisualCraft(cleanCode).passed, true);
+
+  assert.ok(Object.keys(NARRATIVE_ARCS).length >= 5);
+  const p1 = buildStoryArchitectPrompt({ title: "KV-Cache", facts: ["70% waste"] });
+  const p2 = buildCinematographerPrompt({ recurringMotif: "16-token block", scenes: [{ id: "s1", narration: "Test.", beats: [] }] }, { title: "KV-Cache" });
+  assert.equal(assertReferenceFree(p1, "story_prompt"), true);
+  assert.equal(assertReferenceFree(p2, "cine_prompt"), true);
+
+  const criticFail = parseFilmCriticJson('```json\n{"pass":true,"scores":{"hookAndHierarchy":8,"detailDepth":5,"antiSlopCraft":7,"showDontTell":8,"mobileNativeCraft":8},"aiSlopFlags":["Sparse center area"],"detailGaps":["Missing 16-token block indices"],"revisionNotes":"Add block table indices."}\n```');
+  assert.equal(criticFail.pass, false, "Expected minScore < 7 and detailGaps to mark pass=false");
+  assert.equal(criticFail.minScore, 5);
+  assert.equal(criticFail.detailGaps.length, 1);
+
+  const criticPass = parseFilmCriticJson('{"pass":true,"scores":{"hookAndHierarchy":9,"detailDepth":8,"antiSlopCraft":9,"showDontTell":8,"mobileNativeCraft":9},"aiSlopFlags":[],"detailGaps":[],"revisionNotes":""}');
+  assert.equal(criticPass.pass, true);
+  assert.equal(criticPass.avgScore, 8.6);
+
+  // Fail-closed: empty or missing/non-numeric scores MUST fail closed with minScore === 0
+  const criticEmpty = parseFilmCriticJson("{}");
+  assert.equal(criticEmpty.pass, false, "parseFilmCriticJson('{}') must fail closed");
+  assert.equal(criticEmpty.minScore, 0, "Missing score fields must default to 0");
+  assert.equal(criticEmpty.avgScore, 0);
+  const criticPartial = parseFilmCriticJson('{"pass":true,"scores":{"hookAndHierarchy":9,"detailDepth":"N/A","antiSlopCraft":9,"showDontTell":9,"mobileNativeCraft":9}}');
+  assert.equal(criticPartial.pass, false, "Non-numeric score field must fail closed");
+  assert.equal(criticPartial.minScore, 0);
+  const criticArrayScore = parseFilmCriticJson('{"pass":true,"scores":{"hookAndHierarchy":[9],"detailDepth":9,"antiSlopCraft":9,"showDontTell":9,"mobileNativeCraft":9}}');
+  assert.equal(criticArrayScore.pass, false, "Array-wrapped score must fail closed");
+  assert.equal(criticArrayScore.minScore, 0);
+  const criticStringPass = parseFilmCriticJson('{"pass":"false","scores":{"hookAndHierarchy":9,"detailDepth":9,"antiSlopCraft":9,"showDontTell":9,"mobileNativeCraft":9}}');
+  assert.equal(criticStringPass.pass, false, "String-valued pass must fail closed");
+
+  const autoProviders = resolveCriticProviders("auto");
+  assert.equal(autoProviders.includes("gemini-api"), false, "auto critic must NEVER silently call paid Gemini REST API");
+  assert.equal(autoProviders.includes("openai-api"), false, "auto critic must NEVER silently call paid OpenAI Vision REST API");
+  assert.deepEqual(resolveCriticProviders("self"), []);
+  assert.deepEqual(resolveCriticProviders("agy"), []);
+  assert.deepEqual(resolveCriticProviders("off"), []);
+  const selfSkip = await critiqueSceneFrames({ scene: { id: "s1" }, layoutId: "chambers", criticMode: "self" });
+  assert.equal(selfSkip.skipped, true);
+  await assert.rejects(
+    () => critiqueSceneFrames({ scene: { id: "s1" }, layoutId: "chambers", criticMode: "unavailable-critic" }),
+    /unavailable/i,
+    "Explicit unavailable critic mode must fail closed instead of passing silently"
+  );
+  await assert.rejects(
+    () => buildImpulseVideo({ id: "bad_critic", title: "Bad Critic" }, { outDir: path.join(os.tmpdir(), "impulse-bad-critic"), ttsProvider: "local", critic: "unavailable-critic" }),
+    /unavailable/i,
+    "Engine must fail fast before Stage 1 when an explicit critic is unavailable"
+  );
+});
+
+await test("Impulse vibe modes (editorial | punchy | doomscroll), Casual Gauge, Kinetic Captions & Shorts SFX compile cleanly", () => {
+  assert.equal(normalizeVibe("brainrot"), "doomscroll");
+  assert.equal(normalizeVibe("punchy"), "punchy");
+  assert.equal(normalizeVibe("unknown"), "editorial");
+  assert.equal(IMPULSE_VIBES.doomscroll.useCasualGauge, true);
+  assert.equal(IMPULSE_VIBES.doomscroll.captionMaxWords, 6);
+  assert.equal(MOTION_KIT_BROWSER_SOURCE.includes("jitterX"), false, "casualGauge must stay rock-steady without distracting continuous jitter");
+
+  const dp1 = buildStoryArchitectPrompt({ title: "KV-Cache", facts: ["70% waste"] }, { vibe: "doomscroll" });
+  const dp2 = buildCinematographerPrompt({ recurringMotif: "amber block", scenes: [{ id: "s1", stampCallout: "80% WASTED", narration: "Wait.", beats: [] }] }, { title: "KV-Cache" }, { vibe: "doomscroll", themeId: "pop_zine_brutalist" });
+  assert.equal(assertReferenceFree(dp1, "doom_story"), true);
+  assert.equal(assertReferenceFree(dp2, "doom_cine"), true);
+  assert.ok(dp1.includes("COHESIVE CASUAL VISUAL WORLDS"));
+  assert.ok(dp2.includes("api.casualGauge"));
+
+  for (const sym of ["casualGauge", "stampSlam", "microPunch", "liveTicker", "whoosh", "thump", "riser", "ding", "arcade_8bit", "sketch_marker", "markerSwish"]) {
+    assert.ok(MOTION_KIT_BROWSER_SOURCE.includes(sym), `Missing symbol in motion-kit: ${sym}`);
+  }
+
+  const doomBundle = compilePharosEmbedBundle({
+    mountId: "dm", title: "Doom Test", vibe: "doomscroll", themeId: "arcade_hud", themeName: "Retro-Tech Arcade HUD",
+    captionTheme: "arcade_hud", sfxProfile: "arcade_8bit", defaultViewport: "mobile",
+    audioSrc: "/api/files/f1/content", durationSec: 10,
+    timelineScenes: [{ id: "s1", layout: "editorial-poster", shortLabel: "1 · Hook", beatStarts: [0.2, 4.0], s: 0, e: 10 }],
+    mergedChunks: [{ scIdx: 0, s: 0, e: 2, dispEnd: 2.1, words: [["70%", 0.1, 0.5], ["WASTED", 0.6, 1.0]] }],
+    wordMaps: [{}],
+    sceneCodes: [`function mount_dm_s1(root, api){ const st = api.createStage(root); return { update(S){ st.update(S.viewport); S.beat(0); } }; }`],
+    fnNames: ["mount_dm_s1"],
+  });
+  assert.equal(/https?:\/\//.test(doomBundle.script), false);
+  assert.ok(doomBundle.markup.includes('id="dm_prog"'));
+  assert.ok(doomBundle.markup.includes("Retro-Tech Arcade HUD · Vibe: doomscroll"));
+  assert.ok(doomBundle.script.includes("classifyPowerWord"));
+  assert.ok(doomBundle.script.includes("dm-kcap"));
+  assert.ok(doomBundle.css.includes("ct-arcade_hud"));
+  assert.ok(doomBundle.css.includes("ct-pop_zine"));
+  assert.ok(doomBundle.css.includes("ct-sketch_doodle"));
+  assert.ok(doomBundle.css.includes("ct-editorial_collage"));
+});
+
+await test("All 9 cohesive themes (5 precision + 4 casual worlds) & Style-Tone Congruence Lock work deterministically", () => {
+  assert.equal(PRECISION_THEME_IDS.length, 5);
+  assert.equal(CASUAL_THEME_IDS.length, 4);
+  assert.equal(ALL_THEME_IDS.length, 9);
+  assert.equal(normalizeThemeId("pop-zine"), "pop_zine_brutalist");
+  assert.equal(normalizeThemeId("arcade"), "arcade_hud");
+  assert.equal(normalizeThemeId("doodle"), "sketch_doodle");
+  assert.equal(normalizeThemeId("collage"), "editorial_collage");
+  assert.equal(normalizeThemeId("light-table"), "optical_light_table");
+
+  for (const id of ALL_THEME_IDS) {
+    const t = IMPULSE_THEMES[id];
+    assert.ok(t.toneLock && t.toneLock.gaugeStyle && t.toneLock.sfxProfile && t.toneLock.captionTheme, `Missing toneLock on ${id}`);
+    assert.equal(assertReferenceFree(t.spec, `theme_${id}`), true);
+  }
+
+  // Slang on optical_light_table MUST be flagged by auditor and cleaned by congruence enforcer
+  const topic = { title: "KV-Cache", facts: ["80% wasted", "16-token blocks", "4x throughput"] };
+  const mismatchedDraft = {
+    recommendedThemeId: "optical_light_table",
+    casualGaugeSpec: { label: "WASTE-O-METER", states: ["LOCKED IN", "SWEATING", "COOKED"] },
+    scenes: [
+      {
+        narration: "Your 80 GB GPU is totally cooked because contiguous slabs waste 70% of memory.",
+        mustShowExact: ["80 GB", "70% waste", "KV slab"],
+        stampCallout: "COOKED",
+      },
+      {
+        narration: "PagedAttention splits KV caches into 16-token blocks and unlocks 4x throughput on the exact same silicon.",
+        mustShowExact: ["16-token blocks", "4x throughput", "PagedAttention"],
+        stampCallout: "4x FASTER",
+      },
+    ],
+  };
+  const auditClash = auditScriptAntiSlop(mismatchedDraft, topic, { vibe: "punchy", themeId: "optical_light_table" });
+  assert.equal(auditClash.passed, false, "Expected slang on optical_light_table to fail style-tone congruence");
+  assert.ok(auditClash.stats.foundMismatchedSlang.includes("cooked"));
+  assert.ok(auditClash.stats.foundMismatchedSlang.includes("waste-o-meter"));
+
+  // Same draft on editorial_collage (journalistic, zero-slang) MUST also flag slang
+  const auditCollage = auditScriptAntiSlop(mismatchedDraft, topic, { vibe: "punchy", themeId: "editorial_collage" });
+  assert.equal(auditCollage.passed, false);
+
+  // Enforce deterministic cleanup on precision theme
+  const enforced = enforceThemeToneCongruence(JSON.parse(JSON.stringify(mismatchedDraft)), IMPULSE_THEMES.optical_light_table);
+  assert.equal(enforced.casualGaugeSpec.style, "telemetry");
+  assert.equal(enforced.casualGaugeSpec.label, "VRAM WASTE");
+  assert.deepEqual(enforced.casualGaugeSpec.states, ["OPTIMAL", "ELEVATED", "CRITICAL"]);
+  assert.notEqual(enforced.scenes[0].stampCallout, "COOKED");
+
+  // On pop_zine_brutalist, casual sticker world locks style="sticker", dark=false
+  const popEnforced = enforceThemeToneCongruence(
+    { vibe: "punchy", casualGaugeSpec: { label: "VIBE CHECK", states: ["SOLID", "ROUGH", "WASTED"] }, scenes: [{ stampCallout: "80% WASTED" }] },
+    IMPULSE_THEMES.pop_zine_brutalist
+  );
+  assert.equal(popEnforced.casualGaugeSpec.style, "sticker");
+  assert.equal(popEnforced.casualGaugeSpec.dark, false);
+  assert.equal(popEnforced.casualGaugeSpec.label, "VIBE CHECK");
+});
+
+await test("Multi-agent spec parser handles public defaults, Claude/Codex/Gemini/Anthropic/OpenAI/Ollama specs, and pricing", async () => {
+  assert.equal(normalizeAgentSpec("opus-low"), "claude:opus:low");
+  assert.equal(normalizeAgentSpec("claude:opus:low"), "claude:opus:low");
+  assert.equal(normalizeAgentSpec("codex"), "codex:default:low");
+  assert.deepEqual(parseAgentSpec("codex"), { spec: "codex:default:low", provider: "codex", model: "default", effort: "low" });
+  assert.deepEqual(parseAgentSpec("codex:gpt-5.2-codex:low"), { spec: "codex:gpt-5.2-codex:low", provider: "codex", model: "gpt-5.2-codex", effort: "low" });
+  assert.deepEqual(parseAgentSpec("codex::low"), { spec: "codex::low", provider: "codex", model: "", effort: "low" });
+  assert.equal(normalizeAgentSpec("gemini"), "gemini:gemini-2.5-pro:low");
+  assert.equal(normalizeAgentSpec("gemini-cli:gemini-2.5-pro"), "gemini-cli:gemini-2.5-pro");
+  assert.equal(normalizeAgentSpec("sonnet"), "claude:sonnet:low");
+  assert.equal(normalizeAgentSpec("anthropic"), "anthropic:claude-opus-4-6:low");
+  assert.equal(normalizeAgentSpec("openai"), "openai:gpt-4.1");
+  assert.equal(normalizeAgentSpec("gpt-4.1"), "openai:gpt-4.1");
+
+  assert.equal(resolveModelPricing("claude:opus:low").label, "Claude Opus (CLI)");
+  assert.equal(resolveModelPricing("codex:default:low").label, "Codex (CLI)");
+  assert.equal(resolveModelPricing("codex:gpt-5.2-codex:low").label, "Codex GPT-5.2-Codex (CLI)");
+  assert.equal(resolveModelPricing("openai:gpt-4.1").label, "OpenAI GPT-4.1 API");
+  assert.equal(resolveModelPricing("openai:gpt-4.1-mini").label, "OpenAI GPT-4.1 Mini API");
+  assert.equal(resolveModelPricing("anthropic:claude-opus-4-6").label, "Anthropic Claude Opus 4.6 API");
+  assert.equal(resolveModelPricing("anthropic:claude-sonnet-4-5").label, "Anthropic Claude Sonnet 4.5 API");
+  assert.equal(resolveModelPricing("gemini:gemini-2.5-pro").label, "Gemini 2.5 Pro API");
+  assert.equal(resolveModelPricing("gemini:gemini-2.5-flash").label, "Gemini 2.5 Flash API");
+  assert.equal(resolveModelPricing("ollama:gemma4:12b").billingMode, "local-free");
+
+  const ollama = parseAgentSpec("ollama:gemma4:12b");
+  assert.equal(ollama.provider, "ollama");
+  assert.equal(ollama.model, "gemma4:12b");
+
+  await assert.rejects(() => callImpulseModel("hello", "bogus-provider:foo"), /Unsupported Impulse provider/);
+
+  const verFlag = execFileSync(process.execPath, [path.resolve("bin/impulse.mjs"), "--version"], { encoding: "utf8" }).trim();
+  const verShort = execFileSync(process.execPath, [path.resolve("bin/impulse.mjs"), "-v"], { encoding: "utf8" }).trim();
+  assert.equal(verFlag, `impulse-video v${IMPULSE_VERSION}`);
+  assert.ok(verFlag.includes("1.0.0"), `Expected --version to output 1.0.0, got ${verFlag}`);
+  assert.equal(verShort, verFlag);
+});
+
+await test("Dual-Coding DOM coverage check catches missing metrics and passes verbatim/numeric matches", () => {
+  const missing = checkMustShowCoverage(["97/100", "135 seconds", "0 letterboxing"], [
+    "All three agents tied at 97/100 SHIP | Build takes 135 seconds",
+  ]);
+  assert.deepEqual(missing, ["0 letterboxing"]);
+
+  const ok = checkMustShowCoverage(["97/100", "135 seconds"], [
+    "Score 97/100 | 135 seconds total",
+  ]);
+  assert.deepEqual(ok, []);
+});
+
+await test("Player compiler produces 100% CSP-safe HTML with SFX toggle, assets, crossfades, ResizeObserver & escaped subtitles", () => {
+  const opts = {
+    mountId: "tst", title: "Test <1>", audioSrc: "/api/files/f1/content", posterDesktop: "./thumb_16x9.jpg", assets: { ui: "/api/files/f2/content" }, durationSec: 10,
+    timelineScenes: [{ id: "s1", layout: "editorial-poster", shortLabel: "1 · Test", beatStarts: [0.2, 3.5, 7.0], s: 0, e: 10 }],
+    mergedChunks: [{ scIdx: 0, s: 0, e: 2, dispEnd: 2.1, words: [["O(n < 100)", 0.1, 1.0]] }],
+    wordMaps: [{}],
+    sceneCodes: [`function mount_t_s1(root, api){ const st = api.createStage(root); return { update(S){ st.update(S.viewport); S.beat(0); } }; }`],
+    fnNames: ["mount_t_s1"],
+  };
+  const bundle = compilePharosEmbedBundle(opts);
+  const html = compileStandalonePlayerHtml(opts);
+  assert.equal(/https?:\/\//.test(bundle.script), false);
+  assert.equal(/https?:\/\//.test(html), false);
+  assert.ok(bundle.markup.includes('data-imp-player="swiss"'));
+  assert.ok(bundle.markup.includes('id="tst_cover"'));
+  assert.ok(bundle.markup.includes('id="tst_optBtn"'));
+  assert.ok(bundle.markup.includes('id="tst_drawer"'));
+  assert.ok(bundle.markup.includes('data-tst-vp="auto"'));
+  assert.ok(bundle.markup.includes('data-tst-vp="mobile"'));
+  assert.ok(bundle.markup.includes('id="tst_rate"'));
+  assert.ok(bundle.markup.includes('id="tst_sfxBtn"'));
+  assert.ok(bundle.script.includes("__pharosImpulseSkinned"));
+  assert.ok(bundle.script.includes("clock.seek(0)"));
+  assert.ok(bundle.script.includes("createImpulseSfx"));
+  assert.ok(bundle.script.includes("DATA.assets"));
+  assert.ok(bundle.script.includes("clock.seek(sc.s + (sc.e - sc.s) * frac)"));
+  assert.ok(bundle.script.includes("ResizeObserver"));
+  assert.ok(bundle.script.includes("escHtml(w[0])"));
+});
+
+await test("motion-kit includes all hybrid primitives, Web Audio SFX, dash/transform preservation & PLL playbackRate", () => {
+  for (const sym of [
+    "createImpulseSfx",
+    "createStage",
+    "simCanvas",
+    "mountMedia",
+    "spotlight",
+    "drawSankey",
+    "drawCutawayStack",
+    "renderCodeDiff",
+    "fitText",
+    "__impOrigDash",
+    "__impBaseTf",
+    "setRate",
+    "audioEl.playbackRate",
+  ]) {
+    assert.ok(MOTION_KIT_BROWSER_SOURCE.includes(sym), `Missing symbol in MOTION_KIT_BROWSER_SOURCE: ${sym}`);
+  }
+});
+
+await test("Cross-Domain Symbols (47 icons), 5 non-CS domain topics & transparent cutouts, Perf Telemetry ($0 local parity) & Batch Runner", async () => {
+  assert.deepEqual(SYMBOL_DOMAINS, ["bio", "finance", "property", "craft", "music", "general"]);
+  assert.ok(Object.keys(IMPULSE_SYMBOLS).length >= 42);
+  assert.equal(/https?:\/\//.test(SYMBOLS_BROWSER_SOURCE), false);
+  assert.ok(MOTION_KIT_BROWSER_SOURCE.includes("renderImpulseSymbol"));
+  assert.ok(MOTION_KIT_BROWSER_SOURCE.includes("function cutout("));
+
+  const domainsDir = path.resolve("examples/domains");
+  const topicFiles = (await fs.readdir(domainsDir)).filter((f) => f.endsWith(".json")).sort();
+  assert.ok(topicFiles.length >= 5, "Expected >=5 non-CS domain topic files");
+  const cutoutTopics = new Set([
+    "topic_bio_crispr.json",
+    "topic_craft_knit_crochet.json",
+    "topic_mba_accrual_cashflow.json",
+    "topic_music_ai_transcription.json",
+    "topic_realty_moveout_deposit.json",
+  ]);
+  for (const tf of topicFiles) {
+    const spec = JSON.parse(await fs.readFile(path.join(domainsDir, tf), "utf8"));
+    assert.ok(IMPULSE_THEMES[spec.preferredThemeId], `Invalid theme ${spec.preferredThemeId} in ${tf}`);
+    if (cutoutTopics.has(tf) || spec.assets?.hero_cutout) {
+      assert.ok(spec.assets?.hero_cutout, `Missing hero_cutout in ${tf}`);
+      const cutoutAbs = path.resolve(domainsDir, spec.assets.hero_cutout);
+      const pngBytes = await fs.readFile(cutoutAbs);
+      assert.equal(pngBytes[25], 6, `Expected RGBA colorType=6 transparent PNG for ${tf}`);
+    }
+    const sug = suggestSymbolsForTopic(spec);
+    assert.ok(sug.symbols.length >= 6, `Expected >=6 suggested symbols for ${tf}`);
+    const hook = extractThumbnailHook({ title: spec.title, topicSpec: spec });
+    assert.ok(hook.headline && hook.kicker && hook.heroMetric, `Thumbnail hook incomplete for ${tf}`);
+  }
+
+  // Perf telemetry + $0 local parity
+  const localPerf = createPerfTracker({ agentSpec: "ollama:gemma4:12b", ttsProvider: "local", sceneCount: 3 });
+  localPerf.recordLlmCall({ stage: "stage1a_story", agentSpec: "ollama:gemma4:12b", promptChars: 4000, responseChars: 1200, sec: 6.2 });
+  localPerf.recordTts({ chars: 600, provider: "local", cacheHit: false, sec: 1.5 });
+  localPerf.markFirstPlayable(12.4);
+  const localOut = localPerf.finalize(24.8);
+  assert.equal(localOut.billingMode, "local-free");
+  assert.equal(localOut.totalEstimatedCostUsd, 0);
+  assert.equal(localOut.projected100VideosUsd, 0);
+  assert.equal(localOut.timeToFirstPlayableSec, 12.4);
+
+  // Batch runner concurrency speedup check + custom ttsFn forwarding check
+  const seenTtsFns = [];
+  const customBatchTts = async () => {};
+  const batchRes = await buildImpulseBatch(
+    [{ topicSpec: { id: "b1", title: "Bio" } }, { topicSpec: { id: "b2", title: "MBA" } }, { topicSpec: { id: "b3", title: "Music" } }],
+    {
+      concurrency: 3,
+      shareChromePool: false,
+      ttsFn: customBatchTts,
+      buildFn: async (spec, buildOpts) => {
+        seenTtsFns.push(buildOpts.ttsFn);
+        await new Promise((r) => setTimeout(r, 90));
+        return {
+          id: spec.id, title: spec.title, totalWallSec: 0.09, durationSec: 30,
+          verification: { passed: true, desktopIssues: 0, tabletIssues: 0, mobileIssues: 0 },
+          performance: { totalWallSec: 0.09, timeToFirstPlayableSec: 0.04, totalEstimatedCostUsd: 0.01, apiEquivalentCostUsd: 0.05, totalInputTokens: 1000, totalOutputTokens: 400, ttsCalls: 3, ttsCacheHits: 1 },
+          outputs: {},
+        };
+      },
+    }
+  );
+  assert.equal(batchRes.summary.succeeded, 3);
+  assert.equal(seenTtsFns.length, 3);
+  assert.ok(seenTtsFns.every((fn) => fn === customBatchTts), "buildImpulseBatch must forward custom ttsFn to every video build");
+  assert.ok(batchRes.summary.speedupVsSerial >= 2.0, `Expected >=2x speedup, got ${batchRes.summary.speedupVsSerial}`);
+});
+
+await test("Persistent 3-viewport Hybrid Chrome QA catches SVG + HTML defects AND passes live non-boxed reference shots cleanly", async () => {
+  assert.ok(detectChromeBinary(), "Expected local Chrome/Chromium binary to be detected");
+  if (process.env.IMPULSE_CHROME_NO_SANDBOX !== "1" && process.env.CI !== "true") {
+    assert.deepEqual(getChromeSandboxArgs(), [], "Chrome must run sandboxed by default unless IMPULSE_CHROME_NO_SANDBOX=1 or CI=true");
+  }
+  const qaDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-qa-test-"));
+  const pool = await createChromeAuditPool();
+  try {
+    // 1. SVG defect detection (text-vs-shape, border crossing, Tablet 4:3, Dual-Coding coverage)
+    const buggySvg = `function mount_bug(root, api) {
+      const svg = api.el("svg", { viewBox: "0 0 960 540", style: "width:100%;height:100%;display:block" });
+      root.appendChild(svg);
+      const bg = api.mountBackdrop(svg, { fill: "#faf5e8" });
+      const s0 = api.el("g");
+      s0.appendChild(api.el("rect", { x: -120, y: -100, width: 240, height: 200, fill: "#fffdf8", stroke: "#1c1917", "stroke-width": 2 }));
+      s0.appendChild(api.el("circle", { cx: 0, cy: 0, r: 8, fill: "#0f766e" }));
+      s0.appendChild(api.el("text", { x: 0, y: 4, "text-anchor": "middle", "font-size": 16, fill: "#1c1917" }, "100%"));
+      s0.appendChild(api.el("text", { x: 0, y: 102, "text-anchor": "middle", "font-size": 14, fill: "#dc2626" }, "0 letterboxing"));
+      svg.appendChild(s0);
+      return {
+        update(S) {
+          bg.update(S.viewport);
+          api.placeSlot(s0, 0, "chambers", S.viewport, S.beat(0, 0.3));
+        }
+      };
+    }`;
+    const qaSvg = await pool.auditScene({
+      fnName: "mount_bug",
+      sceneCode: buggySvg,
+      durationSec: 6,
+      chunks: [],
+      wordMap: {},
+      beatStarts: [0.1, 2.0, 4.0],
+      mustShowExact: ["100%", "99.9%"],
+      qaDir,
+      tag: "bug_svg",
+    });
+    assert.ok(qaSvg.domDesktop.textShapeCollisions.length >= 1, "Expected text-vs-shape collision on 100% + dot");
+    assert.ok(qaSvg.domDesktop.borderCrossings.length >= 1, "Expected border crossing on 0 letterboxing");
+    assert.equal(qaSvg.domTablet.viewport, "tablet", "Expected Tablet 4:3 viewport to be audited");
+    assert.ok(qaSvg.domTablet.textCount >= 2, "Expected Tablet 4:3 text count to be measured");
+    assert.deepEqual(qaSvg.missingFacts, ["99.9%"], "Expected Dual-Coding coverage gate to catch missing 99.9%");
+
+    // 2. Hybrid HTML defect detection (catches 2 colliding .imp-html blocks + subtitle fence breach, reads HTML facts)
+    const buggyHtml = `function mount_hbug(root, api) {
+      const st = api.createStage(root, { fill: "#faf8f5" });
+      const a = api.h("div", "position:absolute;left:40px;top:100px;font-size:24px;font-weight:800;", "Headline Alpha 42%");
+      const b = api.h("div", "position:absolute;left:45px;top:106px;font-size:24px;font-weight:800;", "Colliding Block");
+      const low = api.h("div", "position:absolute;left:40px;top:490px;font-size:18px;font-weight:700;", "Subtitle Fence Breach");
+      st.htmlLayer.append(a, b, low);
+      return { update(S) { st.update(S.viewport); S.beat(0); } };
+    }`;
+    const qaHtml = await pool.auditScene({
+      fnName: "mount_hbug",
+      sceneCode: buggyHtml,
+      durationSec: 6,
+      chunks: [],
+      wordMap: {},
+      beatStarts: [0.1, 2.0, 4.0],
+      layoutId: "editorial-poster",
+      mustShowExact: ["42%", "99.1%"],
+      qaDir,
+      tag: "bug_html",
+    });
+    assert.ok(qaHtml.domDesktop.collisions.length >= 1, "Expected hybrid HTML text collision to be detected");
+    assert.ok(qaHtml.domDesktop.subZoneHits.length >= 1, "Expected hybrid HTML subtitle-zone breach to be detected");
+    assert.deepEqual(qaHtml.missingFacts, ["99.1%"], "Expected hybrid HTML text to satisfy 42% and catch missing 99.1%");
+
+    // 3. Clean non-boxed reference shots render with ZERO issues across Desktop 16:9, Tablet 4:3, and Mobile 9:16!
+    const cleanShots = [
+      ["editorial-poster", "ref_editorialPoster"],
+      ["sankey-flow", "ref_sankeyFlow"],
+      ["depth-cutaway", "ref_depthCutaway"],
+      ["incident-diff", "ref_incidentDiff"],
+      ["canvas-sim", "ref_canvasSim"],
+      ["clause-redline", "ref_clauseRedline"],
+    ];
+    for (const [layId, fn] of cleanShots) {
+      const raw = LAYOUT_REFERENCE_SHOTS[layId];
+      const code = raw.slice(raw.indexOf(`function ${fn}`));
+      const res = await pool.auditScene({
+        fnName: fn,
+        sceneCode: code,
+        durationSec: 9,
+        chunks: [],
+        wordMap: {},
+        beatStarts: [0.2, 3.2, 6.2],
+        layoutId: layId,
+        qaDir,
+        tag: `clean_${layId.replace("-", "_")}`,
+      });
+      assert.equal(res.err, null, `${layId} had runtime error: ${res.err}`);
+      assert.equal(countDomIssues(res.domDesktop), 0, `${layId} Desktop issues: ${JSON.stringify(res.domDesktop)}`);
+      assert.equal(countDomIssues(res.domTablet), 0, `${layId} Tablet issues: ${JSON.stringify(res.domTablet)}`);
+      assert.equal(countDomIssues(res.domMobile), 0, `${layId} Mobile issues: ${JSON.stringify(res.domMobile)}`);
+      assert.ok(res.visualScore >= 24, `${layId} visualScore too low: ${res.visualScore}`);
+    }
+    // 4. Live 3-viewport Chrome QA across ALL 4 cohesive casual worlds (sticker, arcade_hp, doodle, audit_scale)!
+    const worldSpecs = [
+      { id: "pop_zine_brutalist", fill: "#fef7d6", ink: "#141413", pattern: "zine_frame", style: "sticker", dark: false, label: "VIBE CHECK", states: ["SOLID", "ROUGH", "WASTED"], stamp: "80% WASTED", color: "#fb5a6a" },
+      { id: "arcade_hud", fill: "#0b1120", ink: "#f8fafc", pattern: "crt_grid", style: "arcade_hp", dark: true, label: "COMPUTE HP", states: ["COMBO 4x", "DEBUFF", "HP LOW"], stamp: "-70% DEBUFF", color: "#38bdf8" },
+      { id: "sketch_doodle", fill: "#f8f9fb", ink: "#1e293b", pattern: "ruled", style: "doodle", dark: false, label: "GPU STRESS", states: ["FIXED!", "TANGLED", "HIGH"], stamp: "EMPTY AIR!", color: "#e11d48" },
+      { id: "editorial_collage", fill: "#f4eee2", ink: "#1c1917", pattern: "newsprint_rules", style: "audit_scale", dark: false, label: "WASTE AUDIT", states: ["< 4% CLEAN", "ELEVATED", "60-80%"], stamp: "FIELD BRIEF", color: "#b91c1c" },
+    ];
+    for (const ws of worldSpecs) {
+      const fnName = `mount_world_${ws.style}`;
+      const worldScene = `function ${fnName}(root, api) {
+        const st = api.createStage(root, { fill: "${ws.fill}", color: "${ws.ink}" });
+        const bg = api.mountBackdrop(st.svg, { fill: "${ws.fill}", pattern: "${ws.pattern}" });
+        const fg = api.el("g");
+        st.svg.appendChild(fg);
+        return {
+          update(S) {
+            const vp = st.update(S.viewport);
+            bg.update(vp.id);
+            const mob = vp.id === "mobile";
+            const b0 = S.beat(0, 0.5), b1 = S.beat(1, 0.6), b2 = S.beat(2, 0.6);
+            fg.innerHTML = "";
+            const gx = mob ? 24 : vp.id === "tablet" ? 516 : 696;
+            const gw = mob ? 492 : vp.id === "tablet" ? 228 : 240;
+            api.casualGauge(fg, { x: gx, y: 20, w: gw, h: 52, label: "${ws.label}", value01: api.lerp(0.92, 0.12, b2), states: ${JSON.stringify(ws.states)}, valueText: b2 > 0.5 ? "<4%" : "80%", style: "${ws.style}", dark: ${ws.dark} });
+            const tx = mob ? 24 : 36, ty = mob ? 116 : 56;
+            const titleEl = api.el("text", { x: tx, y: ty, "font-size": mob ? 28 : 26, "font-weight": 900, fill: "${ws.ink}" }, "80 GB H100 VRAM Audit");
+            fg.appendChild(titleEl);
+            api.fitText(titleEl, mob ? 490 : 450, 16);
+            api.stampSlam(fg, { text: "${ws.stamp}", x: mob ? 270 : 480, y: mob ? 420 : 270, color: "${ws.color}", rot: -5, u: b1, fontSize: 18, style: "${ws.style}", dark: ${ws.dark} });
+          }
+        };
+      }`;
+      const qaW = await pool.auditScene({
+        fnName,
+        sceneCode: worldScene,
+        durationSec: 8,
+        chunks: [],
+        wordMap: {},
+        beatStarts: [0.2, 2.8, 5.4],
+        layoutId: "editorial-poster",
+        mustShowExact: [ws.label, ws.stamp, "80 GB"],
+        qaDir,
+        tag: `clean_world_${ws.style}`,
+      });
+      assert.equal(qaW.err, null, `${ws.id} runtime error: ${qaW.err}`);
+      assert.equal(countDomIssues(qaW.domDesktop), 0, `${ws.id} Desktop issues: ${JSON.stringify(qaW.domDesktop)}`);
+      assert.equal(countDomIssues(qaW.domTablet), 0, `${ws.id} Tablet issues: ${JSON.stringify(qaW.domTablet)}`);
+      assert.equal(countDomIssues(qaW.domMobile), 0, `${ws.id} Mobile issues: ${JSON.stringify(qaW.domMobile)}`);
+      assert.deepEqual(qaW.missingFacts, [], `${ws.id} missing facts: ${JSON.stringify(qaW.missingFacts)}`);
+    }
+
+    // 5. Live Chrome QA on api.symbol() + api.cutout() (transparent PNG) + </script> chunk escaping + Auto Cover Thumbnails (16:9 & 9:16)!
+    const bioCutoutUrl = pathToFileURL(path.resolve("examples/domains/cutouts/crispr_cas9_complex.png")).href;
+    const bioCutoutScene = `function mount_bio_cutout(root, api) {
+      const st = api.createStage(root, { fill: "#f5edd9", color: "#1f2937" });
+      const bg = api.mountBackdrop(st.svg, { fill: "#f5edd9", frameStroke: "rgba(31,41,55,0.22)" });
+      const fg = api.el("g");
+      st.svg.appendChild(fg);
+      return {
+        update(S) {
+          const vp = st.update(S.viewport);
+          bg.update(vp.id);
+          const mob = vp.id === "mobile";
+          const b0 = S.beat(0, 0.5), b1 = S.beat(1, 0.6), b2 = S.beat(2, 0.6);
+          fg.innerHTML = "";
+          api.symbol(fg, "dna_helix", { x: mob ? 56 : 64, y: 58, size: 38, color: "#1f2937", accent: "#2b6f78", badgeBg: "#fffdf7", badgeBorder: "#2b6f78" });
+          api.symbol(fg, "enzyme_scissors", { x: mob ? 484 : vp.w - 64, y: 58, size: 34, color: "#1f2937", accent: "#d65a47", badgeBg: "#fffdf7", badgeBorder: "#d65a47" });
+          const title = api.el("text", { x: mob ? 104 : 108, y: 66, "font-size": mob ? 22 : 24, "font-weight": 900, fill: "#1f2937" }, "CRISPR-Cas9: 5'-NGG-3' PAM Lock");
+          fg.appendChild(title);
+          api.fitText(title, mob ? 336 : vp.w - 220, 14);
+          const tab = vp.id === "tablet";
+          api.cutout(st, "hero_cutout", {
+            x: mob ? 40 : 48, y: mob ? 140 : 104, w: mob ? 460 : tab ? 400 : 520, h: mob ? 345 : 330,
+            u: b0, clock: S.clock, floatPx: 4, shadow: true,
+          });
+          const noteX = mob ? 40 : tab ? 470 : 600;
+          const note = api.el("text", { x: noteX, y: mob ? 560 : 210, "font-size": 18, "font-weight": 800, fill: "#2b6f78" }, "20-nt sgRNA -> 3 bp cut");
+          fg.appendChild(note);
+          api.fitText(note, vp.w - noteX - 24, 12);
+        }
+      };
+    }`;
+    const qaBio = await pool.auditScene({
+      fnName: "mount_bio_cutout",
+      sceneCode: bioCutoutScene,
+      durationSec: 6,
+      chunks: [{ sc: 0, sent: 0, s: 0.1, e: 1.5, dispEnd: 1.6, words: [["</script><safe>", 0.1, 1.5]] }],
+      wordMap: { "</script>": 0.1 },
+      beatStarts: [0.2, 2.0, 4.0],
+      layoutId: "editorial-poster",
+      mustShowExact: ["CRISPR-Cas9", "20-nt sgRNA"],
+      assets: { hero_cutout: bioCutoutUrl },
+      qaDir,
+      tag: "clean_bio_cutout",
+    });
+    assert.equal(qaBio.err, null, `bio cutout error: ${qaBio.err}`);
+    assert.equal(qaBio.brokenImages, 0, "Expected transparent PNG cutout to load cleanly");
+    assert.equal(countDomIssues(qaBio.domDesktop), 0, `bio Desktop issues: ${JSON.stringify(qaBio.domDesktop)}`);
+    assert.equal(countDomIssues(qaBio.domTablet), 0, `bio Tablet issues: ${JSON.stringify(qaBio.domTablet)}`);
+    assert.equal(countDomIssues(qaBio.domMobile), 0, `bio Mobile issues: ${JSON.stringify(qaBio.domMobile)}`);
+
+    const thumbs = await generateImpulseThumbnails({
+      outDir: qaDir,
+      title: "How CRISPR-Cas9 Finds 1 Exact Target in 3 Billion DNA Base Pairs",
+      theme: IMPULSE_THEMES.architectural_cutaway,
+      topicSpec: { domain: "Molecular Biology", facts: ["3.1 billion base pairs", "20-nt sgRNA", "3 bp upstream"] },
+      heroFrameDesktop: qaBio.heroImg,
+      heroFrameMobile: qaBio.mobileHeroImg,
+      cutoutPath: path.resolve("examples/domains/cutouts/crispr_cas9_complex.png"),
+    });
+    const st16 = await fs.stat(thumbs.thumbnail16x9Path);
+    const st9 = await fs.stat(thumbs.thumbnail9x16Path);
+    assert.ok(st16.size > 15000 && st9.size > 15000, "Expected non-empty 16:9 & 9:16 cover thumbnails");
+
+    // 6. Live 3-viewport Chrome QA on api.photoCard() using the bundled CC0 photograph (realty_wall_damage.jpg) in both cards!
+    const sampleCc0PhotoUrl = pathToFileURL(path.resolve("examples/domains/photos/realty_wall_damage.jpg")).href;
+    const photoCardScene = `function mount_photo_cards(root, api) {
+      const st = api.createStage(root, { fill: "#fef7d6", color: "#141413" });
+      const bg = api.mountBackdrop(st.svg, { fill: "#fef7d6", frameStroke: "#141413", pattern: "zine_frame" });
+      const fg = api.el("g");
+      st.svg.appendChild(fg);
+      return {
+        update(S) {
+          const vp = st.update(S.viewport);
+          bg.update(vp.id);
+          const mob = vp.id === "mobile";
+          const tab = vp.id === "tablet";
+          const b0 = S.beat(0, 0.5), b1 = S.beat(1, 0.55), b2 = S.beat(2, 0.55);
+          fg.innerHTML = "";
+          const pad = mob ? 24 : tab ? 28 : 36;
+          const tY = mob ? 112 : 52;
+          const title = api.el("text", { x: pad, y: tY, "font-size": mob ? 22 : 24, "font-weight": 900, fill: "#141413" }, "Wear & Tear ($0) vs Damage");
+          fg.appendChild(title);
+          api.fitText(title, mob ? 492 : vp.w - 300, 14);
+          api.casualGauge(fg, {
+            x: mob ? 24 : vp.w - 256, y: mob ? 20 : 18, w: mob ? 492 : 232, h: 52,
+            label: "DEPOSIT SAFE", value01: api.lerp(0.85, 0.2, b2), states: ["FULL REFUND", "CHECK RECEIPT", "DISPUTE"],
+            style: "sticker", dark: false, clock: S.clock,
+          });
+          if (mob) {
+            api.photoCard(st, "photo_clean", {
+              id: "clean", x: 24, y: 146, w: 492, h: 320, u: b0, clock: S.clock,
+              badge: "$0 WEAR & TEAR", badgeColor: "#0f766e",
+              caption: "Broom-clean empty walkthrough", subcaption: "Timestamped move-out proof",
+              style: "sticker", dark: false,
+            });
+            api.photoCard(st, "photo_dmg", {
+              id: "dmg", x: 24, y: 492, w: 492, h: 320, u: b1, clock: S.clock,
+              badge: "CHARGEABLE DAMAGE", badgeColor: "#e11d48",
+              caption: "Peeling sheetrock / wall repair", subcaption: "Prorated by useful life",
+              style: "sticker", dark: false,
+            });
+          } else {
+            const cw = Math.round((vp.w - pad * 2 - 24) / 2);
+            const ch = tab ? 360 : 326;
+            api.photoCard(st, "photo_clean", {
+              id: "clean", x: pad, y: 92, w: cw, h: ch, u: b0, clock: S.clock,
+              badge: "$0 WEAR & TEAR", badgeColor: "#0f766e",
+              caption: "Broom-clean empty walkthrough", subcaption: "Timestamped move-out proof",
+              style: "sticker", dark: false,
+            });
+            api.photoCard(st, "photo_dmg", {
+              id: "dmg", x: pad + cw + 24, y: 92, w: cw, h: ch, u: b1, clock: S.clock,
+              badge: "CHARGEABLE DAMAGE", badgeColor: "#e11d48",
+              caption: "Peeling sheetrock / wall repair", subcaption: "Prorated by useful life",
+              style: "sticker", dark: false,
+            });
+          }
+        }
+      };
+    }`;
+    const qaPhoto = await pool.auditScene({
+      fnName: "mount_photo_cards",
+      sceneCode: photoCardScene,
+      durationSec: 6,
+      chunks: [],
+      wordMap: {},
+      beatStarts: [0.2, 2.0, 4.0],
+      layoutId: "editorial-poster",
+      mustShowExact: ["$0 WEAR & TEAR", "CHARGEABLE DAMAGE", "Broom-clean"],
+      assets: { photo_clean: sampleCc0PhotoUrl, photo_dmg: sampleCc0PhotoUrl },
+      qaDir,
+      tag: "clean_photo_cards",
+    });
+    assert.equal(qaPhoto.err, null, `photoCard error: ${qaPhoto.err}`);
+    assert.equal(qaPhoto.brokenImages, 0, "Expected real photoCard images to load cleanly");
+    assert.equal(countDomIssues(qaPhoto.domDesktop), 0, `photoCard Desktop issues: ${JSON.stringify(qaPhoto.domDesktop)}`);
+    assert.equal(countDomIssues(qaPhoto.domTablet), 0, `photoCard Tablet issues: ${JSON.stringify(qaPhoto.domTablet)}`);
+    assert.equal(countDomIssues(qaPhoto.domMobile), 0, `photoCard Mobile issues: ${JSON.stringify(qaPhoto.domMobile)}`);
+    assert.deepEqual(qaPhoto.missingFacts, [], `photoCard missing facts: ${JSON.stringify(qaPhoto.missingFacts)}`);
+  } finally {
+    await pool.close();
+    await fs.rm(qaDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+await test("Direct Report Ingestion parses Markdown, HTML (with inline base64 image & KPIs), and PDF cleanly", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-ingest-test-"));
+  try {
+    // 1. Markdown (README.md)
+    const mdSpec = await ingestReportToTopicSpec(path.resolve("README.md"), { maxFacts: 6 });
+    assert.ok(mdSpec.id && mdSpec.title, "Expected id and title from README.md");
+    assert.ok(mdSpec.facts.length >= 5, `Expected >=5 facts from README.md, got ${mdSpec.facts.length}`);
+    assert.ok(ALL_THEME_IDS.includes(mdSpec.preferredThemeId), `Invalid preferredThemeId: ${mdSpec.preferredThemeId}`);
+
+    // 2. HTML report with KPIs, table & inline base64 PNG image
+    const tinyPngB64 = (await fs.readFile(path.resolve("examples/domains/cutouts/lease_keys_blueprint.png"))).toString("base64");
+    const htmlPath = path.join(tmpDir, "brief.html");
+    await fs.writeFile(
+      htmlPath,
+      `<!doctype html><html><head><title>Deposit Brief</title><style>.x{color:red}</style></head><body><main class="page pharos-editorial">
+        <h1>Security Deposit Proration &amp; Move-Out Audit</h1>
+        <p class="lead">Renters save $600 to $1,400 by separating $0 wear and tear from prorated damage.</p>
+        <div class="kpis"><div class="kpi"><div class="val">20%</div><div class="lab">Max charge on a 4-year-old 5-year carpet</div></div><div class="kpi"><div class="val">14&ndash;30d</div><div class="lab">Statutory return window with 2x&ndash;3x penalties</div></div></div>
+        <section data-section="Evidence"><h2>Real Evidence</h2><p>Timestamped walkthrough photos reduce contested security deposit deductions by over 80%.</p>
+        <figure><img src="data:image/png;base64,${tinyPngB64}" alt="Move-out lease keys blueprint" /></figure></section>
+        <table><thead><tr><th>Item</th><th>Rule</th></tr></thead><tbody><tr><td>4-yr carpet</td><td>20% max prorated charge ($300 of $1,500)</td></tr><tr><td>Nail pinholes</td><td>$0 normal wear and tear</td></tr></tbody></table>
+      </main><script>console.log("ignored script noise 999");</script></body></html>`,
+      "utf8"
+    );
+    const htmlAssetsDir = path.join(tmpDir, "extracted");
+    const htmlSpec = await ingestReportToTopicSpec(htmlPath, { assetsOutDir: htmlAssetsDir, maxFacts: 6 });
+    assert.ok(htmlSpec.title.includes("Security Deposit"), `Unexpected HTML title: ${htmlSpec.title}`);
+    assert.ok(htmlSpec.facts.length >= 4, `Expected >=4 facts from HTML, got ${htmlSpec.facts.length}`);
+    assert.ok(!htmlSpec.facts.join(" ").includes("ignored script noise"), "Script contents must be stripped");
+    const assetKeys = Object.keys(htmlSpec.assets || {});
+    assert.ok(assetKeys.length >= 1, "Expected inline base64 PNG image to be extracted into assets");
+    const stImg = await fs.stat(htmlSpec.assets[assetKeys[0]]);
+    assert.ok(stImg.size > 1000, "Extracted base64 image should be non-empty");
+
+    // 3. Pure helpers sanity
+    const mdParsed = parseMarkdownReport("# Test Heading\n\n- Metric A: 42% faster\n- Metric B: $0.01/run\n", tmpDir);
+    assert.equal(mdParsed.title, "Test Heading");
+    const htmlParsed = parseHtmlReport("<h1>Alpha &amp; Beta</h1><p>Saves 50% time.</p>", tmpDir);
+    assert.equal(htmlParsed.title, "Alpha & Beta");
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+await test("Zero-Dependency PPTX/PDF Deck Export & Deterministic Chrome-to-FFmpeg MP4/GIF Export", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-export-test-"));
+  try {
+    // 0. Pure ZIP writer sanity check
+    const zipBuf = buildMinimalZip([
+      { name: "hello.txt", data: "Impulse Apache-2.0 zero-dep ZIP!" },
+      { name: "media/sample.jpg", data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]), store: true },
+    ]);
+    assert.equal(zipBuf.readUInt32LE(0), 0x04034b50, "ZIP must start with PK\\x03\\x04 header");
+    const testZipPath = path.join(tmpDir, "unit.zip");
+    await fs.writeFile(testZipPath, zipBuf);
+    execFileSync("unzip", ["-t", testZipPath], { stdio: "ignore" });
+
+    // Build a tiny self-contained synthetic 1-scene buildDir (zero dependency on dist/)
+    const buildDir = path.join(tmpDir, "build");
+    const assetsDir = path.join(buildDir, "assets");
+    await fs.mkdir(assetsDir, { recursive: true });
+    await fs.copyFile(path.resolve("examples/domains/photos/realty_wall_damage.jpg"), path.join(assetsDir, "photo_room.jpg"));
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1.2", "-c:a", "libmp3lame", "-b:a", "96k", path.join(buildDir, "narration.mp3")], { stdio: "ignore" });
+
+    const sceneCode = `function mount_export_demo_s1(root, api) {
+      const st = api.createStage(root, { fill: "#fef7d6", color: "#141413" });
+      const bg = api.mountBackdrop(st.svg, { fill: "#fef7d6", frameStroke: "#141413", pattern: "zine_frame" });
+      const fg = api.el("g");
+      st.svg.appendChild(fg);
+      return {
+        update(S) {
+          const vp = st.update(S.viewport);
+          bg.update(vp.id);
+          const mob = vp.id === "mobile";
+          const b0 = S.beat(0, 0.4);
+          fg.innerHTML = "";
+          const t = api.el("text", { x: mob ? 24 : 36, y: mob ? 112 : 54, "font-size": mob ? 22 : 24, "font-weight": 900, fill: "#141413" }, "Impulse Export Proof");
+          fg.appendChild(t);
+          api.photoCard(st, "photo_room", {
+            id: "demo_room", x: mob ? 24 : 36, y: mob ? 150 : 94, w: mob ? 492 : vp.w - 72, h: mob ? 380 : 320,
+            u: b0, clock: S.clock, badge: "VERIFIED EXPORT", badgeColor: "#0f766e",
+            caption: "CC0 sheetrock repair sample", style: "sticker", dark: false,
+          });
+        }
+      };
+    }`;
+
+    const cache = {
+      blueprint: { chosenTheme: IMPULSE_THEMES.pop_zine_brutalist, vibe: "punchy", hookStrategy: "Deterministic multi-format export proof." },
+      scenesAudio: [{ durationSec: 1.2, chunks: [{ s: 0.05, e: 1.15, dispEnd: 1.18, words: [["Verified", 0.05, 0.55], ["export", 0.58, 1.15]] }] }],
+      finalScenes: [{
+        id: "s1", layout: "editorial-poster", fnName: "mount_export_demo_s1", shortLabel: "1 · Export Proof",
+        narration: "Verified export across MP4, PowerPoint, and PDF.", mustShowExact: ["VERIFIED EXPORT"],
+        beatStarts: [0.08], durationSec: 1.2, wordMap: { verified: 0.05, export: 0.58 }, code: sceneCode,
+      }],
+    };
+    const manifest = {
+      engine: "impulse-video", version: IMPULSE_VERSION, id: "v10_demo", title: "Impulse Export Proof",
+      theme: "Neo-Brutalist Pop-Zine", themeId: "pop_zine_brutalist", vibe: "punchy",
+      toneLock: IMPULSE_THEMES.pop_zine_brutalist.toneLock, durationSec: 1.2,
+      assets: { photo_room: "./assets/photo_room.jpg" },
+      scenes: [{ id: "s1", layout: "editorial-poster", shortLabel: "1 · Export Proof", durationSec: 1.2 }],
+    };
+    await fs.writeFile(path.join(buildDir, "scenes.cache.json"), JSON.stringify(cache, null, 2));
+    await fs.writeFile(path.join(buildDir, "manifest.json"), JSON.stringify(manifest, null, 2));
+
+    // 1. PowerPoint (.pptx) with omitted outPath (defaults to <buildDir>/exports/deck.pptx) + unzip -t & v1.0.0 metadata check
+    const pptxRes = await exportImpulsePptx({ buildDir, mode: "scenes", includeNotes: true, includeCover: true });
+    assert.equal(pptxRes.ok, true);
+    assert.equal(pptxRes.outPath, path.join(buildDir, "exports", "deck.pptx"), "Expected omitted outPath to default to <buildDir>/exports/deck.pptx");
+    assert.equal(pptxRes.slideCount, 2, "Expected cover + 1 scene slide");
+    assert.ok(pptxRes.bytes > 15000, "Expected non-empty .pptx archive");
+    execFileSync("unzip", ["-t", pptxRes.outPath], { stdio: "ignore" });
+    const coreXml = execFileSync("unzip", ["-p", pptxRes.outPath, "docProps/core.xml"], { encoding: "utf8" });
+    const appXml = execFileSync("unzip", ["-p", pptxRes.outPath, "docProps/app.xml"], { encoding: "utf8" });
+    assert.ok(coreXml.includes(`Impulse v${IMPULSE_VERSION}`), `Expected core.xml to stamp Impulse v${IMPULSE_VERSION}`);
+    assert.equal(coreXml.includes("1.6"), false, "core.xml must not stamp stale 1.6 version");
+    assert.ok(appXml.includes(`Impulse v${IMPULSE_VERSION} Deck Exporter`), `Expected app.xml Application to stamp Impulse v${IMPULSE_VERSION}`);
+    assert.ok(appXml.includes("<AppVersion>1.0000</AppVersion>"), `Expected app.xml AppVersion 1.0000, got: ${appXml}`);
+    assert.equal(appXml.includes("1.6"), false, "app.xml must not stamp stale 1.6 version");
+
+    // 2. Executive PDF (.pdf) with omitted outPath (defaults to <buildDir>/exports/deck.pdf)
+    const pdfRes = await exportImpulsePdf({ buildDir, mode: "scenes", includeNotes: true, includeCover: true });
+    assert.equal(pdfRes.ok, true);
+    assert.equal(pdfRes.outPath, path.join(buildDir, "exports", "deck.pdf"), "Expected omitted outPath to default to <buildDir>/exports/deck.pdf");
+    assert.equal(pdfRes.pageCount, 2);
+    const pdfHead = (await fs.readFile(pdfRes.outPath)).subarray(0, 5).toString("utf8");
+    assert.equal(pdfHead, "%PDF-", "Expected valid PDF header");
+
+    // 3. Deterministic Full HD 1080p Chrome-to-FFmpeg MP4 (viewport: "all" -> 1920x1080 + 1080x1920) + ffprobe check
+    assert.equal(VIDEO_EXPORT_PRESETS.desktop.width, 1920);
+    assert.equal(VIDEO_EXPORT_PRESETS.mobile.height, 1920);
+    const mp4Out = path.join(tmpDir, "video.mp4");
+    const mp4Res = await exportImpulseVideo({ buildDir, outPath: mp4Out, format: "mp4", viewport: "all", resolution: "1080p", fps: 10, workers: 1, maxDurationSec: 0.6 });
+    assert.equal(mp4Res.ok, true);
+    assert.equal(mp4Res.outputs.length, 2, "Expected both 16:9 and 9:16 1080p MP4 outputs");
+    for (const [idx, expected] of [[0, [1920, 1080]], [1, [1080, 1920]]]) {
+      const o = mp4Res.outputs[idx];
+      assert.equal(o.brokenImages, 0, `Expected 0 brokenImages on ${o.viewport}`);
+      const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", o.outPath], { encoding: "utf8" }));
+      const vStream = probe.streams.find((s) => s.codec_type === "video");
+      const aStream = probe.streams.find((s) => s.codec_type === "audio");
+      assert.equal(vStream.codec_name, "h264");
+      assert.equal(vStream.width, expected[0]);
+      assert.equal(vStream.height, expected[1]);
+      assert.ok(aStream && aStream.codec_name === "aac", "Expected muxed AAC audio track");
+    }
+
+    // 4. Browser Slide Deck (Canva / Google Slides 60fps HTML5 presentation)
+    const slidesOut = path.join(tmpDir, "slides.html");
+    const slidesRes = await exportImpulseSlides({ buildDir, outPath: slidesOut, embedAssets: true, includeCover: true });
+    assert.equal(slidesRes.ok, true);
+    assert.equal(slidesRes.slideCount, 2, "Expected cover + 1 interactive slide");
+    const slidesHtml = await fs.readFile(slidesOut, "utf8");
+    const styleBody = slidesHtml.match(/<style>([\s\S]*?)<\/style>/)?.[1] || "";
+    const scriptBody = slidesHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] || "";
+    assert.ok(!/https?:\/\//.test(scriptBody), "slides.html script must stay 100% CSP-safe with zero literal http(s)://");
+    assert.ok(slidesHtml.includes("__impulseDeck_"), "Expected deterministic browser deck controller");
+    assert.ok(scriptBody.includes('mode: "beat"'), "Expected manual motion stepping (mode: beat) as default");
+    assert.ok(slidesHtml.includes("<svg ") && !slidesHtml.includes("[B]") && !slidesHtml.includes("[G]"), "Expected crisp SVG icon chrome with zero keycap badge clutter");
+    assert.ok(!/border-left:\s*[3-9]px/i.test(styleBody), "slides.html CSS must avoid thick border-left callout slop");
+    assert.ok(!/border-radius:\s*(?:[4-9]|\d{2,})px/i.test(styleBody), "slides.html CSS must keep Swiss <=3px radii");
+    assert.ok(!/text-transform:\s*uppercase/i.test(styleBody), "slides.html CSS must avoid uppercase pill chrome");
+    assert.ok(!/transition:\s*all\b/i.test(styleBody), "slides.html CSS must avoid transition: all");
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+console.log(`\nALL ${passed} IMPULSE v${IMPULSE_VERSION} TESTS PASSED!`);

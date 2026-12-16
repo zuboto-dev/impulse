@@ -1,0 +1,18 @@
+{
+  "id": "art_great_wave_secret",
+  "title": "The Hidden Secret Inside Hokusai's Great Wave (1831)",
+  "domain": "Art History",
+  "sourceLabel": "Edo Woodblock Chemistry & Composition (1831)",
+  "sceneCount": 4,
+  "vibe": "editorial",
+  "preferredThemeId": "illustrated_field_manual",
+  "preferredLayouts": ["editorial-poster", "depth-cutaway", "spatial-atlas", "before-after"],
+  "learnerContext": "Art lovers and visual thinkers who recognize Hokusai's iconic Great Wave instantly but have never noticed the chemistry, hidden boats, and geometry that made it revolutionary.",
+  "facts": [
+    "1831 print: Katsushika Hokusai created 'Under the Wave off Kanagawa' at age 70 — NOT a painting, but a multi-block woodblock print (ukiyo-e) stamped ~5,000–8,000 times and sold for roughly the price of two bowls of noodles",
+    "Smuggled chemistry breakthrough: traditional Japanese indigo faded fast; the vivid electric blue was Prussian Blue (Fe4[Fe(CN)6]3), a synthetic pigment invented accidentally in Berlin in 1706 and imported by Dutch traders through Nagasaki",
+    "Hidden drama most viewers miss: tucked inside the troughs are THREE slender 12-meter oshiokuri-bune fast boats carrying 30 crouched fishermen rushing live fish toward Edo (Tokyo) markets",
+    "Visual geometry trick: the towering claw-like wave uses nested self-similar fractal curves on the left while framing tiny snow-capped Mount Fuji inside its hollow arch on the exact horizon balance point",
+    "Cultural irony: a European synthetic dye imported to isolated Edo Japan sparked a print that later traveled back to Paris and reshaped Van Gogh, Monet, and Debussy"
+  ]
+}

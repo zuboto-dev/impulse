@@ -1,0 +1,18 @@
+{
+  "id": "geo_wallace_line",
+  "title": "The Invisible Wall Between Bali and Lombok: The Wallace Line",
+  "domain": "Physical Geography & Biogeography",
+  "sourceLabel": "Island Biogeography & Pleistocene Sea Levels",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "kinetic_transit_atlas",
+  "preferredLayouts": ["editorial-poster", "spatial-atlas", "depth-cutaway", "before-after"],
+  "learnerContext": "Geography enthusiasts, travelers, and nature fans fascinated by how invisible underwater topography shapes entire continents of wildlife.",
+  "facts": [
+    "Geographical paradox: the Indonesian islands of Bali and Lombok sit just 35 km (22 miles) apart — close enough to see across on a clear morning — yet almost no land mammals or non-migratory birds cross between them",
+    "West of the line (Bali & Sunda Shelf): Asian fauna — tigers, elephants, orangutans, woodpeckers, and barbets; East of the line (Lombok & Sahul side): Australian-linked fauna — cockatoos, honeyeaters, megapodes, and marsupials",
+    "Alfred Russel Wallace spotted this sharp biological boundary in 1856 while mapping the Malay Archipelago, independently helping spark modern evolutionary biogeography",
+    "The underwater explanation: during the Last Glacial Maximum (~20,000 years ago), global sea levels dropped ~120 meters — turning the shallow Sunda Shelf (~40–80 m deep) into dry land connecting Bali to Asia",
+    "Meanwhile the Lombok Strait plunges over 1,200 meters deep with fierce north-to-south currents (the Indonesian Throughflow) — staying an impassable 20+ km saltwater moat for 50 million years"
+  ]
+}

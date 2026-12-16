@@ -1,0 +1,1039 @@
+/**
+ * impulse/src/engine.mjs — Impulse Storytelling, Multi-Format, High-Detail & Multi-Output Video Engine (Apache-2.0)
+ *
+ * Zero dependencies. Pipeline:
+ *   Stage 1A: Story Architect (Narrative Arc, Cold-Open Hook, Variable Pacing, Concrete Detail Mapping + Anti-Slop Script Audit)
+ *   Stage 1B: Cinematographer (11 Native Multi-Ratio Formats, Recurring Motif Continuity, 3-Layer Visual Detail Plan)
+ *   Stage 2 : Parallel Documentary-Directed TTS + Dynamic Editorial Pauses + SHA-256 Cache + Batched Parakeet Alignment
+ *   Stage 3 : Parallel High-Detail Multi-Format Scene Authoring + Visual Craft Audit
+ *   Stage 4A: Persistent Single-Browser 3-Viewport Hybrid Chrome QA + Coordinate/Fact Auto-Repair
+ *   Stage 4B: Multimodal Vision Film Critic (Dailies Review on Rendered Frames + Safe Zero-Regression Polish)
+ */
+import fs from "node:fs/promises";
+import fsSync from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { IMPULSE_THEMES, ALL_THEME_IDS, normalizeThemeId, getThemeSpec, assertReferenceFree } from "./themes.mjs";
+import { IMPULSE_LAYOUTS, NATIVE_FORMAT_IDS, computeSceneBeatStarts } from "./motion-kit.mjs";
+import {
+  IMPULSE_CRAFT_PLAYBOOK,
+  LAYOUT_REFERENCE_SHOTS,
+  buildImpulseSceneContract,
+  sanitizeImpulseSceneJs,
+  validateImpulseSceneJs,
+} from "./playbook.mjs";
+import {
+  IMPULSE_VIBES,
+  normalizeVibe,
+  auditScriptAntiSlop,
+  auditVisualCraft,
+  enforceThemeToneCongruence,
+  buildStoryArchitectPrompt,
+  buildCinematographerPrompt,
+} from "./story-craft.mjs";
+import { critiqueSceneFrames, resolveCriticProviders } from "./film-critic.mjs";
+import { synthesizeAndAlignScenes, stitchMasterNarration, validateTtsProvider } from "./audio-align.mjs";
+import { callImpulseModel, normalizeAgentSpec } from "./adapters.mjs";
+import { createChromeAuditPool, countDomIssues } from "./chrome-gate.mjs";
+import { compilePharosEmbedBundle, compileStandalonePlayerHtml } from "./player-compiler.mjs";
+import { IMPULSE_SYMBOLS, suggestSymbolsForTopic } from "./symbols.mjs";
+import { generateImpulseThumbnails } from "./thumbnails.mjs";
+import { createPerfTracker } from "./perf-telemetry.mjs";
+export { buildImpulseBatch } from "./batch-runner.mjs";
+export { exportImpulseVideo, VIDEO_EXPORT_PRESETS, VIDEO_EXPORT_PRESETS_720P, resolveBuildAssets } from "./exporter-video.mjs";
+export { exportImpulsePptx, exportImpulsePdf, captureDeckSlides, buildMinimalZip } from "./exporter-deck.mjs";
+export { exportImpulseSlides, compileSlidesDeckBundle, compileStandaloneSlidesHtml } from "./exporter-slides.mjs";
+export { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport, decodeHtmlEntities } from "./ingest.mjs";
+
+export const IMPULSE_VERSION = "1.0.0";
+
+function renderSymbolInlineSvg(symbolId, { color = "#0f172a", accent = "#0f766e" } = {}) {
+  const sym = IMPULSE_SYMBOLS[symbolId] || IMPULSE_SYMBOLS.sparkles;
+  if (!sym) return "";
+  const body = (sym.shapes || []).map((sh) => {
+    const attrs = { ...sh.attrs };
+    if (sh.role === "accent") {
+      if (attrs.stroke !== "none") attrs.stroke = accent;
+      if (attrs.fill && attrs.fill !== "none") attrs.fill = accent;
+    } else if (sh.role === "fill") {
+      attrs.fill = accent;
+      if (attrs.opacity === undefined) attrs.opacity = "0.22";
+      if (!attrs.stroke) attrs.stroke = "none";
+    } else {
+      if (attrs.stroke !== "none") attrs.stroke = color;
+      if (!attrs.fill) attrs.fill = "none";
+    }
+    if (attrs.stroke && attrs.stroke !== "none" && !attrs["stroke-width"]) attrs["stroke-width"] = "1.9";
+    if (attrs.stroke && attrs.stroke !== "none") {
+      attrs["stroke-linecap"] = attrs["stroke-linecap"] || "round";
+      attrs["stroke-linejoin"] = attrs["stroke-linejoin"] || "round";
+    }
+    const kv = Object.entries(attrs).map(([k, v]) => `${k}="${String(v).replace(/"/g, "&quot;")}"`).join(" ");
+    return `<${sh.tag} ${kv} />`;
+  }).join("");
+  return `<svg viewBox="${sym.viewBox || "0 0 24 24"}" width="44" height="44" aria-hidden="true">${body}</svg>`;
+}
+
+function stripFences(raw) {
+  const s = String(raw || "").trim();
+  const m = s.match(/```(?:javascript|json|js)?\s*([\s\S]*?)```/i);
+  if (m) return m[1].trim();
+  return s.replace(/^```(?:javascript|json|js)?\s*/i, "").replace(/```\s*$/i, "").trim();
+}
+
+function parseJsonResilient(raw) {
+  const cleaned = stripFences(raw);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error("Invalid JSON from Director");
+  }
+}
+
+async function callJsonWithRepair(prompt, agentSpec, tag, perf = null, stage = "director") {
+  let res = await callImpulseModel(prompt, agentSpec, tag);
+  if (perf) perf.recordLlmCall({ stage, agentSpec, promptChars: prompt.length, responseChars: (res.text || "").length, sec: res.sec });
+  try {
+    return { data: parseJsonResilient(res.text), sec: res.sec };
+  } catch {
+    console.log(`  [${tag}] Non-strict JSON; retrying with JSON repair...`);
+    const repPrompt = `Fix this output into STRICT valid JSON matching the requested schema (no markdown fences, no commentary):\n\n${res.text}`;
+    const rep = await callImpulseModel(repPrompt, agentSpec, `${tag}_repair`);
+    if (perf) perf.recordLlmCall({ stage, agentSpec, promptChars: repPrompt.length, responseChars: (rep.text || "").length, sec: rep.sec });
+    return { data: parseJsonResilient(rep.text), sec: Number((res.sec + rep.sec).toFixed(2)) };
+  }
+}
+
+async function prepareAssets(rawAssets, { inputDir, outDir, assetUrls = {} }) {
+  const qaAssets = {};
+  const standaloneAssets = {};
+  const embedAssets = {};
+  const localAssetPaths = {};
+  const entries = Object.entries(rawAssets || {});
+  if (entries.length === 0) return { qaAssets, standaloneAssets, embedAssets, localAssetPaths };
+
+  const assetsOutDir = path.join(outDir, "assets");
+  await fs.mkdir(assetsOutDir, { recursive: true });
+
+  for (const [key, rawVal] of entries) {
+    const val = String(rawVal || "").trim();
+    if (!val) continue;
+    const candidate = path.isAbsolute(val) ? val : path.resolve(inputDir || process.cwd(), val);
+    if (fsSync.existsSync(candidate) && fsSync.statSync(candidate).isFile()) {
+      const ext = path.extname(candidate) || ".png";
+      const safeFile = `${key.replace(/[^a-z0-9_-]/gi, "_")}${ext}`;
+      const dest = path.join(assetsOutDir, safeFile);
+      await fs.copyFile(candidate, dest);
+      qaAssets[key] = pathToFileURL(dest).href;
+      standaloneAssets[key] = `./assets/${safeFile}`;
+      embedAssets[key] = assetUrls[key] || `./assets/${safeFile}`;
+      localAssetPaths[key] = dest;
+    } else if (val.startsWith("/") || val.startsWith("./")) {
+      if (val.startsWith("./") || /\.(png|jpe?g|webp|svg|gif|mp3|wav)$/i.test(val)) {
+        console.warn(`[Impulse:assets] Warning: local asset "${key}" not found on disk at ${candidate}; passing "${val}" through as-is.`);
+      }
+      qaAssets[key] = val;
+      standaloneAssets[key] = val;
+      embedAssets[key] = assetUrls[key] || val;
+    }
+  }
+  return { qaAssets, standaloneAssets, embedAssets, localAssetPaths };
+}
+
+function stitchProofStrip(imgPaths, outPath, { tileW, tileH, pad = 2 }) {
+  const n = imgPaths.length;
+  if (n === 0) return;
+  const fullW = tileW + pad * 2;
+  const fullH = tileH + pad * 2;
+  const args = ["-y", "-loglevel", "error"];
+  for (const p of imgPaths) args.push("-i", p);
+
+  if (n === 1) {
+    args.push("-vf", `scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b`, "-frames:v", "1", "-q:v", "3", outPath);
+    execFileSync("ffmpeg", args);
+    return;
+  }
+
+  if (n <= 4) {
+    const filters = imgPaths.map((_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`);
+    const inputs = imgPaths.map((_, i) => `[v${i}]`).join("");
+    args.push("-filter_complex", `${filters.join(";")};${inputs}hstack=inputs=${n}`, "-frames:v", "1", "-q:v", "3", outPath);
+    execFileSync("ffmpeg", args);
+    return;
+  }
+
+  const cols = Math.ceil(n / 2);
+  const filters = imgPaths.map((_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`);
+  const row1 = Array.from({ length: cols }, (_, i) => `[v${i}]`).join("");
+  const row2Parts = [];
+  for (let i = cols; i < n; i++) row2Parts.push(`[v${i}]`);
+  if (n < cols * 2) {
+    filters.push(`color=c=#1e293b:s=${fullW}x${fullH}:d=1[blank]`);
+    for (let k = n; k < cols * 2; k++) row2Parts.push("[blank]");
+  }
+  const fc = `${filters.join(";")};${row1}hstack=inputs=${cols}[r1];${row2Parts.join("")}hstack=inputs=${cols}[r2];[r1][r2]vstack=inputs=2`;
+  args.push("-filter_complex", fc, "-frames:v", "1", "-q:v", "3", outPath);
+  execFileSync("ffmpeg", args);
+}
+
+async function runWritersRoomDirector({ topicSpec, directorSpec, targetSceneCount, availableAssets, mode, vibe = "editorial", themeId = null, slug, perf = null }) {
+  // Pass 1A: Story Architect (pure storytelling, hooks, variable pacing, cohesive visual world & concrete detail mapping)
+  const storyPrompt = buildStoryArchitectPrompt(topicSpec, { targetSceneCount, availableAssets, vibe, themeId });
+  assertReferenceFree(storyPrompt, `impulse_story_${slug}`);
+  console.log(`[Impulse:${slug}] Stage 1A/4 — Story Architect [${vibe}${themeId ? ` · ${themeId}` : ""}] (${directorSpec})...`);
+  let { data: storyPlan, sec: storySec } = await callJsonWithRepair(storyPrompt, directorSpec, `story_${slug}`, perf, "stage1a_story");
+  if (!Array.isArray(storyPlan?.scenes) || storyPlan.scenes.length < 2) {
+    throw new Error("Story Architect must return at least 2 scenes");
+  }
+
+  const effectiveStoryTheme = normalizeThemeId(themeId || topicSpec.preferredThemeId || storyPlan.recommendedThemeId);
+
+  // Deterministic Anti-Slop, Detail Density & Style-Tone Congruence Gate (+ 1 automatic Script Polish pass if flagged)
+  let storyAudit = auditScriptAntiSlop(storyPlan, topicSpec, { vibe, themeId: effectiveStoryTheme });
+  console.log(`  Story Audit Pass 1: score=${storyAudit.score}/100 | words=${storyAudit.stats.totalWords} [${storyAudit.stats.sceneWordCounts.join("/")}] | numbers=${storyAudit.stats.distinctNumbers} | mustShow=${storyAudit.stats.totalMustShow} | issues=${storyAudit.issues.length}`);
+  if (!storyAudit.passed) {
+    console.log(`  Polishing script to fix ${storyAudit.issues.length} anti-slop / detail / tone issue(s)...`);
+    const polishPrompt = `You are a Brutally Honest Short-Form Script Editor polishing a narration script (vibe="${vibe}"${effectiveStoryTheme ? `, theme="${effectiveStoryTheme}"` : ""}).
+Fix EVERY single issue below while keeping the EXACT same JSON schema, strengthening concrete technical/factual details (exact numbers, mechanisms, named components), sharpening the cold-open hook, honoring style-tone congruence, and removing every trace of AI-slop language:
+
+ISSUES TO FIX:
+${storyAudit.issues.map((x, i) => `${i + 1}. ${x}`).join("\n")}
+
+VERIFIED FACTS TO GROUND EVERY DETAIL:
+${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
+
+PREVIOUS STORY JSON:
+${JSON.stringify(storyPlan, null, 2)}
+
+Return STRICT JSON ONLY (no markdown fences).`;
+    assertReferenceFree(polishPrompt, `impulse_story_polish_${slug}`);
+    const polished = await callJsonWithRepair(polishPrompt, directorSpec, `story_polish_${slug}`, perf, "stage1a_story");
+    if (Array.isArray(polished.data?.scenes) && polished.data.scenes.length >= 2) {
+      storyPlan = polished.data;
+      storySec = Number((storySec + polished.sec).toFixed(2));
+      storyAudit = auditScriptAntiSlop(storyPlan, topicSpec, { vibe, themeId: effectiveStoryTheme });
+      console.log(`  Story Audit Pass 2: score=${storyAudit.score}/100 | words=${storyAudit.stats.totalWords} [${storyAudit.stats.sceneWordCounts.join("/")}] | numbers=${storyAudit.stats.distinctNumbers} | issues=${storyAudit.issues.length}`);
+    }
+  }
+  if (perf) perf.recordStage("stage1a_story", storySec, { score: storyAudit.score });
+
+  // Pass 1B: Cinematographer (format mix, recurring visual motif, theme-matched gauge & 3-layer detail choreography)
+  const cinePrompt = buildCinematographerPrompt(storyPlan, topicSpec, { availableAssets, mode, vibe, themeId: effectiveStoryTheme });
+  assertReferenceFree(cinePrompt, `impulse_cine_${slug}`);
+  console.log(`[Impulse:${slug}] Stage 1B/4 — Cinematographer & Visual Continuity [${vibe}${effectiveStoryTheme ? ` · ${effectiveStoryTheme}` : ""}] (${directorSpec})...`);
+  const { data: cinePlan, sec: cineSec } = await callJsonWithRepair(cinePrompt, directorSpec, `cine_${slug}`, perf, "stage1b_cine");
+  if (perf) perf.recordStage("stage1b_cine", cineSec);
+
+  const dirById = new Map((cinePlan.sceneDirection || []).map((d, idx) => [d.id || `s${idx + 1}`, d]));
+  const mergedScenes = storyPlan.scenes.map((sc, i) => {
+    const id = `s${i + 1}`;
+    const d = dirById.get(sc.id) || dirById.get(id) || (cinePlan.sceneDirection || [])[i] || {};
+    const beats = (sc.beats || []).map((b, bi) => {
+      const ch = (d.beatChoreography || [])[bi] || {};
+      return {
+        sentence: b.sentence,
+        anchorWord: b.anchorWord,
+        storyBeat: b.storyBeat || "",
+        slotIdx: ch.slotIdx ?? bi,
+        motionVerb: ch.motionVerb || "draw",
+        action: ch.action || b.storyBeat || "",
+      };
+    });
+    return {
+      ...sc,
+      id,
+      layout: d.layout || "chambers",
+      cameraIntent: d.cameraIntent || "",
+      groundDetails: d.groundDetails || "",
+      motifBridge: d.motifBridge || "",
+      beats,
+    };
+  });
+
+  return {
+    bpRaw: {
+      vibe,
+      narrativeArcId: storyPlan.narrativeArcId || "paradox_reveal",
+      hookStrategy: storyPlan.hookStrategy || "",
+      recurringMotif: storyPlan.recurringMotif || cinePlan.visualIdentity?.recurringMotif || "",
+      casualGaugeSpec: storyPlan.casualGaugeSpec || null,
+      chosenThemeId: cinePlan.chosenThemeId || effectiveStoryTheme,
+      themeRationale: cinePlan.themeRationale,
+      visualIdentity: cinePlan.visualIdentity,
+      storyAudit,
+      scenes: mergedScenes,
+    },
+    directorSec: Number((storySec + cineSec).toFixed(2)),
+  };
+}
+
+async function runSinglePassDirector({ topicSpec, directorSpec, targetSceneCount, availableAssets, mode, slug }) {
+  const themeMenu = Object.values(IMPULSE_THEMES)
+    .map((t) => `- ${t.id}: ${t.name} — ${t.tagline}. Best for: ${t.bestFor}`)
+    .join("\n");
+  const nativeMenu = NATIVE_FORMAT_IDS
+    .map((id) => {
+      const l = IMPULSE_LAYOUTS[id];
+      return `- "${l.id}" (${l.name} | ${l.modality}): ${l.bestFor}`;
+    })
+    .join("\n");
+
+  const preferredLayoutsHint =
+    mode === "open-world"
+      ? `Use layout="open-world" for ALL ${targetSceneCount} scenes.`
+      : Array.isArray(topicSpec.preferredLayouts) && topicSpec.preferredLayouts.length >= 2
+        ? `Use these exact scene layouts in order: ${topicSpec.preferredLayouts.map((l, idx) => `s${idx + 1}="${l}"`).join(", ")}.`
+        : `Pick the best native format per scene from the 11 formats above.`;
+
+  const dirPrompt = `You are the Impulse v${IMPULSE_VERSION} single-pass Director designing a responsive ${targetSceneCount}-scene short-form explainer (~${targetSceneCount * 17}s total) across Desktop (16:9), Tablet (4:3), and Mobile (9:16).
+Domain: ${topicSpec.domain || "Technical Report"}
+Source: ${topicSpec.sourceLabel || topicSpec.title}
+Topic: ${topicSpec.title}
+${topicSpec.learnerContext ? `Audience Context: ${topicSpec.learnerContext}\n` : ""}Verified Facts:
+${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
+
+Curated 9-Theme Library (${topicSpec.preferredThemeId ? `locked to ${topicSpec.preferredThemeId}` : "pick the SINGLE BEST fit"}):
+${themeMenu}
+
+11 Native Multi-Ratio Formats:
+${nativeMenu}
+${preferredLayoutsHint}
+
+Design EXACTLY ${targetSceneCount} scenes ("s1".."s${targetSceneCount}"), each with 3 spoken sentences (32-46 words total) and exact mustShowExact labels.
+Return STRICT JSON ONLY (no markdown fences):
+{
+  "chosenThemeId": "${ALL_THEME_IDS.join("|")}",
+  "themeRationale": "1-2 sentences.",
+  "visualIdentity": { "headerStyle": "...", "chromeStyle": "...", "accentPrimary": "#0f766e", "accentSecondary": "#d97706" },
+  "scenes": [
+    {
+      "id": "s1",
+      "layout": "${NATIVE_FORMAT_IDS.join("|")}",
+      "shortLabel": "1 · Short Label",
+      "narration": "Sentence 1. Sentence 2. Sentence 3.",
+      "mustShowExact": ["..."],
+      "beats": [
+        { "sentence": "...", "anchorWord": "...", "slotIdx": 0, "motionVerb": "draw", "action": "..." },
+        { "sentence": "...", "anchorWord": "...", "slotIdx": 1, "motionVerb": "flow", "action": "..." },
+        { "sentence": "...", "anchorWord": "...", "slotIdx": 2, "motionVerb": "settle", "action": "..." }
+      ]
+    }
+  ]
+}`;
+  assertReferenceFree(dirPrompt, `impulse_dir_${slug}`);
+  console.log(`[Impulse:${slug}] Stage 1/4 — Single-Pass Director (${directorSpec})...`);
+  const { data: bpRaw, sec: directorSec } = await callJsonWithRepair(dirPrompt, directorSpec, `dir_${slug}`);
+  if (!Array.isArray(bpRaw?.scenes) || bpRaw.scenes.length < 2) {
+    throw new Error("Director blueprint must contain at least 2 scenes");
+  }
+  bpRaw.storyAudit = auditScriptAntiSlop(bpRaw, topicSpec);
+  return { bpRaw, directorSec };
+}
+
+function buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe = "editorial", availableAssets, fnName, prefix }) {
+  const layoutId = sc.layout;
+  const lay = IMPULSE_LAYOUTS[layoutId] || IMPULSE_LAYOUTS.chambers;
+  const beatSummary = (sc.beats || [])
+    .map((b, bi) => `  Beat ${bi} (onset t=${aud.beatStarts[bi] ?? 0}s): "${b.sentence}" | Slot=${b.slotIdx ?? bi} | Verb=${b.motionVerb || "draw"} | Action=${b.action || b.storyBeat || ""}`)
+    .join("\n");
+
+  const photoAssets = availableAssets.filter((k) => /^photo_/i.test(k));
+  const assetNote = availableAssets.length > 0
+    ? `\nAVAILABLE REAL PHOTOGRAPHS & TRANSPARENT CUTOUT ASSETS: ${JSON.stringify(availableAssets)}${
+        photoAssets.length > 0
+          ? `\n  - REAL PHOTOGRAPHIC EXAMPLES (${photoAssets.join(", ")}): SHOW real photos on screen instead of describing physical examples only in words! Frame each real photo via \`api.photoCard(st, "photo_...", { id, x, y, w, h, u, clock: S.clock, caption, subcaption, badge, badgeColor, style: "${chosenTheme.toneLock?.gaugeStyle || "editorial"}", dark: ${Boolean(chosenTheme.toneLock?.dark)} })\` (supports smooth 60fps Ken Burns slow-zoom, theme-matched frame, crisp top-left verdict badge, and non-overlapping bottom caption strip!). On Desktop/Tablet place comparison photoCards side-by-side; on Mobile 9:16 stack photoCards cleanly vertically inside \`y < 860\`!`
+          : ""
+      }\n  - For transparent-background PNG cutouts (like "hero_cutout"), composite cleanly inside \`st.mediaLayer\` via \`api.cutout(st, "hero_cutout", { x, y, w, h, u: S.beat(0), clock: S.clock, floatPx: 4, shadow: true })\` — NEVER place text on top of the cutout area, keep it cleanly framed beside or above/below callouts!\n  - For full-frame UI screenshots, use \`api.mountMedia(st, key, ...)\` or \`api.assetUrl(key)\`.\n`
+    : "";
+
+  const symSuggestion = suggestSymbolsForTopic(topicSpec);
+  const symbolNote = symSuggestion?.guide
+    ? `BUILT-IN VECTOR SYMBOLS AVAILABLE (\`api.symbol(svg, name, { x, y, size, color, accent, badgeBg? })\`): ${symSuggestion.guide}`
+    : "";
+
+  const gaugeNote = (vibe === "punchy" || vibe === "doomscroll") && (casualGaugeSpec || sc.gaugeArc || sc.stampCallout)
+    ? `THEME-MATCHED LIVE GAUGE & STAMP SPEC (VIBE="${vibe}" | THEME="${chosenTheme.id}" | STYLE="${chosenTheme.toneLock?.gaugeStyle || "telemetry"}"): Gauge=${JSON.stringify(casualGaugeSpec || { label: chosenTheme.toneLock?.exampleGaugeLabel || "STATUS", states: chosenTheme.toneLock?.exampleGaugeStates || ["OPTIMAL", "ELEVATED", "CRITICAL"], style: chosenTheme.toneLock?.gaugeStyle || "telemetry", dark: chosenTheme.toneLock?.dark ?? true })} | Scene Arc=${JSON.stringify(sc.gaugeArc || { from01: 0.75, to01: 0.9, valueText: "" })} | Reaction Stamp="${sc.stampCallout || ""}"`
+    : "";
+
+  const detailDirectives = [
+    sc.narrativeRole ? `NARRATIVE ROLE: ${sc.narrativeRole}` : "",
+    gaugeNote,
+    symbolNote,
+    sc.cameraIntent ? `CAMERA & STAGING INTENT: ${sc.cameraIntent}` : "",
+    sc.groundDetails ? `SCHEMATIC GROUND DETAILS (15-28% contrast tactile craft): ${sc.groundDetails}` : "",
+    sc.motifBridge ? `RECURRING MOTIF CONTINUITY: ${sc.motifBridge}` : "",
+    Array.isArray(sc.visualDetails) && sc.visualDetails.length
+      ? `HIGH-DETAIL CONCRETE VISUALS TO RENDER:\n${sc.visualDetails.map((d, idx) => `  ${idx + 1}. ${d}`).join("\n")}`
+      : "",
+  ].filter(Boolean).join("\n");
+
+  return `You are a Principal Motion-Graphics Director & Responsive Visual Engineer authoring Scene ${i + 1} of ${totalScenes} for Impulse v${IMPULSE_VERSION} (Vibe = "${vibe}").
+
+TOPIC: ${topicSpec.title} (Domain: ${topicSpec.domain || "Technical"})
+SCENE ${i + 1}: "${sc.shortLabel}" | LAYOUT: "${layoutId}" (${lay.name}) | Duration: ${aud.durationSec.toFixed(2)}s
+NARRATION: "${sc.narration}"
+EXACT VERBATIM LABELS & NUMBERS (MUST RENDER VISIBLY ON SCREEN IN SVG <text> OR .imp-html): ${JSON.stringify(sc.mustShowExact || [])}${assetNote}
+${detailDirectives ? `\nFILM DIRECTION & CONCRETE DETAIL BRIEF:\n${detailDirectives}\n` : ""}
+TIMED BEAT SHOT LIST (EXACT MEASURED SPOKEN ONSETS):
+${beatSummary}
+
+EXACT MEASURED WORD TIMESTAMPS (local seconds):
+${JSON.stringify(aud.wordMap)}
+
+${chosenTheme.spec}
+
+${IMPULSE_CRAFT_PLAYBOOK}
+
+${LAYOUT_REFERENCE_SHOTS[layoutId] || LAYOUT_REFERENCE_SHOTS.chambers}
+
+${buildImpulseSceneContract(fnName, prefix, layoutId, visualIdentity, vibe, chosenTheme)}`;
+}
+
+async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, availableAssets, slug, agentSpec, perf = null }) {
+  const fnName = `mount_${slug}_s${i + 1}`;
+  const prefix = `${slug.slice(0, 4)}_s${i + 1}_`;
+  const layoutId = sc.layout;
+  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, availableAssets, fnName, prefix });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await callImpulseModel(prompt, agentSpec, `svg_${slug}_${sc.id}_try${attempt}`);
+    if (perf) perf.recordLlmCall({ stage: "stage3_author", agentSpec, promptChars: prompt.length, responseChars: (res.text || "").length, sec: res.sec });
+    let code = sanitizeImpulseSceneJs(stripFences(res.text));
+    const i0 = code.indexOf(`function ${fnName}`);
+    if (i0 > 0) code = code.slice(i0);
+    try {
+      validateImpulseSceneJs(code, fnName);
+      const craftAudit = auditVisualCraft(code);
+      return { fnName, prefix, layoutId, code, craftAudit, sec: res.sec };
+    } catch (err) {
+      if (attempt === 1) throw err;
+    }
+  }
+}
+
+function isQaClean(qa) {
+  const dBad = countDomIssues(qa.domDesktop);
+  const tBad = countDomIssues(qa.domTablet);
+  const mBad = countDomIssues(qa.domMobile);
+  const fBad = qa.missingFacts?.length || 0;
+  const vScore = qa.visualScore ?? qa.svgNodes;
+  const brokenImgs = qa.brokenImages || 0;
+  const pBad = qa.pacing.earlyPct < 1.0 || qa.pacing.midPct < 1.8 || qa.pacing.latePct < 0.8;
+  return {
+    dBad, tBad, mBad, fBad, vScore, brokenImgs, pBad,
+    failing: Boolean(qa.err || qa.exceptions.length > 0 || vScore < 30 || brokenImgs > 0 || dBad > 0 || tBad > 0 || mBad > 0 || fBad > 0 || pBad),
+  };
+}
+
+export async function buildImpulseVideo(topicSpec, opts = {}) {
+  const outDir = path.resolve(opts.outDir || "./impulse_out");
+  const agentSpec = normalizeAgentSpec(opts.agent || "claude:opus:low");
+  const directorSpec = normalizeAgentSpec(opts.directorAgent || agentSpec);
+  const directorMode = opts.directorMode || "writers-room"; // "writers-room" (default) | "single-pass"
+  const vibe = normalizeVibe(opts.vibe || topicSpec.vibe || "editorial");
+  const requestedThemeId = normalizeThemeId(opts.theme || topicSpec.preferredThemeId);
+  const defaultViewport = opts.defaultViewport || "auto";
+  const criticMode = opts.critic ?? (directorMode === "single-pass" ? "off" : "auto");
+  const normalizedCriticMode = String(criticMode || "auto").toLowerCase();
+  const isExplicitCritic = !["auto", "off", "none", "false", "self", "agy"].includes(normalizedCriticMode);
+  const audioSrc = opts.audioSrc || "./narration.mp3";
+  const maxRepairRounds = opts.maxRepairRounds ?? 2;
+  const voice = opts.voice || "cedar";
+  const voiceStyle = opts.voiceStyle || "documentary";
+  const aligner = opts.aligner || "auto";
+  const ttsFn = opts.ttsFn || null;
+  const ttsProvider = ttsFn ? (opts.ttsProvider || "openai") : validateTtsProvider(opts.ttsProvider || "openai");
+  if (isExplicitCritic && resolveCriticProviders(normalizedCriticMode).length === 0) {
+    throw new Error(
+      `Requested Vision Film Critic "${criticMode}" is unavailable (CLI not installed or required API key unset). Use --critic self or --critic off to skip.`
+    );
+  }
+  const noCache = Boolean(opts.noCache);
+  const keepTmp = Boolean(opts.keepTmp);
+  const resume = Boolean(opts.resume);
+  const onlyScene = opts.onlyScene ? String(opts.onlyScene).toLowerCase() : null;
+  const mountId = opts.mountId || "imp";
+  const slug = String(topicSpec.id || "video").replace(/[^a-z0-9_]/gi, "_").toLowerCase();
+
+  const qaDir = path.join(outDir, "qa");
+  const tmpDir = path.join(outDir, ".tmp");
+  await fs.mkdir(qaDir, { recursive: true });
+  await fs.mkdir(tmpDir, { recursive: true });
+  const t0 = performance.now();
+  const perf = createPerfTracker({
+    agentSpec,
+    directorSpec,
+    ttsProvider,
+    sceneCount: Number(topicSpec.sceneCount) || (Array.isArray(topicSpec.preferredLayouts) ? topicSpec.preferredLayouts.length : 3),
+  });
+
+  const mergedRawAssets = { ...(topicSpec.assets || {}), ...(opts.assets || {}) };
+  const { qaAssets, standaloneAssets, embedAssets, localAssetPaths } = await prepareAssets(mergedRawAssets, {
+    inputDir: opts.inputDir || process.cwd(),
+    outDir,
+    assetUrls: opts.assetUrls || {},
+  });
+  const availableAssets = Object.keys(qaAssets);
+
+  const cacheStatePath = path.join(outDir, "scenes.cache.json");
+  const blueprintPath = path.join(outDir, "blueprint.json");
+  let prevState = null;
+  if ((onlyScene || resume) && fsSync.existsSync(cacheStatePath)) {
+    prevState = JSON.parse(await fs.readFile(cacheStatePath, "utf8"));
+  }
+
+  let blueprint;
+  let chosenTheme;
+  let scenesAudio;
+
+  if ((onlyScene || resume) && prevState?.blueprint && prevState?.scenesAudio) {
+    blueprint = prevState.blueprint;
+    chosenTheme = IMPULSE_THEMES[blueprint.chosenTheme?.id] || IMPULSE_THEMES.architectural_cutaway;
+    scenesAudio = prevState.scenesAudio;
+    console.log(`[Impulse:${slug}] ${onlyScene ? `Incremental rebuild (--scene ${onlyScene})` : "Resuming build (--resume)"}: reusing blueprint & cached narration...`);
+  } else {
+    if (resume && fsSync.existsSync(blueprintPath)) {
+      blueprint = JSON.parse(await fs.readFile(blueprintPath, "utf8"));
+      chosenTheme = IMPULSE_THEMES[blueprint.chosenTheme?.id] || IMPULSE_THEMES.architectural_cutaway;
+      console.log(`[Impulse:${slug}] Resuming build (--resume): reusing existing blueprint.json (${blueprint.scenes.length} scenes)...`);
+    } else {
+      const defaultCount = Array.isArray(topicSpec.facts) && topicSpec.facts.length >= 4 && directorMode !== "single-pass" ? 4 : 3;
+      const targetSceneCount = Array.isArray(topicSpec.preferredLayouts) && topicSpec.preferredLayouts.length >= 2
+        ? topicSpec.preferredLayouts.length
+        : Math.max(2, Math.min(6, Number(topicSpec.sceneCount) || defaultCount));
+
+      const { bpRaw, directorSec } = directorMode === "single-pass"
+        ? await runSinglePassDirector({ topicSpec, directorSpec, targetSceneCount, availableAssets, mode: opts.mode, slug })
+        : await runWritersRoomDirector({ topicSpec, directorSpec, targetSceneCount, availableAssets, mode: opts.mode, vibe, themeId: requestedThemeId, slug, perf });
+
+      const themeId = requestedThemeId || normalizeThemeId(bpRaw.chosenThemeId);
+      chosenTheme = getThemeSpec(themeId);
+      enforceThemeToneCongruence(bpRaw, chosenTheme);
+      bpRaw.scenes.forEach((sc, i) => {
+        sc.id = `s${i + 1}`;
+        if (opts.mode === "open-world") {
+          sc.layout = "open-world";
+        } else if (Array.isArray(topicSpec.preferredLayouts) && topicSpec.preferredLayouts[i]) {
+          sc.layout = topicSpec.preferredLayouts[i];
+        }
+        if (!IMPULSE_LAYOUTS[sc.layout]) sc.layout = "chambers";
+        if (sc.layout === "media-spotlight" && availableAssets.length === 0) {
+          sc.layout = "editorial-poster";
+        }
+        if (!sc.narration && Array.isArray(sc.beats)) sc.narration = sc.beats.map((b) => b.sentence).join(" ");
+      });
+      const visualIdentity = bpRaw.visualIdentity || {
+        headerStyle: "Uppercase kicker + heavy editorial display headline",
+        chromeStyle: "Crisp 1px blueprint hairlines, tick-mark scales, <=3px corners",
+        accentPrimary: chosenTheme.toneLock?.accentPrimary || "#0f766e",
+        accentSecondary: chosenTheme.toneLock?.accentSecondary || "#d97706",
+        alertColor: chosenTheme.toneLock?.alertColor || "#e11d48",
+        recurringMotif: bpRaw.recurringMotif || "",
+      };
+      blueprint = { ...bpRaw, visualIdentity, chosenTheme, directorMode, directorSec, directorSpec };
+      await fs.writeFile(blueprintPath, JSON.stringify(blueprint, null, 2));
+      console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${directorSec}s)`);
+    }
+
+    // Stage 2: Parallel Editorial-Directed TTS + Dynamic Pause Pacing + Batched Alignment
+    console.log(`[Impulse:${slug}] Stage 2/4 — Parallel World-Matched TTS + Batched Acoustic Silence Clamping...`);
+    const tAud0 = performance.now();
+    const rawAudioList = await synthesizeAndAlignScenes({
+      scenes: blueprint.scenes,
+      workDir: tmpDir,
+      voice,
+      voiceStyle,
+      vibe: blueprint.vibe || vibe,
+      themeId: chosenTheme.id,
+      aligner,
+      ttsProvider,
+      ttsFn,
+      cacheDir: opts.cacheDir,
+      noCache,
+    });
+    const audSec = Number(((performance.now() - tAud0) / 1000).toFixed(2));
+    perf.recordStage("stage2_audio", audSec);
+    scenesAudio = rawAudioList.map((aud, i) => {
+      const sc = blueprint.scenes[i];
+      perf.recordTts({ chars: (sc.narration || "").length, provider: ttsProvider, cacheHit: Boolean(aud.cacheHit), sec: audSec / Math.max(1, rawAudioList.length) });
+      const beatStarts = computeSceneBeatStarts({ scene: sc, durationSec: aud.durationSec, chunks: aud.chunks, wordMap: aud.wordMap });
+      console.log(`  ${sc.id} [${sc.layout}]: dur=${aud.durationSec}s | tone=${sc.voiceTone || "default"} | aligner=${aud.alignerUsed} | beats=[${beatStarts.join("s, ")}s] | leaks=${aud.pauseLeaks}/${aud.pauseChecks}`);
+      return { ...aud, beatStarts };
+    });
+    await stitchMasterNarration(scenesAudio, path.join(outDir, "narration.mp3"));
+    await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
+  }
+
+  const masterMp3 = path.join(outDir, "narration.mp3");
+  const totalScenes = blueprint.scenes.length;
+
+  // Stage 3: High-Detail Multi-Format Scene Authoring (bounded concurrency=2 for CLI stability)
+  const targetIndices = onlyScene
+    ? blueprint.scenes.map((sc, i) => (sc.id === onlyScene ? i : -1)).filter((i) => i >= 0)
+    : blueprint.scenes.map((_, i) => i);
+  if (onlyScene && targetIndices.length === 0) {
+    throw new Error(`Unknown --scene "${onlyScene}". Available: ${blueprint.scenes.map((s) => s.id).join(", ")}`);
+  }
+
+  console.log(`[Impulse:${slug}] Stage 3/4 — Authoring ${targetIndices.length} High-Detail Scene(s) (${agentSpec})...`);
+  const tAuth0 = performance.now();
+  const authored = new Array(blueprint.scenes.length);
+  const concurrency = Math.max(1, Number(opts.concurrency) || 2);
+  let nextIdx = 0;
+  let markedFirstPlayable = false;
+  async function worker() {
+    while (nextIdx < blueprint.scenes.length) {
+      const i = nextIdx++;
+      const sc = blueprint.scenes[i];
+      if (onlyScene && !targetIndices.includes(i) && prevState?.finalScenes?.[i]) {
+        const prev = prevState.finalScenes[i];
+        authored[i] = { fnName: prev.fnName, prefix: `${slug.slice(0, 4)}_s${i + 1}_`, layoutId: prev.layout, code: prev.code, craftAudit: { passed: true, warnings: [] }, sec: 0, reused: true };
+        continue;
+      }
+      authored[i] = await authorSingleScene({
+        topicSpec,
+        sc,
+        i,
+        totalScenes,
+        aud: scenesAudio[i],
+        chosenTheme,
+        visualIdentity: blueprint.visualIdentity,
+        casualGaugeSpec: blueprint.casualGaugeSpec || null,
+        vibe: blueprint.vibe || vibe,
+        availableAssets,
+        slug,
+        agentSpec,
+        perf,
+      });
+      if (!markedFirstPlayable) {
+        markedFirstPlayable = true;
+        perf.markFirstPlayable(Number(((performance.now() - t0) / 1000).toFixed(2)));
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, blueprint.scenes.length) }, () => worker()));
+  perf.recordStage("stage3_author", Number(((performance.now() - tAuth0) / 1000).toFixed(2)));
+  console.log(`  Authored: ${authored.map((a, i) => `s${i + 1}[${a.layoutId}]=${a.reused ? "reused" : `${a.sec}s`}`).join(", ")}`);
+
+  // Stage 4A + 4B: Persistent 3-Viewport Hybrid Chrome Gate + Multimodal Vision Film Critic
+  console.log(`[Impulse:${slug}] Stage 4/4 — Hybrid Chrome QA + Multimodal Vision Film Critic (${criticMode})...`);
+  const tQa0 = performance.now();
+  const ownsChromePool = !opts.sharedChromePool;
+  const chromePool = opts.sharedChromePool || (await createChromeAuditPool());
+  const finalScenes = [];
+  try {
+    for (let i = 0; i < blueprint.scenes.length; i++) {
+      const sc = blueprint.scenes[i];
+      const aud = scenesAudio[i];
+      const { fnName, prefix, layoutId, reused } = authored[i];
+
+      if (reused && prevState?.finalScenes?.[i]?.qa && fsSync.existsSync(prevState.finalScenes[i].qa.heroImg)) {
+        finalScenes.push(prevState.finalScenes[i]);
+        console.log(`  [${sc.id} ${layoutId}] reused verified scene`);
+        continue;
+      }
+
+      let code = authored[i].code;
+      let qa = null;
+      const repairLog = [];
+
+      // Stage 4A: Geometric, Dual-Coding & Pacing Auto-Repair
+      for (let round = 0; round <= maxRepairRounds; round++) {
+        qa = await chromePool.auditScene({
+          fnName,
+          sceneCode: code,
+          durationSec: aud.durationSec,
+          chunks: aud.chunks,
+          wordMap: aud.wordMap,
+          beatStarts: aud.beatStarts,
+          layoutId,
+          mustShowExact: sc.mustShowExact || [],
+          assets: qaAssets,
+          qaDir,
+          tag: `${sc.id}_r${round}`,
+        });
+        const st = isQaClean(qa);
+        console.log(
+          `  [${sc.id} ${layoutId} r${round}] score=${st.vScore} (svg=${qa.svgNodes}) | pacing=${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}% | D/T/M=${st.dBad}/${st.tBad}/${st.mBad} | missingFacts=${st.fBad} | err=${qa.err || "none"}`
+        );
+        if (!st.failing || round === maxRepairRounds) break;
+
+        const fmtDom = (label, dom) => [
+          dom.collisions.length ? `- ${label} text overlaps: ${JSON.stringify(dom.collisions)}` : "",
+          dom.textShapeCollisions.length ? `- ${label} text touching vector dot/checkmark/icon: ${JSON.stringify(dom.textShapeCollisions)}` : "",
+          dom.borderCrossings.length ? `- ${label} text/stamp crossing box border: ${JSON.stringify(dom.borderCrossings)}` : "",
+          dom.subZoneHits.length ? `- ${label} subtitle-zone intrusion: ${JSON.stringify(dom.subZoneHits)}` : "",
+          dom.outOfBounds.length ? `- ${label} edge clip: ${JSON.stringify(dom.outOfBounds)}` : "",
+        ];
+        const craftWarnings = auditVisualCraft(code).warnings;
+        const issues = [
+          qa.err ? `- Runtime JS error: ${qa.err}` : "",
+          st.vScore < 30 ? `- Sparse visual stage (visualScore=${st.vScore}): add rich domain-authentic schematic details, scale ticks, and concrete visual evidence.` : "",
+          st.brokenImgs > 0 ? `- Broken image(s) detected (${st.brokenImgs}): use available asset key (${availableAssets.join(", ")})` : "",
+          ...fmtDom("Desktop 16:9", qa.domDesktop),
+          ...fmtDom("Tablet 4:3", qa.domTablet),
+          ...fmtDom("Mobile 9:16", qa.domMobile),
+          st.fBad ? `- Missing Dual-Coding labels (must render visibly in SVG <text> or .imp-html): ${JSON.stringify(qa.missingFacts)}` : "",
+          st.pBad ? `- Weak temporal pacing (${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}%): animate continuously across all beats.` : "",
+          ...craftWarnings.map((w) => `- Visual anti-slop note: ${w}`),
+        ].filter(Boolean).join("\n");
+
+        const repPrompt = `Perform a surgical Coordinate, Clearance & High-Detail Auto-Repair on \`${fnName}(root, api)\` (layout="${layoutId}").
+Headless Chrome detected these EXACT defects across Desktop (960x540), Tablet (768x576), and Mobile (540x960):
+${issues}
+
+Fix EVERY defect cleanly while preserving verified details, schematic richness, theme, and 60fps flow.
+PREVIOUS CODE:
+${code}
+
+${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme)}`;
+
+        try {
+          const rep = await callImpulseModel(repPrompt, agentSpec, `rep_${slug}_${sc.id}_r${round}`);
+          perf.recordLlmCall({ stage: "stage4a_chrome_qa", agentSpec, promptChars: repPrompt.length, responseChars: (rep.text || "").length, sec: rep.sec });
+          let fixed = sanitizeImpulseSceneJs(stripFences(rep.text));
+          const f0 = fixed.indexOf(`function ${fnName}`);
+          if (f0 > 0) fixed = fixed.slice(f0);
+          validateImpulseSceneJs(fixed, fnName);
+          code = fixed;
+          repairLog.push({ round, kind: "chrome-qa", issues, sec: rep.sec });
+        } catch (repErr) {
+          console.warn(`  [${sc.id} r${round}] Repair failed validation (${repErr.message}); keeping previous valid code.`);
+          repairLog.push({ round, kind: "chrome-qa", issues, error: repErr.message });
+          break;
+        }
+      }
+
+      // Stage 4B: Multimodal Vision Film Critic (Dailies Anti-Slop & Detail Polish with Zero-Regression Latch)
+      let critic = { skipped: true, pass: true };
+      const preCriticState = isQaClean(qa);
+      if (!preCriticState.failing && criticMode !== "off") {
+        try {
+          critic = await critiqueSceneFrames({
+            scene: sc,
+            layoutId,
+            visualIdentity: blueprint.visualIdentity,
+            midImg: qa.deskImgs?.[2],
+            heroImg: qa.heroImg,
+            mobileHeroImg: qa.mobileHeroImg,
+            criticMode,
+          });
+          if (!critic.skipped) {
+            console.log(
+              `  [${sc.id} ${layoutId} critic:${critic.provider}] avg=${critic.avgScore}/10 (min=${critic.minScore}) | pass=${critic.pass} | slop=${critic.aiSlopFlags.length} | detailGaps=${critic.detailGaps.length} (${critic.sec}s)`
+            );
+          }
+          if (!critic.skipped && !critic.pass && (critic.revisionNotes || critic.aiSlopFlags.length || critic.detailGaps.length)) {
+            const artNotes = [
+              critic.aiSlopFlags.length ? `- Anti-Slop Flags: ${critic.aiSlopFlags.join(" | ")}` : "",
+              critic.detailGaps.length ? `- Missing Visual Details to Add: ${critic.detailGaps.join(" | ")}` : "",
+              critic.revisionNotes ? `- Creative Director Notes: ${critic.revisionNotes}` : "",
+            ].filter(Boolean).join("\n");
+
+            const polishPrompt = `You are doing a targeted Stage 4B Art-Direction & High-Detail Film Polish on \`${fnName}(root, api)\` (layout="${layoutId}").
+Your scene ALREADY passed Headless Chrome geometric QA (0 overlaps, 0 clips, 0 missing facts).
+Our Multimodal Film Critic inspected the rendered Desktop 16:9 and Mobile 9:16 stills and gave these EXACT dailies notes to elevate storytelling craft, concrete visual detail richness, and anti-slop polish:
+${artNotes}
+
+CRITICAL CONSTRAINT: Apply these visual craft & detail upgrades WITHOUT introducing ANY text overlaps, border crossings, edge clips, or subtitle-zone intrusions across Desktop (960x540), Tablet (768x576), and Mobile (540x960)!
+
+PREVIOUS VERIFIED CODE:
+${code}
+
+${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme)}`;
+
+            try {
+              const pol = await callImpulseModel(polishPrompt, agentSpec, `critic_polish_${slug}_${sc.id}`);
+              let candidate = sanitizeImpulseSceneJs(stripFences(pol.text));
+              const f0 = candidate.indexOf(`function ${fnName}`);
+              if (f0 > 0) candidate = candidate.slice(f0);
+              validateImpulseSceneJs(candidate, fnName);
+
+              const polQa = await chromePool.auditScene({
+                fnName,
+                sceneCode: candidate,
+                durationSec: aud.durationSec,
+                chunks: aud.chunks,
+                wordMap: aud.wordMap,
+                beatStarts: aud.beatStarts,
+                layoutId,
+                mustShowExact: sc.mustShowExact || [],
+                assets: qaAssets,
+                qaDir,
+                tag: `${sc.id}_polished`,
+              });
+              const polState = isQaClean(polQa);
+              if (!polState.failing) {
+                code = candidate;
+                qa = polQa;
+                const postCritic = await critiqueSceneFrames({
+                  scene: sc,
+                  layoutId,
+                  visualIdentity: blueprint.visualIdentity,
+                  midImg: qa.deskImgs?.[2],
+                  heroImg: qa.heroImg,
+                  mobileHeroImg: qa.mobileHeroImg,
+                  criticMode,
+                }).catch(() => critic);
+                console.log(
+                  `  [${sc.id} ${layoutId} polished] ACCEPTED (0/0/0 Chrome preserved) | critic avg ${critic.avgScore} -> ${postCritic.avgScore}/10`
+                );
+                critic = { ...postCritic, polished: true, initialAvgScore: critic.avgScore };
+                repairLog.push({ round: "critic", kind: "vision-polish", accepted: true, notes: artNotes, sec: pol.sec });
+              } else {
+                console.log(
+                  `  [${sc.id} ${layoutId} polished] REJECTED (regressed Chrome D/T/M=${polState.dBad}/${polState.tBad}/${polState.mBad}, missing=${polState.fBad}); keeping clean pre-polish version.`
+                );
+                repairLog.push({ round: "critic", kind: "vision-polish", accepted: false, notes: artNotes, sec: pol.sec });
+              }
+            } catch (polErr) {
+              console.warn(`  [${sc.id} critic polish] skipped (${polErr.message})`);
+            }
+          }
+        } catch (cErr) {
+          if (isExplicitCritic) {
+            console.warn(`  [${sc.id} critic] FAILED (${cErr.message})`);
+            critic = {
+              skipped: false,
+              pass: false,
+              avgScore: 0,
+              minScore: 0,
+              scores: {
+                hookAndHierarchy: 0,
+                detailDepth: 0,
+                antiSlopCraft: 0,
+                showDontTell: 0,
+                mobileNativeCraft: 0,
+              },
+              aiSlopFlags: [],
+              detailGaps: [],
+              revisionNotes: "",
+              error: cErr?.message || String(cErr),
+            };
+          } else {
+            console.warn(`  [${sc.id} critic] skipped (${cErr.message})`);
+          }
+        }
+      }
+
+      finalScenes.push({
+        id: sc.id, layout: layoutId, fnName, shortLabel: sc.shortLabel, narrativeRole: sc.narrativeRole || "",
+        narration: sc.narration, mustShowExact: sc.mustShowExact || [], visualDetails: sc.visualDetails || [],
+        beatStarts: aud.beatStarts, durationSec: aud.durationSec,
+        wordMap: aud.wordMap, code, qa, critic, repairLog,
+      });
+    }
+  } finally {
+    if (ownsChromePool) await chromePool.close();
+  }
+  perf.recordStage("stage4a_chrome_qa", Number(((performance.now() - tQa0) / 1000).toFixed(2)));
+
+  // Merge timeline + compile dynamic N-scene proof strips + standalone player + embed bundle
+  let cursor = 0;
+  const timelineScenes = [];
+  const mergedChunks = [];
+  for (let i = 0; i < finalScenes.length; i++) {
+    const sc = finalScenes[i];
+    const start = Number(cursor.toFixed(3));
+    const end = Number((cursor + sc.durationSec).toFixed(3));
+    timelineScenes.push({
+      id: sc.id, layout: sc.layout, fnName: sc.fnName, shortLabel: sc.shortLabel,
+      narration: sc.narration, mustShowExact: sc.mustShowExact, beatStarts: sc.beatStarts,
+      s: start, e: end, durationSec: sc.durationSec,
+    });
+    for (const ch of scenesAudio[i].chunks) {
+      mergedChunks.push({
+        scIdx: i, s: Number((ch.s + start).toFixed(3)), e: Number((ch.e + start).toFixed(3)),
+        dispEnd: Number((ch.dispEnd + start).toFixed(3)),
+        words: ch.words.map(([w, ws, we]) => [w, Number((ws + start).toFixed(3)), Number((we + start).toFixed(3))]),
+      });
+    }
+    cursor += sc.durationSec;
+  }
+  const durationSec = Number(cursor.toFixed(3));
+
+  const desktopProofPath = path.join(outDir, "desktop_3up.jpg");
+  stitchProofStrip(finalScenes.map((s) => s.qa.heroImg), desktopProofPath, { tileW: 480, tileH: 270, pad: 2 });
+
+  const mobileProofPath = path.join(outDir, "mobile_3up.jpg");
+  stitchProofStrip(finalScenes.map((s) => s.qa.mobileHeroImg), mobileProofPath, { tileW: 340, tileH: 604, pad: 4 });
+
+  // Stage 5: Automatic Cover Thumbnails (16:9 1280x720 + 9:16 720x1280) matched to active visual world
+  let thumbnails = { thumbnail16x9Path: null, thumbnail9x16Path: null, hook: null, wallSec: 0 };
+  if (opts.thumbnails !== false) {
+    try {
+      const symPick = suggestSymbolsForTopic(topicSpec);
+      const topSym = symPick?.symbols?.[0] || "sparkles";
+      const symSvg = renderSymbolInlineSvg(topSym, {
+        color: chosenTheme.toneLock?.dark ? "#f8fafc" : "#141413",
+        accent: chosenTheme.toneLock?.accentPrimary || "#0f766e",
+      });
+      const cutoutPath = localAssetPaths.hero_cutout || Object.values(localAssetPaths).find((p) => /\.png$/i.test(p)) || null;
+      thumbnails = await generateImpulseThumbnails({
+        outDir,
+        title: topicSpec.title,
+        blueprint,
+        topicSpec,
+        theme: chosenTheme,
+        heroFrameDesktop: finalScenes[0]?.qa?.heroImg || null,
+        heroFrameMobile: finalScenes[0]?.qa?.mobileHeroImg || null,
+        cutoutPath,
+        symbolSvgHtml: symSvg,
+      });
+      perf.recordStage("stage5_thumbnails", thumbnails.wallSec || 0);
+    } catch (tErr) {
+      console.warn(`  [thumbnails] skipped (${tErr.message})`);
+    }
+  }
+
+  const totalDeskBad = finalScenes.reduce((a, s) => a + countDomIssues(s.qa.domDesktop), 0);
+  const totalTabBad = finalScenes.reduce((a, s) => a + countDomIssues(s.qa.domTablet), 0);
+  const totalMobBad = finalScenes.reduce((a, s) => a + countDomIssues(s.qa.domMobile), 0);
+  const totalMissingFacts = finalScenes.reduce((a, s) => a + (s.qa.missingFacts?.length || 0), 0);
+  const totalBrokenImages = finalScenes.reduce((a, s) => a + (s.qa.brokenImages || 0), 0);
+  const totalLeaks = finalScenes.reduce((a, s) => a + s.qa.pauseLeaks, 0);
+  const totalChecks = finalScenes.reduce((a, s) => a + s.qa.pauseChecks, 0);
+  const totalRepairs = finalScenes.reduce((a, s) => a + s.repairLog.length, 0);
+  const totalRuntimeErrors = finalScenes.reduce((a, s) => a + (s.qa.err ? 1 : 0) + (s.qa.exceptions?.length || 0), 0);
+  const totalPacingIssues = finalScenes.reduce((a, s) => a + (isQaClean(s.qa).pBad ? 1 : 0), 0);
+  const totalLowVisualScore = finalScenes.reduce((a, s) => a + ((s.qa.visualScore ?? s.qa.svgNodes ?? 0) < 30 ? 1 : 0), 0);
+  const totalCriticFailures = finalScenes.reduce((a, s) => a + (s.critic && !s.critic.skipped && s.critic.pass === false ? 1 : 0), 0);
+  const criticScores = finalScenes
+    .filter((s) => !s.critic?.skipped && typeof s.critic?.avgScore === "number" && Number.isFinite(s.critic.avgScore))
+    .map((s) => s.critic.avgScore);
+  const avgCriticScore = criticScores.length ? Number((criticScores.reduce((a, b) => a + b, 0) / criticScores.length).toFixed(1)) : null;
+
+  const activeVibe = blueprint.vibe || vibe;
+  const telemetryLine = `Impulse v${IMPULSE_VERSION} · Vibe: ${activeVibe} · ${chosenTheme.name} · Formats: ${finalScenes.map((s) => s.layout).join(" / ")} · D/T/M: ${totalDeskBad}/${totalTabBad}/${totalMobBad}${avgCriticScore !== null ? ` · Critic: ${avgCriticScore}/10` : ""} · Leaks: ${totalLeaks}/${totalChecks}`;
+
+  const baseCompileOpts = {
+    mountId,
+    title: topicSpec.title,
+    themeId: chosenTheme.id,
+    themeName: chosenTheme.name,
+    themeBackdrop: chosenTheme.backdrop,
+    captionTheme: chosenTheme.toneLock?.captionTheme || "precision",
+    sfxProfile: chosenTheme.toneLock?.sfxProfile || (activeVibe === "editorial" ? "editorial" : "pop_zine"),
+    themeAccent: chosenTheme.toneLock?.accentPrimary || "#0f766e",
+    themeAlert: chosenTheme.toneLock?.alertColor || "#fb5a6a",
+    themeWin: chosenTheme.toneLock?.winColor || "#2dd4bf",
+    vibe: activeVibe,
+    defaultViewport,
+    durationSec,
+    timelineScenes,
+    mergedChunks,
+    wordMaps: finalScenes.map((s) => s.wordMap),
+    sceneCodes: finalScenes.map((s) => s.code),
+    fnNames: finalScenes.map((s) => s.fnName),
+    telemetryLine,
+  };
+
+  const pharosEmbed = compilePharosEmbedBundle({ ...baseCompileOpts, audioSrc, assets: embedAssets });
+  const standaloneHtml = compileStandalonePlayerHtml({
+    ...baseCompileOpts,
+    audioSrc: "./narration.mp3",
+    assets: standaloneAssets,
+    posterDesktop: thumbnails.thumbnail16x9Path ? "./thumbnail_16x9.jpg" : "",
+    posterMobile: thumbnails.thumbnail9x16Path ? "./thumbnail_9x16.jpg" : "",
+  });
+
+  await fs.writeFile(path.join(outDir, "player.html"), standaloneHtml, "utf8");
+  await fs.writeFile(path.join(outDir, "pharos_embed.json"), JSON.stringify(pharosEmbed, null, 2), "utf8");
+  await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, finalScenes }, null, 2), "utf8");
+
+  if (!keepTmp) {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  const totalWallSec = Number(((performance.now() - t0) / 1000).toFixed(1));
+  const perfSummary = perf.finalize(totalWallSec);
+
+  const manifest = {
+    engine: "impulse-video",
+    version: IMPULSE_VERSION,
+    license: "Apache-2.0",
+    id: slug,
+    outDir: path.resolve(outDir),
+    title: topicSpec.title,
+    agentSpec,
+    directorSpec,
+    directorMode,
+    vibe: activeVibe,
+    casualGaugeSpec: blueprint.casualGaugeSpec || null,
+    narrativeArcId: blueprint.narrativeArcId || null,
+    hookStrategy: blueprint.hookStrategy || "",
+    recurringMotif: blueprint.recurringMotif || "",
+    storyAudit: blueprint.storyAudit || null,
+    theme: chosenTheme.name,
+    themeId: chosenTheme.id,
+    themeFamily: chosenTheme.family,
+    toneLock: chosenTheme.toneLock,
+    visualIdentity: blueprint.visualIdentity,
+    thumbnailHook: thumbnails.hook || null,
+    durationSec,
+    totalWallSec,
+    performance: perfSummary,
+    verification: {
+      desktopIssues: totalDeskBad,
+      tabletIssues: totalTabBad,
+      mobileIssues: totalMobBad,
+      missingFacts: totalMissingFacts,
+      brokenImages: totalBrokenImages,
+      runtimeErrors: totalRuntimeErrors,
+      pacingIssues: totalPacingIssues,
+      lowVisualScore: totalLowVisualScore,
+      criticFailures: totalCriticFailures,
+      pauseLeaks: totalLeaks,
+      pauseChecks: totalChecks,
+      repairs: totalRepairs,
+      avgCriticScore,
+      passed:
+        totalDeskBad === 0 &&
+        totalTabBad === 0 &&
+        totalMobBad === 0 &&
+        totalMissingFacts === 0 &&
+        totalBrokenImages === 0 &&
+        totalRuntimeErrors === 0 &&
+        totalPacingIssues === 0 &&
+        totalLowVisualScore === 0 &&
+        totalCriticFailures === 0 &&
+        totalLeaks === 0,
+    },
+    scenes: finalScenes.map((s) => ({
+      id: s.id, layout: s.layout, narrativeRole: s.narrativeRole, fnName: s.fnName, shortLabel: s.shortLabel,
+      narration: s.narration, beatStarts: s.beatStarts, durationSec: s.durationSec,
+      svgNodes: s.qa.svgNodes, visualScore: s.qa.visualScore ?? s.qa.svgNodes,
+      pacing: s.qa.pacing, repairs: s.repairLog.length,
+      missingFacts: s.qa.missingFacts || [],
+      critic: s.critic?.skipped
+        ? null
+        : {
+            pass: Boolean(s.critic.pass),
+            avgScore: s.critic.avgScore,
+            scores: s.critic.scores,
+            polished: Boolean(s.critic.polished),
+            aiSlopFlags: s.critic.aiSlopFlags,
+            detailGaps: s.critic.detailGaps,
+            ...(s.critic.error ? { error: s.critic.error } : {}),
+          },
+    })),
+    outputs: {
+      masterMp3,
+      playerHtml: path.join(outDir, "player.html"),
+      pharosEmbedJson: path.join(outDir, "pharos_embed.json"),
+      desktopProofPath,
+      mobileProofPath,
+      thumbnail16x9Path: thumbnails.thumbnail16x9Path,
+      thumbnail9x16Path: thumbnails.thumbnail9x16Path,
+    },
+  };
+  await fs.writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  console.log(`[Impulse:${slug}] COMPLETE (${manifest.totalWallSec}s | est=$${perfSummary.totalEstimatedCostUsd} | apiEquiv=$${perfSummary.apiEquivalentCostUsd}) -> passed=${manifest.verification.passed} | D/T/M=${totalDeskBad}/${totalTabBad}/${totalMobBad} | missingFacts=${totalMissingFacts} | critic=${avgCriticScore ?? "off"} | leaks=${totalLeaks}/${totalChecks} | repairs=${totalRepairs}`);
+  return manifest;
+}

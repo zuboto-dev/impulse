@@ -1,0 +1,20 @@
+{
+  "id": "bio_crispr_cas9",
+  "title": "How CRISPR-Cas9 Finds 1 Exact Target in 3 Billion DNA Base Pairs",
+  "domain": "Molecular Biology & Genetic Engineering",
+  "sourceLabel": "CRISPR-Cas9 Molecular Targeting & DNA Repair Brief",
+  "preferredThemeId": "architectural_cutaway",
+  "sceneCount": 3,
+  "vibe": "punchy",
+  "assets": {
+    "hero_cutout": "./cutouts/crispr_cas9_complex.png"
+  },
+  "learnerContext": "Explain concretely how the bacterial SpCas9 ribonucleoprotein locates one exact 20-nucleotide target sequence inside ~3.1 billion human DNA base pairs (~2 meters of DNA coiled inside a 6 µm cell nucleus) without unzipping the whole genome—tracing its 5'-NGG-3' PAM-first recognition shortcut, 8-12 nt seed-region R-loop unwinding, coordinated HNH and RuvC blunt double-strand cleavage exactly 3 bp upstream of PAM, and the cellular fork between fast error-prone NHEJ gene knockout and template-guided HDR precision editing.",
+  "facts": [
+    "Nuclear Scale Challenge: A haploid human genome contains ~3.1 billion DNA base pairs (over 6 billion diploid pairs)—roughly 2 meters of double-helical DNA packed inside a cell nucleus just 6 µm wide—yet SpCas9 locates a single 20-base target sequence in minutes.",
+    "PAM-First Recognition Shortcut (5'-NGG-3'): Instead of melting the entire double helix, SpCas9 scans exposed chromatin for a 3-nucleotide Protospacer Adjacent Motif (5'-NGG-3') via its PAM-interacting domain; without an exact PAM lock, Cas9 dissociates in milliseconds without unwinding the strands.",
+    "20-nt sgRNA Seed Region & R-Loop Unwinding: Once bound to 5'-NGG-3', Cas9 locally separates the DNA duplex and tests Watson-Crick pairing against the 8-12 nucleotide PAM-proximal seed region of its 20-nt single-guide RNA (sgRNA); a full 20-bp RNA-DNA match drives directional R-loop formation and displaces the non-target strand.",
+    "Dual-Domain Cleavage Precisely 3 bp Upstream: Complete R-loop locking triggers a conformational swing that positions two catalytic nuclease domains—HNH cutting the target strand paired to sgRNA and RuvC cutting the displaced non-target strand—making a clean blunt double-strand break (DSB) exactly 3 base pairs upstream of the PAM.",
+    "NHEJ Knockout vs. HDR Precision Repair: Once Cas9 cuts the helix, the cell's own DNA repair machinery takes over—Non-Homologous End Joining (NHEJ) rapidly stitches broken ends throughout the cell cycle while introducing small insertions or deletions (indels) that disrupt genes, whereas Homology-Directed Repair (HDR) copies a supplied donor DNA template during S/G2 phases to write exact base-level edits."
+  ]
+}

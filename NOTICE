@@ -1,0 +1,25 @@
+Impulse (impulse-video)
+Copyright 2026 Impulse Contributors
+
+This product includes software developed for the Impulse project
+(https://github.com/zuboto-dev/impulse).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+--------------------------------------------------------------------------------
+Media & Example Asset Notice
+--------------------------------------------------------------------------------
+
+All source code, vector symbol definitions (`src/symbols.mjs`), visual themes,
+reference shots, example hero cutouts (`examples/domains/cutouts/`), and
+example studio/macro photographs (`examples/domains/photos/`) distributed with
+Impulse and its showcase demos are project-authored (including AI-assisted
+visuals reviewed by project maintainers with zero third-party trademarks or
+watermarks) and released under the Apache License, Version 2.0.
+
+Zero third-party Creative Commons ShareAlike (CC BY-SA) media files are
+distributed in either the npm package or the project repository.

@@ -1,0 +1,18 @@
+{
+  "id": "quantum_interference",
+  "title": "Why a Qubit Isn't 'Both 0 and 1' — How Quantum Interference Cancels Wrong Answers",
+  "domain": "Quantum Computing",
+  "sourceLabel": "Quantum Computing & Amplitude Interference",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "optical_light_table",
+  "preferredLayouts": ["editorial-poster", "canvas-sim", "depth-cutaway", "before-after"],
+  "learnerContext": "Curious engineers and science readers who have heard the tired pop-science cliché that qubits 'try every answer at once' and want the real wave-interference mechanism behind quantum speedups.",
+  "facts": [
+    "Pop-science cliché myth: qubits do NOT simply check all 2^n answers in parallel and hand you the winner — measuring collapses a state to ONE random outcome",
+    "Real mechanism: every basis state carries a complex probability amplitude with magnitude AND phase angle (positive or negative wave)",
+    "Constructive vs. destructive interference: quantum gates rotate phases so wrong answers cancel (+0.5 and -0.5 sum to 0) while the right answer amplifies",
+    "Grover's search example: finding 1 marked item among 1,000,000 entries takes ~500,000 classical checks on average vs. ~785 quantum iterations (sqrt(N))",
+    "Hardware catch: decoherence destroys phase in ~100–300 microseconds on superconducting qubits at 15 millikelvin, requiring ~1,000 physical qubits per logical qubit for error correction"
+  ]
+}

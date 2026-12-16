@@ -1,0 +1,14 @@
+{
+  "id": "impulse_v12_multiformat",
+  "title": "Impulse Multi-Format Hybrid Stage: 11 Native Multi-Ratio Formats Beyond Boxed Slides",
+  "domain": "Multi-Format AI Video Engine",
+  "sourceLabel": "Impulse Multi-Format Hybrid Stage Architecture Guide",
+  "preferredThemeId": "illustrated_field_manual",
+  "preferredLayouts": ["editorial-poster", "sankey-flow", "depth-cutaway"],
+  "learnerContext": "Demonstrate the Impulse Multi-Format Hybrid Stage breaking out of boxed 3-card templates by mixing three distinct non-boxed native multi-ratio formats—Executive Editorial Poster, Proportional Sankey Flow, and Exploded Depth Cutaway—each adapting cleanly across Desktop 16:9, Tablet 4:3, and Mobile 9:16 with zero horizontal mobile cropping.",
+  "facts": [
+    "Scene 1 (editorial-poster): Impulse's Multi-Format Hybrid Stage goes beyond boxed SVG templates with 11 native multi-ratio formats, zero card grids, zero horizontal mobile cropping, 220ms scene crossfades, and procedural Web Audio SFX across Desktop 16:9, Tablet 4:3, and Mobile 9:16.",
+    "Scene 2 (sankey-flow): Across 100 percent of real technical and executive briefings, Impulse's 11 native formats route 45 percent to Editorial & Media stories (editorial-poster, media-spotlight, clause-redline), 30 percent to Quantitative & Spatial flows (sankey-flow, spatial-atlas, hero-chart), 15 percent to Systems & Debugging (depth-cutaway, incident-diff, canvas-sim), and 10 percent to Structured Comparisons (before-after, chambers)—rotating ribbons natively 90 degrees top-to-bottom on Mobile 9:16.",
+    "Scene 3 (depth-cutaway): Impulse stacks four clean Apache-2.0 strata—Two-Pass Writers' Room Director (11 formats + 9 visual worlds), 4-Layer Hybrid Stage (Canvas2D + Media + HTML + SVG), Cached Acoustic Sync (parallel TTS + word alignment), and 3-Viewport Hybrid Chrome QA (16:9, 4:3, 9:16 auto-repair)—exploding from 2.5D isometric slabs on Desktop into a tall vertical cutaway on Mobile 9:16."
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "culinary_espresso_extraction",
+  "title": "Why a 15-Second Grind Change Turns Sour Espresso Bitter — Extraction Math",
+  "domain": "Culinary Science",
+  "sourceLabel": "Coffee Chemistry · Espresso Extraction Yield",
+  "sceneCount": 4,
+  "vibe": "editorial",
+  "preferredThemeId": "illustrated_field_manual",
+  "preferredLayouts": ["before-after", "depth-cutaway", "hero-chart", "editorial-poster"],
+  "learnerContext": "Home baristas and curious food lovers who want to understand why tiny grind adjustments dramatically change whether espresso tastes sharp and sour, syrupy sweet, or harsh and bitter.",
+  "facts": [
+    "Only ~30% of a roasted coffee bean is water-soluble — the sweet spot for balanced espresso extracts exactly 18% to 22% of the dry coffee mass",
+    "Compounds dissolve in strict order under 9 bar pressure at 93°C: bright organic acids first (0–10s), caramelized sugars next (10–25s), and harsh bitter polyphenols last (25s+)",
+    "Coarse grind runs too fast (15 seconds for 36g out from 18g in) — under-extracted (<18%), trapping only sharp sour acids with thin body",
+    "Too-fine grind chokes the puck (45+ seconds) or cracks into micro-channels — over-extracted (>22%), pulling dry, astringent bitter compounds",
+    "Dial-in rule: hold dose (18g) and yield (36g, 1:2 ratio) constant and adjust grind alone until the shot lands in 25–30 seconds right inside the 18–22% sweet spot"
+  ]
+}

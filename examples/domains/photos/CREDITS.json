@@ -1,0 +1,50 @@
+[
+  {
+    "file": "realty_walkthrough_clean.jpg",
+    "title": "Sunlit Empty Apartment Living Room",
+    "artist": "Impulse Contributors (AI-assisted studio photography)",
+    "license": "Apache-2.0",
+    "source": "https://github.com/zuboto-dev/impulse",
+    "width": 960
+  },
+  {
+    "file": "realty_carpet_wear.jpg",
+    "title": "Normal Apartment Carpet Walking Traffic Lane",
+    "artist": "Impulse Contributors (AI-assisted studio photography)",
+    "license": "Apache-2.0",
+    "source": "https://github.com/zuboto-dev/impulse",
+    "width": 960
+  },
+  {
+    "file": "realty_wall_damage.jpg",
+    "title": "Water-Damaged Peeling Apartment Drywall",
+    "artist": "Impulse Contributors (AI-assisted studio photography)",
+    "license": "Apache-2.0",
+    "source": "https://github.com/zuboto-dev/impulse",
+    "width": 960
+  },
+  {
+    "file": "realty_paint_scuff.jpg",
+    "title": "Minor Everyday Wall Scuffs and Nail Pinholes",
+    "artist": "Impulse Contributors (AI-assisted studio photography)",
+    "license": "Apache-2.0",
+    "source": "https://github.com/zuboto-dev/impulse",
+    "width": 960
+  },
+  {
+    "file": "craft_knit_macro.jpg",
+    "title": "Macro Stockinette Knit V-Loop Wool Fabric",
+    "artist": "Impulse Contributors (AI-assisted macro photography)",
+    "license": "Apache-2.0",
+    "source": "https://github.com/zuboto-dev/impulse",
+    "width": 960
+  },
+  {
+    "file": "craft_crochet_macro.jpg",
+    "title": "Macro Single-Crochet Locked Wool Fabric",
+    "artist": "Impulse Contributors (AI-assisted macro photography)",
+    "license": "Apache-2.0",
+    "source": "https://github.com/zuboto-dev/impulse",
+    "width": 960
+  }
+]

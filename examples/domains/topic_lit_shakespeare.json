@@ -1,0 +1,18 @@
+{
+  "id": "lit_shakespeare_heartbeat",
+  "title": "Why Shakespeare's Most Famous Line Has One Syllable Too Many",
+  "domain": "Literature & Poetry",
+  "sourceLabel": "Shakespearean Prosody & Dramatic Meter (Hamlet, Act 3)",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "sketch_doodle",
+  "preferredLayouts": ["editorial-poster", "canvas-sim", "clause-redline", "before-after"],
+  "learnerContext": "Readers, writers, and theater fans who remember iambic pentameter from school as a dry rule and want to discover how Shakespeare used it as a live emotional telemetry channel for actors.",
+  "facts": [
+    "Elizabethan actors got almost zero rehearsal time and NO full script — only their own 'cue script' roll, so Shakespeare embedded stage directions directly inside the rhythm of the verse",
+    "Baseline heartbeat: iambic pentameter runs 5 unstressed-stressed pairs = 10 syllables ('da-DUM da-DUM da-DUM da-DUM da-DUM'), matching a steady resting human pulse (~60–75 bpm)",
+    "When a character is calm and in control, the line locks cleanly at 10 beats — e.g. 'But SOFT, what LIGHT through YONder WINdow BREAKS?' (10 exact syllables)",
+    "The deliberate break in Hamlet: 'To BE, or NOT to BE, that IS the QUES-tion' runs 11 syllables — an unstressed trailing 11th syllable ('-tion', a feminine ending) that leaves the sentence hanging unresolved in midair",
+    "Shakespeare breaks the 10-beat meter across all four opening lines of the soliloquy (11, 11, 11, 11 syllables) so the actor literally hears Hamlet's mind spinning out of equilibrium before a single director speaks"
+  ]
+}

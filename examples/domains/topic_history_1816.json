@@ -1,0 +1,18 @@
+{
+  "id": "history_year_without_summer",
+  "title": "1816: How One Indonesian Volcano Created Frankenstein and the Bicycle",
+  "domain": "World History",
+  "sourceLabel": "Historical Climatology & Cultural History (1815–1818)",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "editorial_collage",
+  "preferredLayouts": ["editorial-poster", "spatial-atlas", "sankey-flow", "before-after"],
+  "learnerContext": "Curious history lovers who enjoy surprising cause-and-effect chains connecting geology, everyday life, literature, and invention.",
+  "facts": [
+    "April 1815: Mount Tambora on Sumbawa Island, Indonesia erupted at VEI-7 — the largest volcanic eruption in recorded human history, blasting ~150 cubic km of ash and ~60 megatons of sulfur into the stratosphere",
+    "Stratospheric sulfate aerosols circled the globe and reflected sunlight, dropping Northern Hemisphere summer temperatures by 0.4–0.7°C (locally 3–5°C below normal), causing June snow in New England and nonstop cold rain across Europe in 1816 ('Eighteen Hundred and Froze to Death')",
+    "Literature ripple: trapped indoors by relentless cold storms at Villa Diodati on Lake Geneva in June 1816, 18-year-old Mary Shelley entered a ghost-story contest with Lord Byron and conceived Frankenstein",
+    "Invention ripple: failed European oat harvests tripled grain prices and caused mass horse starvation, pushing German inventor Karl Drais in 1817 to build the Laufmaschine ('running machine') — the world's first two-wheeled steerable bicycle",
+    "One volcanic plume 11,000 km away bridged geology, famine, Gothic fiction, and modern two-wheeled transport in under 36 months"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "impulse_v1_launch",
+  "title": "Impulse v1.0: Zero-Dependency Responsive HTML5+SVG Video & Slide Engine",
+  "domain": "Motion-Graphics Engine & AI Visual Storytelling",
+  "sourceLabel": "Impulse v1.0 Open-Source Release Overview",
+  "preferredThemeId": "illustrated_field_manual",
+  "preferredLayouts": ["before-after", "hero-chart", "chambers"],
+  "learnerContext": "Showcase Impulse v1.0 visually using three native responsive layouts in one cohesive 52-second video: Before/After 60fps motion breakthrough (Scene 1), Hero Chart Dual-Coding comprehension curve (Scene 2), and 3-Zone Chambers native multi-screen reflow & Apache-2.0 export pipeline (Scene 3).",
+  "facts": [
+    "Before vs. After Motion Breakthrough: Naive prompt-generated animations stepped on coarse HTML5 audio ticks, snapped elements in 16 milliseconds, and stalled at 12.5 percent mid-scene motion; Impulse's 60fps PLL Motion Kit, 3-beat shot list, and Apache-2.0 reference shots lift mid-scene motion 2.7 times to 33.6 percent with zero snap glitches and zero breath-pause leaks.",
+    "Hero Chart Comprehension & Multi-Agent Parity: Enforcing Mayer's Dual-Coding rule (speaking every critical metric aloud while anchoring it visibly on screen) lifts blind comprehension from 0 percent pre-watch to 100 percent post-watch across Claude, Codex, Gemini, and $0 local Ollama models—passing 3-viewport Chrome QA with 0 desktop, 0 tablet, and 0 mobile overlaps.",
+    "One Video Across Three Screens & Multi-Format Export: Impulse's 11 native multi-ratio formats reflow live in under one millisecond across Desktop 16:9, Tablet 4:3, and Mobile 9:16 with zero horizontal cropping, exporting cleanly to 60fps Browser Slides, Full HD 1080p MP4, PowerPoint (.pptx), and Executive PDF under Apache-2.0 with zero runtime npm dependencies."
+  ]
+}

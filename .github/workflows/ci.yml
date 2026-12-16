@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test-and-preflight:
+    name: Node ${{ matrix.node-version }} (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Install FFmpeg, Poppler, fonts, unzip, and verify Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg poppler-utils unzip fonts-liberation fonts-dejavu-core
+          # GitHub-hosted ubuntu-latest (24.04) runners preinstall /usr/bin/google-chrome.
+          # Avoid Ubuntu 24.04's `chromium-browser` apt package, which installs a snap wrapper unusable in headless CI.
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_BIN" ] && [ -x /usr/bin/google-chrome ]; then
+            CHROME_BIN="/usr/bin/google-chrome"
+          fi
+          if [ -z "$CHROME_BIN" ] || ! "$CHROME_BIN" --version >/dev/null 2>&1; then
+            echo "ERROR: No working Google Chrome or native Chromium binary found on runner (checked google-chrome, google-chrome-stable, chromium)." >&2
+            exit 1
+          fi
+          echo "IMPULSE_CHROME_BIN=$CHROME_BIN" >> "$GITHUB_ENV"
+          "$CHROME_BIN" --version
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          pdftotext -v 2>&1 | head -n 1
+
+      - name: Check local toolchain (impulse doctor)
+        run: node bin/impulse.mjs doctor
+
+      - name: Run full test suite (Unit + 3-Viewport Chrome QA + MP4/PPTX/PDF/Slides)
+        env:
+          IMPULSE_CHROME_NO_SANDBOX: "1"
+        run: npm test
+
+      - name: Verify clean npm tarball (pack:check)
+        run: npm run pack:check
+
+      - name: Run automated zero-leak release preflight (release:check)
+        run: npm run release:check

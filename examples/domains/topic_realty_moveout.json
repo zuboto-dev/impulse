@@ -1,0 +1,29 @@
+{
+  "id": "realty_moveout_deposit",
+  "title": "Moving Out Next Month? The Hidden Math That Protects Your Security Deposit",
+  "domain": "Residential Real Estate & Tenant Property Rights",
+  "sourceLabel": "Move-Out Security Deposit Protection & Lease Math Field Guide",
+  "preferredThemeId": "pop_zine_brutalist",
+  "preferredLayouts": [
+    "editorial-poster",
+    "canvas-sim",
+    "clause-redline"
+  ],
+  "sceneCount": 3,
+  "vibe": "punchy",
+  "assets": {
+    "hero_cutout": "./cutouts/lease_keys_blueprint.png",
+    "photo_walkthrough_clean": "./photos/realty_walkthrough_clean.jpg",
+    "photo_carpet_wear": "./photos/realty_carpet_wear.jpg",
+    "photo_wall_damage": "./photos/realty_wall_damage.jpg",
+    "photo_paint_scuff": "./photos/realty_paint_scuff.jpg"
+  },
+  "learnerContext": "Equip renters preparing to move out next month with REAL PHOTOGRAPHIC EXAMPLES (never abstract text-only labels!) and the exact financial/legal math that prevents $600 to $1,400 in avoidable security-deposit deductions. Scene 1 MUST visually compare real apartment photographs via api.photoCard: normal carpet walkway wear (photo_carpet_wear) and ordinary paint wear (photo_paint_scuff) labeled $0 WEAR & TEAR against real damaged sheetrock/peeling wall repair (photo_wall_damage) labeled CHARGEABLE DAMAGE. Scene 2 MUST pair the real carpet wear photograph (photo_carpet_wear) with an animated 5-year useful-life depreciation simulation proving a 4-year-old carpet is capped at 20% max charge ($300 on a $1,500 install), never 100%. Scene 3 MUST frame the real sunlit empty apartment room (photo_walkthrough_clean) as a timestamped move-out walkthrough photo card alongside the highlighted 14-to-30-day statutory return rule (2x-3x bad-faith penalties, >80% fewer disputes).",
+  "facts": [
+    "The $600 to $1,400 Move-Out Deduction Trap: The average US renter risks losing $600 to $1,400 of their security deposit at lease end—mostly to vague repainting, carpet replacement, and turnkey cleaning charges that renters rarely challenge with real photo proof.",
+    "Visual Boundary — Normal Wear & Tear ($0 Deduction) vs. Chargeable Damage: Ordinary living wear (shown in real photo_carpet_wear traffic lanes and minor wall scuffs/pinholes in photo_paint_scuff) is legally $0 deductible; landlords may only charge for actual damage like broken or peeling sheetrock/wall gouges (shown in photo_wall_damage) or permanent burns/stains.",
+    "Prorated Useful-Life Depreciation Rule (20% Max, Never 100%): Landlords cannot bill tenants for brand-new replacement cost on aged finishes—if rental carpet (photo_carpet_wear) has a 5-year useful life and is already 4 years old at move-out, the maximum prorated deduction is the remaining 1 year (20%, e.g. $300 of a $1,500 carpet), never 100%.",
+    "Statutory Itemized Return Window (14-30 Days) & 2x-3x Penalties: Most US states require landlords to return the deposit or mail a written itemized deduction list with repair receipts within 14 to 30 days of key handoff; missing the deadline or withholding in bad faith triggers statutory penalties of 2x to 3x the disputed sum.",
+    "Timestamped Walkthrough Protocol (>80% Fewer Disputes): Capturing dated wide-angle room photos and video of the broom-clean empty unit (shown in photo_walkthrough_clean) plus close-ups inside ovens, fridges, baseboards, and a signed key-handoff receipt cuts contested deposit deductions by over 80%."
+  ]
+}

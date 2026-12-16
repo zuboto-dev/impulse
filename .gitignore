@@ -1,0 +1,21 @@
+# Dependencies & npm tarballs
+node_modules/
+*.tgz
+
+# Build outputs & local caches
+dist/
+site/
+.impulse-cache/
+.tmp/
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Logs & local secrets
+*.log
+.env
+.env.*
+
+# Private workspace-local agent instructions
+AGENTS.md

@@ -1,0 +1,27 @@
+{
+  "id": "craft_knit_vs_crochet",
+  "title": "Why Knitting Stretches While Crochet Holds Its Shape: Loop Physics & Gauge Math",
+  "domain": "Fiber Arts, Textile Mechanics & Yarn Craft",
+  "sourceLabel": "Knitting vs. Crochet Loop Geometry & Gauge Swatch Reference",
+  "preferredThemeId": "sketch_doodle",
+  "preferredLayouts": [
+    "canvas-sim",
+    "editorial-poster",
+    "canvas-sim"
+  ],
+  "sceneCount": 3,
+  "vibe": "punchy",
+  "assets": {
+    "hero_cutout": "./cutouts/knit_vs_crochet_loop.png",
+    "photo_knit_macro": "./photos/craft_knit_macro.jpg",
+    "photo_crochet_macro": "./photos/craft_crochet_macro.jpg"
+  },
+  "learnerContext": "Make textile physics feel ALIVE, tactile, and viscerally performative—NEVER static box diagrams! Scene 1 (canvas-sim) MUST run a live 60fps Canvas2D elastic tug-of-war simulation: a continuous knitted U-loop spring chain physically stretching +30% to +50% horizontally as yarn slides freely across neighboring live loops on 2 needles, right above a tied-off crochet slip-knot lattice pulling taut and locking rigid at <10% stretch! Scene 2 (editorial-poster) MUST pair BOTH real macro yarn photographs via api.photoCard (photo_knit_macro showing real knitted V-loops vs. photo_crochet_macro showing real locked single-crochet knots and its single active yellow loop) with an animated live yarn-spool consumption race proving crochet uses 25%-30% more yarn per square inch while refusing to ladder sideways. Scene 3 (canvas-sim) MUST run a live 60fps Canvas2D Gauge Swatch & Sweater Fit simulator: a 4x4 inch (10x10 cm) swatch ruler ticking from 18 to 19 stitches per 4 inches physically shrinks an animated 40-inch sweater silhouette by -2.1 inches (1 full clothing size!), then animates wet-blocking water droplets relaxing superwash wool +10% to +15% lengthwise while ribbed knit cuffs bounce back >80%.",
+  "facts": [
+    "Knitting Loop Physics (2 Needles, 30%-50% Stretch): Knitting holds an entire row of open live stitches on two needles, forming one continuous chain of interlocking U-shaped loops (real stockinette V-loops shown in photo_knit_macro); because yarn slides freely across neighboring loops, knit fabric stretches 30% to 50% horizontally for fitted sweaters and ribbed cuffs.",
+    "Crochet Knot Physics (1 Hook, <10% Stretch): Crochet works one single active loop on one hook and ties off each stitch into an individual slip-knot cluster (real single-crochet knots & yellow active loop shown in photo_crochet_macro); locked stitches never ladder sideways and stay structured under 10% stretch for amigurumi, baskets, and bags.",
+    "The 25%-30% Yarn Volume Trade-Off: Because every crochet stitch wraps and knots yarn over itself inside each cluster, crochet builds thicker, denser fabric that burns roughly 25% to 30% more yarn per square inch than knitting the same swatch.",
+    "The 4x4 Inch (10x10 cm) Gauge Swatch Multiplier Trap: Measuring gauge across a washed 4x4 inch (10x10 cm) swatch prevents hidden sizing disasters—being off by just 1 stitch per 4 inches (19 vs. 18 stitches / 4 in) on a 180-stitch, 40-inch sweater chest shrinks the finished garment by ~2.1 to 2.2 inches, an entire clothing size.",
+    "Wet-Blocking & Fiber Memory Check: Washing and flat-drying the 4x4 inch swatch before casting on reveals how fibers relax under water—superwash wool can grow 10% to 15% lengthwise once wet, whereas cotton relaxes permanently and ribbed knit cuffs rebound over 80% in width."
+  ]
+}

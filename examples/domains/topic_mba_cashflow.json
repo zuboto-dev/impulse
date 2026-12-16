@@ -1,0 +1,20 @@
+{
+  "id": "mba_accrual_vs_cashflow",
+  "title": "How a Profitable Company Still Goes Bankrupt: Accrual Profit vs. Cash Flow",
+  "domain": "Financial Accounting & Corporate Finance",
+  "sourceLabel": "GAAP Accrual vs. Working Capital Cash Flow Case Study",
+  "preferredThemeId": "editorial_collage",
+  "sceneCount": 3,
+  "vibe": "punchy",
+  "assets": {
+    "hero_cutout": "./cutouts/cashflow_bridge.png"
+  },
+  "learnerContext": "Explain clearly why a fast-growing business reporting +$400K in GAAP Net Income (20% net margin) on $2.0M of invoiced Net-90 sales can still run out of cash and miss $220K/month payroll—unpacking the 95-day Cash Conversion Cycle (CCC = 45d DIO + 80d DSO - 30d DPO), the $650K working-capital cash drain that turns Operating Cash Flow to -$250K despite positive EBITDA, and how cutting DSO from 80 days to 35 days unlocks $380K in trapped cash without selling a single extra unit.",
+  "facts": [
+    "Accrual Profit Illusion ($2.0M Sales, +$400K Net Income): Under GAAP accrual revenue recognition, shipping $2.0M of orders on Net-90 customer payment terms immediately books $2.0M in revenue and +$400K in Net Income (a healthy 20% net profit margin) on the Income Statement—even though $0 of those invoices have cleared the bank.",
+    "The 95-Day Cash Conversion Cycle (CCC = DIO + DSO - DPO): When raw goods sit in inventory for 45 days (DIO = 45d), customers take 80 days to pay invoices (DSO = 80d), and suppliers demand settlement in 30 days (DPO = 30d), every dollar stays trapped inside operations for 45 + 80 - 30 = 95 days.",
+    "Working Capital Drain & Fixed Burn ($650K Trapped, $220K/mo Burn): Rapid order growth forces the firm to pre-fund inventory and uncollected Accounts Receivable, pulling $650K of cash out of working capital while payroll, rent, and utilities still demand $220K every single month in hard cash.",
+    "Positive EBITDA, Negative Operating Cash Flow (-$250K OCF): Reconciling the Cash Flow Statement exposes the trap—starting from +$400K Net Income and subtracting the -$650K surge in Net Working Capital leaves Operating Cash Flow (OCF) at -$250K, causing insolvency risk even with positive EBITDA.",
+    "The DSO Liquidity Lever (80d to 35d = +$380K Cash): Tightening collection terms—via upfront milestone deposits, automated invoice follow-ups, or 2/10 Net-30 early-pay incentives—compresses DSO from 80 days down to 35 days (cutting CCC from 95 to 50 days) and releases $380K in liquid cash without selling one additional unit."
+  ]
+}

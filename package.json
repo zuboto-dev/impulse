@@ -1,0 +1,136 @@
+{
+  "name": "impulse-video",
+  "version": "1.0.0",
+  "description": "Zero-dependency Apache-2.0 multi-format HTML5 + inline SVG + Canvas2D + real-photo/cutout short-form video and 60fps browser slide-deck engine with 9 cohesive visual worlds, 47 cross-domain vector symbols, deterministic Full HD 1080p MP4/WebM/GIF export, zero-dependency PowerPoint (.pptx) & PDF deck export, direct Markdown/HTML/PDF report ingestion, cover thumbnails, perf telemetry, and 3-viewport Hybrid Chrome QA.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "homepage": "https://impulse.zuboto.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zuboto-dev/impulse.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zuboto-dev/impulse/issues"
+  },
+  "types": "./types/index.d.ts",
+  "bin": {
+    "impulse": "./bin/impulse.mjs",
+    "impulse-video": "./bin/impulse.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "types/",
+    "skills/",
+    "examples/*.json",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/engine.mjs"
+    },
+    "./motion-kit": {
+      "types": "./types/motion-kit.d.ts",
+      "default": "./src/motion-kit.mjs"
+    },
+    "./themes": {
+      "types": "./types/themes.d.ts",
+      "default": "./src/themes.mjs"
+    },
+    "./symbols": {
+      "types": "./types/symbols.d.ts",
+      "default": "./src/symbols.mjs"
+    },
+    "./thumbnails": {
+      "types": "./types/thumbnails.d.ts",
+      "default": "./src/thumbnails.mjs"
+    },
+    "./perf-telemetry": {
+      "types": "./types/perf-telemetry.d.ts",
+      "default": "./src/perf-telemetry.mjs"
+    },
+    "./batch-runner": {
+      "types": "./types/batch-runner.d.ts",
+      "default": "./src/batch-runner.mjs"
+    },
+    "./playbook": {
+      "types": "./types/playbook.d.ts",
+      "default": "./src/playbook.mjs"
+    },
+    "./story-craft": {
+      "types": "./types/story-craft.d.ts",
+      "default": "./src/story-craft.mjs"
+    },
+    "./film-critic": {
+      "types": "./types/film-critic.d.ts",
+      "default": "./src/film-critic.mjs"
+    },
+    "./adapters": {
+      "types": "./types/adapters.d.ts",
+      "default": "./src/adapters.mjs"
+    },
+    "./audio-align": {
+      "types": "./types/audio-align.d.ts",
+      "default": "./src/audio-align.mjs"
+    },
+    "./chrome-gate": {
+      "types": "./types/chrome-gate.d.ts",
+      "default": "./src/chrome-gate.mjs"
+    },
+    "./player-compiler": {
+      "types": "./types/player-compiler.d.ts",
+      "default": "./src/player-compiler.mjs"
+    },
+    "./exporter-video": {
+      "types": "./types/exporter-video.d.ts",
+      "default": "./src/exporter-video.mjs"
+    },
+    "./exporter-deck": {
+      "types": "./types/exporter-deck.d.ts",
+      "default": "./src/exporter-deck.mjs"
+    },
+    "./exporter-slides": {
+      "types": "./types/exporter-slides.d.ts",
+      "default": "./src/exporter-slides.mjs"
+    },
+    "./ingest": {
+      "types": "./types/ingest.d.ts",
+      "default": "./src/ingest.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "node test/run-tests.mjs",
+    "doctor": "node bin/impulse.mjs doctor",
+    "formats": "node bin/impulse.mjs formats",
+    "themes": "node bin/impulse.mjs themes",
+    "symbols": "node bin/impulse.mjs symbols",
+    "pack:check": "npm pack --dry-run",
+    "release:check": "node scripts/release-preflight.mjs",
+    "site:build": "node scripts/build-showcase-site.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "svg",
+    "html5",
+    "canvas",
+    "video",
+    "slides",
+    "pptx",
+    "pdf",
+    "mp4",
+    "explainer",
+    "edutainment",
+    "motion-graphics",
+    "responsive",
+    "ai-agents",
+    "zero-dependency",
+    "apache-2.0"
+  ]
+}

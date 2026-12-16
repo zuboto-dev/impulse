@@ -1,0 +1,18 @@
+{
+  "id": "finance_mortgage_amortization",
+  "title": "Why a 30-Year Mortgage Charges 70% Interest in Year 1 — The Amortization Curve",
+  "domain": "Personal Finance",
+  "sourceLabel": "Household Finance · Fixed-Rate Amortization Math",
+  "sceneCount": 4,
+  "vibe": "editorial",
+  "preferredThemeId": "annotated_workbench",
+  "preferredLayouts": ["editorial-poster", "hero-chart", "sankey-flow", "before-after"],
+  "learnerContext": "First-time homebuyers and personal finance learners surprised to see their loan balance barely shrink during the first five years of steady monthly payments.",
+  "facts": [
+    "Example $400,000 30-year fixed mortgage at 6.5% APR: monthly principal + interest payment stays locked at $2,528 for all 360 months",
+    "Month 1 shock: 6.5% / 12 × $400,000 = $2,167 goes straight to interest (85.7%) and only $361 pays down actual loan principal (14.3%)",
+    "Because interest is recalculated each month on the remaining balance, you do NOT hit the 50/50 principal-vs-interest crossover until Year 19",
+    "Over 30 full years, $400,000 borrowed costs $510,178 in total interest — more than the original loan itself ($910,178 total paid)",
+    "The early-dollar lever: paying just $200 extra toward principal every month shaves ~5.5 years off the loan and saves ~$110,000 in lifetime interest because every early principal dollar cancels decades of compounding"
+  ]
+}

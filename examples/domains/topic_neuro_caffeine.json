@@ -1,0 +1,18 @@
+{
+  "id": "neuro_caffeine_crash",
+  "title": "Why Caffeine Doesn't Give You Energy — Adenosine Receptors & the 2 PM Crash",
+  "domain": "Neuroscience & Health",
+  "sourceLabel": "Neuroscience · Adenosine & Caffeine Pharmacokinetics",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "pop_zine_brutalist",
+  "preferredLayouts": ["editorial-poster", "depth-cutaway", "hero-chart", "before-after"],
+  "learnerContext": "Everyday coffee drinkers who wonder why their morning latte works at 8 AM, stops working after lunch, and ruins sleep at 11 PM.",
+  "facts": [
+    "Caffeine creates ZERO cellular energy (0 calories, 0 ATP) — it is a molecular look-alike that plugs A1 and A2A adenosine receptors in your brain",
+    "Every waking hour, burning ATP leaves behind adenosine, which builds sleep pressure like sand filling an hourglass",
+    "Caffeine blocks the receptor lock so your brain cannot feel fatigue, while adenosine keeps piling up behind the dam",
+    "Half-life math: caffeine has a ~5-hour average half-life — a 200 mg coffee at 2 PM still leaves ~50 mg circulating at midnight, cutting deep slow-wave sleep",
+    "The 2 PM crash: when caffeine clears the receptor dock, the entire backlog of built-up adenosine floods in at once; waiting 60–90 min after waking lets morning cortisol clear residual adenosine first"
+  ]
+}

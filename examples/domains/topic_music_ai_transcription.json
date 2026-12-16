@@ -1,0 +1,20 @@
+{
+  "id": "music_ai_transcription",
+  "title": "From Raw Audio to Playable Sheet Music: Inside AI Music Transcription & Arrangement",
+  "domain": "Music Information Retrieval, Performance & Arrangement",
+  "sourceLabel": "Polyphonic Audio-to-MusicXML Transcription & Piano Arrangement Brief",
+  "preferredThemeId": "arcade_hud",
+  "sceneCount": 3,
+  "vibe": "punchy",
+  "assets": {
+    "hero_cutout": "./cutouts/polyphonic_piano_roll.png"
+  },
+  "learnerContext": "Trace every acoustic and musical stage that turns a raw 44.1 kHz polyphonic piano recording into accurate, playable sheet music—showing how fundamental pitches and overtone harmonics collide (C4 at 261.6 Hz plus 523 Hz, 785 Hz, and 1046 Hz partials), why the Constant-Q Transform (CQT) matches the 12-tone semitone ratio 2^(1/12) ≈ 1.0595, how dual-head Onset (±20 ms) and Frame networks transcribe all 88 keys (A0-C8, MIDI 21-108), and how beat-tracking quantization plus ergonomic left/right hand-splitting around C4 engrave playable MusicXML scores.",
+  "facts": [
+    "Polyphonic Overtone Collision (44.1 kHz Waveform): A raw 44.1 kHz audio recording merges every simultaneous note into one air-pressure wave where overtone harmonics collide—playing middle C4 (261.6 Hz) radiates loud 2x, 3x, and 4x partials at 523 Hz (C5), 785 Hz (G5), and 1,046 Hz (C6) that overlap directly with higher chord notes.",
+    "Constant-Q Transform (CQT) Semitone Grid: Standard linear FFT bins have fixed Hz width that blurs adjacent bass notes, whereas the Constant-Q Transform spaces frequency bins logarithmically to match 12-tone equal temperament (semitone ratio 2^(1/12) ≈ 1.0595), keeping sharp pitch resolution from low bass to high treble.",
+    "Dual-Head Onset & Frame Transcription (88 Keys, ±20 ms): Neural piano transcribers pair an Onset head—pinpointing percussive hammer-attack transients within ±20 ms—with a Frame head tracking sustained pitch probabilities and velocity across all 88 piano keys (A0 to C8, MIDI notes 21 to 108).",
+    "Beat Tracking & Rhythmic Quantization (120 BPM Grid): Raw transcribed MIDI timestamps fall on continuous milliseconds due to human rubato; a beat-tracking network infers tempo and downbeats (such as 120 BPM in 4/4 time) and snaps raw events onto musical subdivisions like 8th and 16th-note grids without flattening groove.",
+    "Ergonomic Hand-Split Arrangement to MusicXML: Converting raw MIDI chords into playable sheet music splits bass voicings below C4 into the left-hand bass clef and melody plus upper harmony into the right-hand treble clef, respecting human hand-span reach (typically under a 10th) before engraving clean MusicXML notation."
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "aviation_boarding_math",
+  "title": "Why Boarding a Plane Back-to-Front Is Slower Than Pure Random Chaos",
+  "domain": "Aviation & Everyday Math",
+  "sourceLabel": "Operations Research · Steffen Airplane Boarding Method",
+  "sceneCount": 4,
+  "vibe": "punchy",
+  "preferredThemeId": "kinetic_transit_atlas",
+  "preferredLayouts": ["before-after", "canvas-sim", "hero-chart", "sankey-flow"],
+  "learnerContext": "Frequent flyers who have stood stuck in a narrow airplane aisle wondering why airlines board back-to-front when it feels painfully slow.",
+  "facts": [
+    "Back-to-front boarding (rows 30 to 1) feels logical, yet astrophysicist Jason Steffen's simulations proved it is the WORST standard method — slower than letting everyone board randomly",
+    "Why it jams: packing 30 consecutive passengers into the same 5 rows forces everyone to stow carry-on bags one person at a time in a single-file aisle bottleneck",
+    "Random boarding spreads passengers across the full cabin length so 8 to 12 people stow overhead bags simultaneously instead of 1",
+    "The Steffen optimal order: board window seats first, alternating every second row (30A, 28A, 26A...) so adjacent stowers never block each other — cutting boarding time by ~45% (from ~24 min down to ~13 min on a 120-seat jet)",
+    "Why airlines don't use it: families want to board together and priority-zone tickets earn ancillary revenue — so airlines trade 10 minutes of aisle speed for group comfort and loyalty perks"
+  ]
+}

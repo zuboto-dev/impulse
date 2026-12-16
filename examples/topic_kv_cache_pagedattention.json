@@ -1,0 +1,15 @@
+{
+  "id": "kv_cache_pagedattention",
+  "title": "Why Long-Context AI Runs Out of Memory Before Compute: KV-Cache & PagedAttention",
+  "domain": "LLM Inference Systems & GPU Memory Architecture",
+  "sourceLabel": "vLLM / PagedAttention GPU Memory Architecture Brief",
+  "learnerContext": "Explain deeply and concretely why 80 GB GPUs stall on memory rather than compute during long-context LLM serving, exactly how contiguous KV-Cache pre-allocation strands 60% to 80% of VRAM through internal/reservation/external fragmentation, and how PagedAttention's 16-token non-contiguous physical blocks, Logical-to-Physical Block Table, and Copy-on-Write prefix sharing slash waste under 4% and multiply serving throughput 2.2x to 4.0x.",
+  "facts": [
+    "GPU Compute Starvation Paradox: A 70B LLM running on an 80 GB H100 GPU frequently stalls below 30% tensor-core compute utilization because autoregressive KV-Cache memory fills VRAM long before compute saturates.",
+    "Per-Token KV Memory Math: Every generated token caches Key (K) and Value (V) tensors across all 80 transformer layers (~320 KB per token in FP16 with GQA), swelling a single 128K-token conversation to ~40 GB of VRAM.",
+    "Contiguous Allocation Waste (60% to 80%): Naive serving engines pre-allocate one giant contiguous VRAM slab per request sized for max_seq_len before knowing reply length—creating internal fragmentation (unused reserved tail), reservation slots (future tokens), and external fragmentation (gaps between slabs), leaving only 20% to 38% of KV VRAM actually storing live tokens.",
+    "OS Virtual Memory Paging (PagedAttention): PagedAttention partitions each request's KV-Cache into fixed 16-token physical KV blocks (P0, P1, P2...) allocated on demand across non-contiguous VRAM and mapped through a lightweight Logical-to-Physical Block Table (e.g., L0 -> P7, L1 -> P2, L2 -> P11).",
+    "Copy-on-Write Prefix Sharing: Multiple concurrent requests or beam-search branches sharing an identical system prompt point to the same physical blocks with reference counts (ref=3), duplicating a block only when a branch writes a diverging token.",
+    "Measured Throughput Payoff: Cutting KV-Cache memory waste from 60%-80% down to under 4% (at most one partial 16-token tail block per request) frees VRAM for much larger active batches, lifting serving throughput 2.2x to 4.0x on the exact same GPU hardware."
+  ]
+}

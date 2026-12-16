@@ -1,0 +1,18 @@
+{
+  "id": "civil_taipei101_damper",
+  "title": "How a 660-Ton Hanging Steel Ball Stops Taipei 101 From Snapping in a Typhoon",
+  "domain": "Civil Engineering",
+  "sourceLabel": "Structural Engineering · Tuned Mass Dampers",
+  "sceneCount": 4,
+  "vibe": "editorial",
+  "preferredThemeId": "architectural_cutaway",
+  "preferredLayouts": ["spatial-atlas", "canvas-sim", "depth-cutaway", "hero-chart"],
+  "learnerContext": "Curious readers and architecture fans interested in how supertall towers survive typhoons and earthquakes without rigid overbuilding.",
+  "facts": [
+    "Taipei 101 stands 508 meters tall in an active typhoon and earthquake zone — winds over 200 km/h push the upper floors into a 6.8-second natural sway cycle",
+    "Inside floors 87 to 92 hangs a 660-metric-ton solid gold-painted steel sphere (5.5 meters wide, welded from 41 steel plates) suspended by 8 steel cables",
+    "Counter-phase physics: as wind pushes the tower right, inertia lags the pendulum slightly behind so it pulls left, canceling building sway out of phase",
+    "8 massive hydraulic viscous dampers beneath the sphere convert kinetic sway energy directly into harmless heat",
+    "Measured impact: cuts wind-induced top-floor acceleration by up to 40% — during 2015 Typhoon Soudelor (210 km/h gusts), the sphere swung a record 100 cm to keep the tower calm"
+  ]
+}
