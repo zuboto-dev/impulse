@@ -582,8 +582,8 @@ export function validateImpulseSceneJs(code, fnName) {
   if (/\blatch\s*\[/.test(code)) {
     throw new Error("Motion anti-pattern rejected: `latch[...]` snap detected.");
   }
-  if (!/(S\.beat\(|S\.beatSpan\(|S\.cue\()/.test(code)) {
-    throw new Error("Missing beat/cue synchronization: must use S.beat(), S.beatSpan(), or S.cue()!");
+  if (!/(S\.beat\(|S\.beatSpan\(|S\.beatFocus\(|S\.cue\(|api\.focusLayer\()/.test(code)) {
+    throw new Error("Missing beat/cue synchronization: must use S.beat(), S.beatSpan(), S.beatFocus(), S.cue(), or api.focusLayer()!");
   }
   if (!/(api\.placeSlot|api\.placeZone|api\.createStage|api\.drawSankey|api\.drawCutawayStack|api\.cameraFollow)/.test(code)) {
     throw new Error("Missing responsive placement: must use api.placeSlot(), api.createStage(), api.drawSankey(), api.drawCutawayStack(), or api.cameraFollow()!");

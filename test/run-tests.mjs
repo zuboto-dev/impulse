@@ -1126,6 +1126,11 @@ await test("v1.1 Cognitive Intake Overhaul enforces concept triage, calm caption
   assert.equal(INTAKE_BUDGETS.balanced.maxActiveWords, 28);
   assert.equal(INTAKE_BUDGETS.strict.maxActiveWords, 20);
   assert.equal(INTAKE_BUDGETS.off, null);
+  // validateImpulseSceneJs must accept clean scenes synchronized exclusively via api.focusLayer()
+  validateImpulseSceneJs(
+    `function mount_fl_only(root, api){ const st = api.createStage(root); const g = api.el("g"); st.svg.appendChild(g); return { update(S){ api.focusLayer(g, S, 0); } }; }`,
+    "mount_fl_only"
+  );
 
   // Concept triage audit catches fact-stuffed scripts under strict/balanced and relaxes under off
   const bloatedPlan = {
