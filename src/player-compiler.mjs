@@ -11,7 +11,7 @@
  *      - Smooth scene crossfades & micro impact punches + X-Ray-gated HUD
  *      - Keyboard shortcuts (Space, Left/Right seek, 1-9 scenes, Escape closes settings) + Live DOM X-Ray
  */
-import { MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
+import { MOTION_KIT_BROWSER_SOURCE, resolveSfxProfile } from "./motion-kit.mjs";
 
 function esc(s) {
   return String(s ?? "")
@@ -90,7 +90,8 @@ export function compilePharosEmbedBundle({
 }) {
   const isKinetic = vibe === "punchy" || vibe === "doomscroll";
   const capTheme = captionTheme || "precision";
-  const effSfxProfile = sfxProfile || (isKinetic ? "pop_zine" : "editorial");
+  const resolvedSfxProfile = resolveSfxProfile(themeId || sfxProfile || (isKinetic ? "default" : "editorial_paper"));
+  const effSfxLegacy = typeof sfxProfile === "string" ? sfxProfile : (isKinetic ? "pop_zine" : "editorial");
   const capAccent = capTheme === "arcade_hud" ? "#2dd4bf" : capTheme === "sketch_doodle" ? "#fde047" : "#facc15";
   const capBorder = capTheme === "arcade_hud" ? "#38bdf8" : capTheme === "pop_zine" ? "#141413" : capTheme === "sketch_doodle" ? "#1e293b" : "rgba(250, 248, 245, 0.28)";
   const payload = {
@@ -101,7 +102,8 @@ export function compilePharosEmbedBundle({
     themeId: themeId || "",
     themeName: themeName || "",
     captionTheme: capTheme,
-    sfxProfile: effSfxProfile,
+    sfxProfile: resolvedSfxProfile,
+    sfxLegacyProfile: effSfxLegacy,
     themeAccent,
     themeAlert,
     themeWin,
@@ -205,22 +207,27 @@ html.dark .${mountId}-wrap {
 .${mountId}-xray.on { display: block; }
 .${mountId}-hud { display: none; position: absolute; top: 8px; right: 10px; z-index: 5; background: rgba(15, 23, 42, 0.84); color: #f8fafc; border-radius: 2px; padding: 3px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.71rem; pointer-events: none; }
 .${mountId}-wrap[data-imp-xray="1"] .${mountId}-hud { display: block; }
-.${mountId}-sub { position: absolute; left: 4%; right: 4%; bottom: 10px; z-index: 5; display: flex; justify-content: center; pointer-events: none; transition: opacity 0.08s linear; }
-.${mountId}-pill { background: rgba(12, 16, 26, 0.92); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 2px; padding: 5px 11px; font-size: 0.84rem; font-weight: 600; text-align: center; }
-.${mountId}-kcap { background: rgba(9, 13, 24, 0.92); color: #f8fafc; border: 1.5px solid var(--imp-cap-border, rgba(251, 191, 36, 0.45)); border-radius: 2px; padding: 6px 14px; font-size: 0.96rem; font-weight: 800; letter-spacing: 0.01em; text-align: center; line-height: 1.24; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
+.${mountId}-sub { position: absolute; left: 4%; right: 4%; bottom: 10px; z-index: 5; display: flex; justify-content: center; pointer-events: none; transition: opacity 140ms ease; }
+.${mountId}-sub.cc-off { opacity: 0 !important; pointer-events: none; }
+.${mountId}-pill { background: rgba(12, 16, 26, 0.92); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 2px; padding: 6px 13px; font-size: 0.87rem; font-weight: 600; line-height: 1.32; letter-spacing: 0.005em; text-align: center; }
+.${mountId}-kcap { background: rgba(9, 13, 24, 0.92); color: #f8fafc; border: 1.5px solid var(--imp-cap-border, rgba(251, 191, 36, 0.45)); border-radius: 2px; padding: 6px 14px; font-size: 0.94rem; font-weight: 800; letter-spacing: 0.01em; text-align: center; line-height: 1.28; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
 .${mountId}-kcap.ct-pop_zine { background: #141413; color: #fef7d6; border-width: 2.5px; border-radius: 0; box-shadow: 3px 3px 0 #141413; font-weight: 900; }
 .${mountId}-kcap.ct-arcade_hud { background: #0b1120; color: #e2e8f0; border-width: 2px; border-radius: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
 .${mountId}-kcap.ct-sketch_doodle { background: #1e293b; color: #f8fafc; border-width: 2px; border-radius: 3px; font-weight: 700; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22); }
 .${mountId}-kcap.ct-editorial_collage { background: #1c1917; color: #faf8f5; border-width: 1px; border-radius: 1px; font-weight: 700; box-shadow: 0 3px 12px rgba(28, 25, 23, 0.28); }
-.${mountId}-w { opacity: 0.62; margin: 0 2px; display: inline-block; transition: transform 0.09s cubic-bezier(0.22, 1, 0.36, 1), color 0.09s ease; }
+.${mountId}-w { opacity: 0.66; margin: 0 2px; display: inline-block; transition: color 110ms ease, opacity 110ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1); }
 .${mountId}-w.past { opacity: 0.92; }
-.${mountId}-w.now { opacity: 1; color: var(--imp-cap-hi, #fbbf24); text-decoration: underline; }
-.${mountId}-kcap .${mountId}-w { opacity: 0.68; margin: 0 2.5px; text-decoration: none; }
+.${mountId}-w.now { opacity: 1; color: var(--imp-cap-hi, #fbbf24); font-weight: 700; transform: none; text-decoration: none; }
+.${mountId}-kcap .${mountId}-w { opacity: 0.7; margin: 0 2.5px; text-decoration: none; }
 .${mountId}-kcap .${mountId}-w.past { opacity: 0.94; }
-.${mountId}-kcap .${mountId}-w.now { opacity: 1; color: var(--imp-cap-hi, #ffffff); transform: scale(1.08); text-decoration: none; }
-.${mountId}-kcap .${mountId}-w.now.pwr { color: var(--imp-cap-hi, #fbbf24); transform: scale(1.13); }
-.${mountId}-kcap .${mountId}-w.now.alert { color: #fb7185; transform: scale(1.14); }
-.${mountId}-kcap .${mountId}-w.now.win { color: #2dd4bf; transform: scale(1.13); }
+.${mountId}-kcap .${mountId}-w.now { opacity: 1; color: var(--imp-cap-hi, #ffffff); transform: scale(1.03); text-decoration: none; }
+.${mountId}-kcap .${mountId}-w.now.pwr { color: var(--imp-cap-hi, #fbbf24); transform: scale(1.03); }
+.${mountId}-kcap .${mountId}-w.now.alert { color: #fb7185; transform: scale(1.03); }
+.${mountId}-kcap .${mountId}-w.now.win { color: #2dd4bf; transform: scale(1.03); }
+.${mountId}-wrap[data-imp-vibe="doomscroll"] .${mountId}-kcap .${mountId}-w.now { transform: scale(1.06); }
+.${mountId}-wrap[data-imp-vibe="doomscroll"] .${mountId}-kcap .${mountId}-w.now.pwr,
+.${mountId}-wrap[data-imp-vibe="doomscroll"] .${mountId}-kcap .${mountId}-w.now.alert,
+.${mountId}-wrap[data-imp-vibe="doomscroll"] .${mountId}-kcap .${mountId}-w.now.win { transform: scale(1.07); }
 
 .${mountId}-ctrl {
   box-sizing: border-box;
@@ -281,6 +288,31 @@ html.dark .${mountId}-wrap {
 .${mountId}-scrub::-moz-range-thumb { width: 10px; height: 10px; border-radius: 1px; border: 0; background: var(--imp-pl-ink); }
 .${mountId}-time { flex: 0 0 auto; min-width: 72px; text-align: right; font-family: inherit; font-size: 12px; font-weight: 400; color: var(--imp-pl-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.${mountId}-ccbtn {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--imp-pl-mute);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+.${mountId}-ccbtn:hover { color: var(--imp-pl-ink); border-color: var(--imp-pl-border); background: var(--imp-pl-bg); }
+.${mountId}-ccbtn.active, .${mountId}-ccbtn[aria-pressed="true"] { color: var(--imp-pl-ink); border-color: var(--imp-pl-border); background: var(--imp-pl-subtle); }
+.${mountId}-ccbtn:focus-visible { outline: 2px solid var(--imp-pl-accent); outline-offset: 1px; }
 .${mountId}-optbtn {
   position: relative;
   appearance: none;
@@ -476,7 +508,7 @@ html.dark .${mountId}-wrap {
   ].join("");
 
   const markup = `
-<div class="${mountId}-wrap" id="${mountId}_wrap" data-imp-player="swiss" tabindex="0" aria-label="${esc(title)} interactive player"${posterAttrs} style="--imp-cap-border:${capBorder};--imp-cap-hi:${capAccent};">
+<div class="${mountId}-wrap" id="${mountId}_wrap" data-imp-player="swiss" data-imp-vibe="${esc(vibe)}" tabindex="0" aria-label="${esc(title)} interactive player"${posterAttrs} style="--imp-cap-border:${capBorder};--imp-cap-hi:${capAccent};">
   <div id="${mountId}_frame" class="${mountId}-frame ${defaultViewport === "mobile" ? "mobile" : defaultViewport === "tablet" ? "tablet" : "desktop"}" data-pharos-player-slot="stage">
     ${isKinetic ? `<div class="${mountId}-prog-track"><div id="${mountId}_prog" class="${mountId}-prog-bar"></div></div>` : ""}
     <div id="${mountId}_stage" class="${mountId}-stage-inner"></div>
@@ -489,6 +521,7 @@ html.dark .${mountId}-wrap {
     <button type="button" class="${mountId}-play" id="${mountId}_play" data-pharos-player-slot="play" data-imp-playing="0" aria-label="Play" title="Play (Space)">Play</button>
     <input type="range" id="${mountId}_scrub" class="${mountId}-scrub" data-pharos-player-slot="scrub" min="0" max="${durationSec.toFixed(2)}" step="0.05" value="0" aria-label="${esc(title)} timeline" />
     <span class="${mountId}-time" id="${mountId}_time" data-pharos-player-slot="time">0:00 / 0:00</span>
+    <button type="button" class="${mountId}-ccbtn active" id="${mountId}_ccBtn" data-pharos-player-slot="captions" aria-label="Toggle captions" aria-pressed="true" title="Toggle captions (C)">CC</button>
     <button type="button" class="${mountId}-optbtn" id="${mountId}_optBtn" data-pharos-player-slot="options" aria-expanded="false" aria-controls="${mountId}_drawer" aria-label="Player settings" title="Speed &amp; display settings">${playerIconSvg("sliders")}</button>
     <button type="button" class="${mountId}-fsbtn" id="${mountId}_fsBtn" data-pharos-player-slot="fullscreen" aria-label="Fullscreen" title="Fullscreen (F)">${playerIconSvg("fs-enter")}</button>
     <div class="${mountId}-drawer" id="${mountId}_drawer" data-pharos-player-slot="drawer" role="group" aria-label="Player settings" hidden>
@@ -544,8 +577,9 @@ html.dark .${mountId}-wrap {
     return "";
   }
   ${MOTION_KIT_BROWSER_SOURCE}
-  const api = createImpulseApi(SVG_NS, DATA.assets || {});
-  const sfx = createImpulseSfx(DATA.vibe || "editorial", DATA.sfxProfile || null);
+  const sfxProfile = DATA.sfxProfile || resolveImpulseSfxProfile(DATA.themeId || DATA.sfxLegacyProfile || "editorial_paper");
+  const sfx = createImpulseSfx(DATA.vibe || "editorial", sfxProfile);
+  const api = createImpulseApi(SVG_NS, DATA.assets || {}, sfx);
   ${sceneCodes.join("\n\n")}
   const MOUNTERS = [${fnNames.join(", ")}];
 
@@ -562,6 +596,7 @@ html.dark .${mountId}-wrap {
   const audioEl = document.getElementById("${mountId}_audio");
   const playBtn = document.getElementById("${mountId}_play");
   const rateBtn = document.getElementById("${mountId}_rate");
+  const ccBtn = document.getElementById("${mountId}_ccBtn");
   const optBtn = document.getElementById("${mountId}_optBtn");
   const drawerEl = document.getElementById("${mountId}_drawer");
   const sfxBtn = document.getElementById("${mountId}_sfxBtn");
@@ -570,6 +605,9 @@ html.dark .${mountId}-wrap {
   const scenesEl = document.getElementById("${mountId}_scenes");
   const xrayBtn = document.getElementById("${mountId}_xrayBtn");
   const fsBtn = document.getElementById("${mountId}_fsBtn");
+
+  let captionsOn = true;
+  let sfxOn = true;
 
   // Mark natively Swiss-skinned so external host wrappers (e.g. Pharos) never double-bind controls
   if (wrapEl) wrapEl.__pharosImpulseSkinned = true;
@@ -588,7 +626,7 @@ html.dark .${mountId}-wrap {
 
   const initMode = DATA.defaultViewport && DATA.defaultViewport !== "auto" ? DATA.defaultViewport : "auto";
   const initVp = initMode === "auto" ? pickAutoVp(wrapEl ? wrapEl.clientWidth || 960 : 960) : initMode;
-  const st = { scIdx: -1, lastBeat: -1, lastPwrKey: "", vpMode: initMode, vp: initVp, xray: false, rate: 1, ctrl: { update() {} } };
+  const st = { scIdx: -1, lastBeat: -1, lastPwrKey: "", sfxFired: Object.create(null), vpMode: initMode, vp: initVp, xray: false, rate: 1, ctrl: { update() {} } };
   frameEl.className = "${mountId}-frame " + st.vp;
 
   function makeSfxIcon(on) {
@@ -750,6 +788,7 @@ html.dark .${mountId}-wrap {
   function mount(i) {
     st.scIdx = i;
     st.lastBeat = -1;
+    st.sfxFired = Object.create(null);
     stageEl.innerHTML = "";
     try { st.ctrl = MOUNTERS[i](stageEl, api); } catch { st.ctrl = { update() {} }; }
     scenesEl.querySelectorAll("button").forEach((b, bi) => {
@@ -763,21 +802,27 @@ html.dark .${mountId}-wrap {
   let clock = null;
   function renderAt(t) {
     const c = api.clamp(t, 0, DATA.durationSec);
+    const isPlaying = Boolean(clock && clock.isPlaying());
     let idx = 0;
     for (let i = 0; i < DATA.scenes.length; i++) if (c >= DATA.scenes[i].s) idx = i;
     const switchedScene = st.scIdx !== idx;
     if (switchedScene) {
       const prevIdx = st.scIdx;
       mount(idx);
-      if (prevIdx >= 0 && clock && clock.isPlaying()) {
-        sfx.scene(idx === DATA.scenes.length - 1);
+      if (prevIdx >= 0 && isPlaying && sfxOn) {
+        sfx.playForWorld("cut", sfxProfile);
         triggerStagePunch();
       }
     }
     const sc = DATA.scenes[idx], dur = Math.max(0.1, sc.e - sc.s), localT = api.clamp(c - sc.s, 0, dur);
-    const S = makeImpulseTimingState(api, { localT, dur, clock: c + 1.0, wordMap: DATA.wordMaps[idx], beatStarts: sc.beatStarts, viewport: st.vp });
+    const S = makeImpulseTimingState(api, {
+      localT, dur, clock: c + 1.0, wordMap: DATA.wordMaps[idx], beatStarts: sc.beatStarts, viewport: st.vp,
+      t: localT, sfx, sfxProfile, playing: isPlaying, sfxFired: st.sfxFired,
+    });
     if (st.lastBeat !== S.activeBeat) {
-      if (st.lastBeat >= 0 && !switchedScene && clock && clock.isPlaying()) sfx.beat();
+      if (st.lastBeat >= 0 && S.activeBeat > 0 && S.activeBeat > st.lastBeat && !switchedScene && isPlaying && sfxOn) {
+        sfx.playForWorld("beat", sfxProfile, { gain: 0.48 });
+      }
       st.lastBeat = S.activeBeat;
     }
     try { st.ctrl.update(S); } catch {}
@@ -805,16 +850,22 @@ html.dark .${mountId}-wrap {
         break;
       }
     }
-    if (!sub) subEl.style.opacity = "0";
-    else {
+    if (!captionsOn) {
+      subEl.classList.add("cc-off");
+      subEl.style.opacity = "0";
+    } else if (!sub) {
+      subEl.classList.remove("cc-off");
+      subEl.style.opacity = "0";
+    } else {
+      subEl.classList.remove("cc-off");
       if (IS_KINETIC) {
         const cls = "${mountId}-kcap ct-" + (DATA.captionTheme || "precision");
         const activeWord = sub.words[sub.active]?.[0] || "";
         const pwrCls = classifyPowerWord(activeWord);
         const pwrKey = sub.chunkIdx + ":" + sub.active;
-        if (pwrCls && st.lastPwrKey !== pwrKey && clock && clock.isPlaying()) {
+        if (pwrCls && st.lastPwrKey !== pwrKey && isPlaying && sfxOn) {
           st.lastPwrKey = pwrKey;
-          sfx.pop();
+          sfx.playForWorld("metric", sfxProfile, { gain: 0.34 });
         }
         subEl.innerHTML = '<div class="' + cls + '">' + sub.words.map((w, i) => {
           const isNow = i === sub.active;
@@ -871,7 +922,7 @@ html.dark .${mountId}-wrap {
     dismissCover();
     if (clock.isPlaying()) { clock.pause(); syncPlayUi(false); }
     else {
-      if (IS_KINETIC && clock.currentTime() < 0.8) sfx.whoosh(0.14, 0.032);
+      if (sfxOn && !audioEl.muted && clock.currentTime() < 0.8) sfx.playForWorld("beat", sfxProfile, { gain: 0.45 });
       clock.play();
       syncPlayUi(true);
     }
@@ -879,6 +930,25 @@ html.dark .${mountId}-wrap {
   playBtn.onclick = togglePlay;
   audioEl.addEventListener("ended", () => { clock.pause(); syncPlayUi(false); });
   scrubEl.oninput = () => { dismissCover(); clock.seek(Number(scrubEl.value)); };
+
+  function toggleCaptions() {
+    captionsOn = !captionsOn;
+    if (ccBtn) {
+      ccBtn.classList.toggle("active", captionsOn);
+      ccBtn.setAttribute("aria-pressed", captionsOn ? "true" : "false");
+    }
+    if (subEl) {
+      subEl.classList.toggle("cc-off", !captionsOn);
+      if (!captionsOn) subEl.style.opacity = "0";
+    }
+    renderAt(clock.currentTime());
+  }
+  if (ccBtn) ccBtn.onclick = toggleCaptions;
+
+  function toggleMute() {
+    audioEl.muted = !audioEl.muted;
+    sfx.setEnabled(sfxOn && !audioEl.muted);
+  }
 
   function applyRate(r) {
     st.rate = r;
@@ -906,17 +976,17 @@ html.dark .${mountId}-wrap {
 
   if (sfxBtn) {
     sfxBtn.onclick = () => {
-      const next = !sfx.isEnabled();
-      sfx.setEnabled(next);
-      sfxBtn.classList.toggle("active", next);
-      sfxBtn.setAttribute("aria-pressed", next ? "true" : "false");
-      sfxBtn.setAttribute("title", next ? "Sound effects: On" : "Sound effects: Off");
+      sfxOn = !sfxOn;
+      sfx.setEnabled(sfxOn && !audioEl.muted);
+      sfxBtn.classList.toggle("active", sfxOn);
+      sfxBtn.setAttribute("aria-pressed", sfxOn ? "true" : "false");
+      sfxBtn.setAttribute("title", sfxOn ? "Sound effects: On" : "Sound effects: Off");
       while (sfxBtn.firstChild) sfxBtn.removeChild(sfxBtn.firstChild);
-      sfxBtn.appendChild(makeSfxIcon(next));
+      sfxBtn.appendChild(makeSfxIcon(sfxOn));
       const sp = document.createElement("span");
       sp.textContent = "SFX";
       sfxBtn.appendChild(sp);
-      if (next) sfx.ping();
+      if (sfxOn && !audioEl.muted) sfx.playForWorld("metric", sfxProfile, { gain: 0.48 });
     };
   }
 
@@ -1029,6 +1099,8 @@ html.dark .${mountId}-wrap {
       if (ev.target && ev.target.closest && ev.target.closest("[data-pharos-player-slot=\\"drawer\\"], [data-pharos-player-slot=\\"options\\"]")) return;
       if (ev.code === "Space") { ev.preventDefault(); togglePlay(); }
       else if (ev.key === "f" || ev.key === "F") { ev.preventDefault(); toggleFullscreen(); }
+      else if (ev.key === "c" || ev.key === "C") { ev.preventDefault(); toggleCaptions(); }
+      else if (ev.key === "m" || ev.key === "M") { ev.preventDefault(); toggleMute(); }
       else if (ev.key === "ArrowLeft") { ev.preventDefault(); dismissCover(); clock.seek(clock.currentTime() - 3); }
       else if (ev.key === "ArrowRight") { ev.preventDefault(); dismissCover(); clock.seek(clock.currentTime() + 3); }
       else if (/^[1-9]$/.test(ev.key)) {

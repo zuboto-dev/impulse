@@ -203,15 +203,155 @@ export const IMPULSE_LAYOUTS = {
 
 export const NATIVE_FORMAT_IDS = Object.keys(IMPULSE_LAYOUTS).filter((k) => k !== "open-world");
 
+export const IMPULSE_SFX_NAMES = Object.freeze([
+  "thump",
+  "pop",
+  "whoosh",
+  "ding",
+  "paper",
+  "chalk",
+  "shutter",
+  "tick",
+  "stamp",
+  "riser",
+  "chime",
+  "glitch",
+  "slide",
+  "confirm",
+]);
+
+export const SFX_WORLD_PROFILES = Object.freeze({
+  editorial_paper: Object.freeze({
+    id: "editorial_paper",
+    cut: "paper",
+    beat: "tick",
+    stamp: "stamp",
+    metric: "confirm",
+    settle: "chime",
+    gainScale: 0.85,
+  }),
+  telemetry_dark: Object.freeze({
+    id: "telemetry_dark",
+    cut: "whoosh",
+    beat: "tick",
+    stamp: "thump",
+    metric: "glitch",
+    settle: "confirm",
+    gainScale: 0.9,
+  }),
+  architectural_draft: Object.freeze({
+    id: "architectural_draft",
+    cut: "slide",
+    beat: "chalk",
+    stamp: "stamp",
+    metric: "tick",
+    settle: "chime",
+    gainScale: 0.85,
+  }),
+  field_botanical: Object.freeze({
+    id: "field_botanical",
+    cut: "paper",
+    beat: "pop",
+    stamp: "shutter",
+    metric: "ding",
+    settle: "chime",
+    gainScale: 0.8,
+  }),
+  default: Object.freeze({
+    id: "default",
+    cut: "whoosh",
+    beat: "tick",
+    stamp: "thump",
+    metric: "pop",
+    settle: "confirm",
+    gainScale: 0.85,
+  }),
+});
+
+const SFX_PROFILE_ALIASES = Object.freeze({
+  editorial_broadsheet: "editorial_paper",
+  storybook_warm: "editorial_paper",
+  civic_poster: "editorial_paper",
+  editorial_collage: "editorial_paper",
+  editorial_crisp: "editorial_paper",
+  editorial: "editorial_paper",
+  telemetry_noir: "telemetry_dark",
+  dark_cinema: "telemetry_dark",
+  optical_light_table: "telemetry_dark",
+  arcade_hud: "telemetry_dark",
+  arcade_8bit: "telemetry_dark",
+  architectural_cutaway: "architectural_draft",
+  chalkboard_studio: "architectural_draft",
+  annotated_workbench: "architectural_draft",
+  kinetic_transit_atlas: "architectural_draft",
+  sketch_doodle: "architectural_draft",
+  sketch_marker: "architectural_draft",
+  botanical_field: "field_botanical",
+  bio_microscopy: "field_botanical",
+  illustrated_field_manual: "field_botanical",
+  pop_zine_brutalist: "default",
+  pop_zine: "default",
+});
+
+export function resolveSfxProfile(themeIdOrFamily) {
+  if (themeIdOrFamily && typeof themeIdOrFamily === "object") {
+    if (themeIdOrFamily.cut && themeIdOrFamily.beat) {
+      return {
+        id: String(themeIdOrFamily.id || "default"),
+        cut: String(themeIdOrFamily.cut),
+        beat: String(themeIdOrFamily.beat),
+        stamp: String(themeIdOrFamily.stamp || "stamp"),
+        metric: String(themeIdOrFamily.metric || "pop"),
+        settle: String(themeIdOrFamily.settle || "confirm"),
+        gainScale: typeof themeIdOrFamily.gainScale === "number" ? themeIdOrFamily.gainScale : 0.85,
+      };
+    }
+    if (themeIdOrFamily.id) return resolveSfxProfile(themeIdOrFamily.id);
+  }
+  const key = String(themeIdOrFamily || "").trim().toLowerCase().replace(/-/g, "_");
+  if (key && SFX_WORLD_PROFILES[key]) return { ...SFX_WORLD_PROFILES[key] };
+  const mapped = key ? SFX_PROFILE_ALIASES[key] : null;
+  if (mapped && SFX_WORLD_PROFILES[mapped]) return { ...SFX_WORLD_PROFILES[mapped] };
+  return { ...SFX_WORLD_PROFILES.default };
+}
+
 export const MOTION_KIT_BROWSER_SOURCE = `
 const IMP_VIEWPORTS = ${JSON.stringify(IMPULSE_VIEWPORTS)};
 const IMP_LAYOUTS = ${JSON.stringify(IMPULSE_LAYOUTS)};
+const IMP_SFX_NAMES = ${JSON.stringify(IMPULSE_SFX_NAMES)};
+const IMP_SFX_PROFILES = ${JSON.stringify(SFX_WORLD_PROFILES)};
+const IMP_SFX_ALIASES = ${JSON.stringify(SFX_PROFILE_ALIASES)};
 ${SYMBOLS_BROWSER_SOURCE}
 
+function resolveImpulseSfxProfile(themeIdOrFamily) {
+  if (themeIdOrFamily && typeof themeIdOrFamily === "object") {
+    if (themeIdOrFamily.cut && themeIdOrFamily.beat) {
+      return {
+        id: String(themeIdOrFamily.id || "default"),
+        cut: String(themeIdOrFamily.cut),
+        beat: String(themeIdOrFamily.beat),
+        stamp: String(themeIdOrFamily.stamp || "stamp"),
+        metric: String(themeIdOrFamily.metric || "pop"),
+        settle: String(themeIdOrFamily.settle || "confirm"),
+        gainScale: typeof themeIdOrFamily.gainScale === "number" ? themeIdOrFamily.gainScale : 0.85,
+      };
+    }
+    if (themeIdOrFamily.id) return resolveImpulseSfxProfile(themeIdOrFamily.id);
+  }
+  const key = String(themeIdOrFamily || "").trim().toLowerCase().replace(/-/g, "_");
+  if (key && IMP_SFX_PROFILES[key]) return Object.assign({}, IMP_SFX_PROFILES[key]);
+  const mapped = key ? IMP_SFX_ALIASES[key] : null;
+  if (mapped && IMP_SFX_PROFILES[mapped]) return Object.assign({}, IMP_SFX_PROFILES[mapped]);
+  return Object.assign({}, IMP_SFX_PROFILES.default);
+}
+
 function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
-  let ctx = null, enabled = true, noiseBuf = null;
+  let ctx = null, enabled = true, whiteBuf = null, pinkBuf = null;
   const energetic = vibe === "punchy" || vibe === "doomscroll";
-  const prof = sfxProfile || (energetic ? "pop_zine" : "editorial");
+  const prof = typeof sfxProfile === "string" ? sfxProfile : (sfxProfile && sfxProfile.id ? sfxProfile.id : (energetic ? "pop_zine" : "editorial"));
+  const defaultWorld = resolveImpulseSfxProfile(sfxProfile || (energetic ? "default" : "editorial_paper"));
+
+  function clampG(v) { return Math.max(0, Math.min(1.5, Number.isFinite(Number(v)) ? Number(v) : 0.7)); }
   function getCtx() {
     if (!enabled || typeof window === "undefined") return null;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -220,120 +360,256 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
     if (ctx.state === "suspended") { try { ctx.resume(); } catch {} }
     return ctx;
   }
-  function tone(f0, f1, dur, gainVal, type = "sine", delay = 0) {
+  function ensureNoise(c) {
+    if (!whiteBuf || !pinkBuf) {
+      const len = Math.floor(c.sampleRate * 0.5);
+      whiteBuf = c.createBuffer(1, len, c.sampleRate);
+      pinkBuf = c.createBuffer(1, len, c.sampleRate);
+      const wCh = whiteBuf.getChannelData(0);
+      const pCh = pinkBuf.getChannelData(0);
+      let s = 0x9e3779b9;
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        const r = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        const wn = r * 2 - 1;
+        wCh[i] = wn;
+        b0 = 0.99765 * b0 + wn * 0.099046;
+        b1 = 0.96300 * b1 + wn * 0.2965164;
+        b2 = 0.57000 * b2 + wn * 1.0526913;
+        pCh[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + wn * 0.1848) * 0.22));
+      }
+    }
+  }
+  function oscVoice(f0, f1, dur, gainVal, type = "sine", delay = 0, attack = 0.004, lpHz = 0) {
     const c = getCtx();
-    if (!c) return;
+    if (!c || gainVal <= 0.0001) return;
     try {
       const now = c.currentTime + delay;
       const osc = c.createOscillator();
       const g = c.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(f0, now);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(32, f1), now + dur);
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(gainVal, now + Math.min(0.01, dur * 0.2));
-      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-      osc.connect(g); g.connect(c.destination);
-      osc.start(now); osc.stop(now + dur + 0.015);
-    } catch {}
-  }
-  function whoosh(dur = 0.16, gainVal = 0.036, loHz = 240, hiHz = 1750) {
-    const c = getCtx();
-    if (!c) return;
-    try {
-      if (!noiseBuf) {
-        const len = Math.floor(c.sampleRate * 0.35);
-        noiseBuf = c.createBuffer(1, len, c.sampleRate);
-        const ch = noiseBuf.getChannelData(0);
-        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      osc.frequency.setValueAtTime(Math.max(24, f0), now);
+      if (Math.abs(f1 - f0) > 0.5) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(24, f1), now + dur);
       }
-      const now = c.currentTime;
-      const src = c.createBufferSource();
-      src.buffer = noiseBuf;
-      const filt = c.createBiquadFilter();
-      filt.type = "bandpass";
-      filt.Q.setValueAtTime(1.8, now);
-      filt.frequency.setValueAtTime(loHz, now);
-      filt.frequency.exponentialRampToValueAtTime(hiHz, now + dur);
-      const g = c.createGain();
+      const atk = Math.min(attack, dur * 0.45);
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(gainVal, now + dur * 0.35);
+      g.gain.linearRampToValueAtTime(gainVal, now + atk);
       g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-      src.connect(filt); filt.connect(g); g.connect(c.destination);
-      src.start(now); src.stop(now + dur + 0.02);
+      g.gain.linearRampToValueAtTime(0, now + dur + 0.004);
+      if (lpHz > 0) {
+        const lp = c.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(lpHz, now);
+        osc.connect(lp); lp.connect(g);
+      } else {
+        osc.connect(g);
+      }
+      g.connect(c.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.01);
     } catch {}
   }
-  function thump() {
-    if (prof === "arcade_8bit") { tone(160, 52, 0.11, 0.038, "square"); return; }
-    tone(128, 42, 0.14, 0.064, "sine"); tone(92, 38, 0.10, 0.030, "triangle");
+  function noiseVoice({ dur = 0.15, gain = 0.04, filterType = "bandpass", f0 = 600, fMid = null, f1 = 1600, q = 1.8, delay = 0, attack = 0.008, pink = false }) {
+    const c = getCtx();
+    if (!c || gain <= 0.0001) return;
+    try {
+      ensureNoise(c);
+      const now = c.currentTime + delay;
+      const src = c.createBufferSource();
+      src.buffer = pink ? pinkBuf : whiteBuf;
+      const filt = c.createBiquadFilter();
+      filt.type = filterType;
+      filt.Q.setValueAtTime(q, now);
+      filt.frequency.setValueAtTime(Math.max(40, f0), now);
+      if (fMid !== null && fMid !== undefined) {
+        filt.frequency.exponentialRampToValueAtTime(Math.max(40, fMid), now + dur * 0.45);
+        filt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + dur);
+      } else if (Math.abs(f1 - f0) > 1) {
+        filt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + dur);
+      }
+      const g = c.createGain();
+      const atk = Math.min(attack, dur * 0.45);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(gain, now + atk);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      g.gain.linearRampToValueAtTime(0, now + dur + 0.005);
+      src.connect(filt); filt.connect(g); g.connect(c.destination);
+      src.start(now);
+      src.stop(now + dur + 0.012);
+    } catch {}
   }
-  function pop() {
-    if (prof === "arcade_8bit") { tone(587.3, 880, 0.045, 0.024, "square"); return; }
-    if (prof === "sketch_marker") { tone(360, 520, 0.045, 0.028, "sine"); return; }
-    if (prof === "editorial_crisp" || prof === "editorial") { tone(520, 380, 0.04, 0.022, "triangle"); return; }
-    tone(420, 860, 0.042, 0.036, "triangle");
+
+  function playThump(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(115, 42, 0.16, 0.088 * k, "sine", 0, 0.004, 240);
+    oscVoice(88, 38, 0.11, 0.032 * k, prof === "arcade_8bit" ? "square" : "triangle", 0, 0.004, 220);
   }
-  function ding() {
-    if (prof === "arcade_8bit") {
-      tone(987.77, 987.77, 0.075, 0.024, "square", 0);
-      tone(1318.5, 1318.5, 0.16, 0.024, "square", 0.065);
+  function playPop(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(260, 540, 0.075, 0.052 * k, prof === "arcade_8bit" ? "square" : "sine", 0, 0.003);
+    oscVoice(520, 780, 0.038, 0.016 * k, "triangle", 0, 0.002);
+  }
+  function playWhoosh(g = 0.7) {
+    const k = clampG(g);
+    noiseVoice({ dur: 0.21, gain: 0.058 * k, filterType: "bandpass", f0: 380, fMid: 1900, f1: 620, q: 1.6, attack: 0.068, pink: true });
+  }
+  function playDing(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(880, 880, 0.26, 0.038 * k, "sine", 0, 0.004);
+    oscVoice(1320, 1320, 0.24, 0.026 * k, "sine", 0.016, 0.004);
+    oscVoice(2640, 2640, 0.11, 0.008 * k, "sine", 0.006, 0.003);
+  }
+  function playPaper(g = 0.7) {
+    const k = clampG(g);
+    noiseVoice({ dur: 0.068, gain: 0.044 * k, filterType: "bandpass", f0: 1900, f1: 3800, q: 1.4, delay: 0, attack: 0.012, pink: false });
+    noiseVoice({ dur: 0.082, gain: 0.032 * k, filterType: "highpass", f0: 2100, f1: 3600, q: 0.9, delay: 0.046, attack: 0.014, pink: true });
+  }
+  function playChalk(g = 0.7) {
+    const k = clampG(g);
+    noiseVoice({ dur: 0.072, gain: 0.036 * k, filterType: "bandpass", f0: 2100, f1: 2450, q: 3.1, delay: 0, attack: 0.01, pink: false });
+    noiseVoice({ dur: 0.085, gain: 0.030 * k, filterType: "bandpass", f0: 2350, f1: 1950, q: 2.8, delay: 0.058, attack: 0.012, pink: false });
+  }
+  function playShutter(g = 0.7) {
+    const k = clampG(g);
+    noiseVoice({ dur: 0.026, gain: 0.056 * k, filterType: "bandpass", f0: 1600, f1: 1850, q: 2.8, delay: 0, attack: 0.002, pink: false });
+    oscVoice(320, 140, 0.024, 0.026 * k, "triangle", 0, 0.002);
+    noiseVoice({ dur: 0.048, gain: 0.048 * k, filterType: "bandpass", f0: 3400, f1: 2800, q: 2.4, delay: 0.028, attack: 0.002, pink: false });
+  }
+  function playTick(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(2600, 1850, 0.018, 0.034 * k, "triangle", 0, 0.0015);
+    noiseVoice({ dur: 0.016, gain: 0.024 * k, filterType: "bandpass", f0: 3200, f1: 2600, q: 3.2, delay: 0, attack: 0.001, pink: false });
+  }
+  function playStamp(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(140, 52, 0.18, 0.092 * k, "sine", 0, 0.003, 280);
+    oscVoice(96, 44, 0.12, 0.034 * k, "triangle", 0, 0.003, 260);
+    noiseVoice({ dur: 0.044, gain: 0.052 * k, filterType: "bandpass", f0: 1400, f1: 2600, q: 1.5, delay: 0.002, attack: 0.002, pink: false });
+  }
+  function playRiser(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(180, 520, 0.34, 0.030 * k, "triangle", 0, 0.22, 950);
+    oscVoice(180, 520, 0.34, 0.014 * k, "sawtooth", 0, 0.24, 780);
+    noiseVoice({ dur: 0.34, gain: 0.038 * k, filterType: "bandpass", f0: 420, f1: 2200, q: 1.8, delay: 0, attack: 0.24, pink: true });
+  }
+  function playChime(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(523.25, 523.25, 0.38, 0.032 * k, "sine", 0, 0.014);
+    oscVoice(659.25, 659.25, 0.35, 0.026 * k, "sine", 0.026, 0.014);
+    oscVoice(783.99, 783.99, 0.32, 0.024 * k, "sine", 0.052, 0.014);
+    oscVoice(1046.5, 1046.5, 0.22, 0.009 * k, "triangle", 0.026, 0.012);
+  }
+  function playGlitch(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(920, 920, 0.027, 0.028 * k, "square", 0, 0.002, 2600);
+    oscVoice(640, 640, 0.025, 0.024 * k, "square", 0.028, 0.002, 2400);
+    oscVoice(1280, 1280, 0.030, 0.026 * k, "triangle", 0.054, 0.002, 3000);
+  }
+  function playSlide(g = 0.7) {
+    const k = clampG(g);
+    noiseVoice({ dur: 0.14, gain: 0.044 * k, filterType: "bandpass", f0: 700, f1: 1450, q: 5.2, delay: 0, attack: 0.018, pink: true });
+    oscVoice(700, 1450, 0.13, 0.014 * k, "sine", 0.004, 0.016);
+  }
+  function playConfirm(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(587.33, 587.33, 0.12, 0.034 * k, "sine", 0, 0.005);
+    oscVoice(880, 880, 0.15, 0.036 * k, "sine", 0.09, 0.005);
+    oscVoice(1760, 1760, 0.09, 0.008 * k, "sine", 0.092, 0.004);
+  }
+
+  const INSTRUMENTS = {
+    thump: playThump,
+    pop: playPop,
+    whoosh: playWhoosh,
+    ding: playDing,
+    paper: playPaper,
+    chalk: playChalk,
+    shutter: playShutter,
+    tick: playTick,
+    stamp: playStamp,
+    riser: playRiser,
+    chime: playChime,
+    glitch: playGlitch,
+    slide: playSlide,
+    confirm: playConfirm,
+  };
+
+  function play(name, opts = {}) {
+    if (!enabled) return;
+    const key = String(name || "tick").toLowerCase();
+    const fn = INSTRUMENTS[key] || INSTRUMENTS.tick;
+    const g = typeof opts === "number" ? opts : (opts && typeof opts.gain === "number" ? opts.gain : 0.7);
+    fn(g);
+  }
+
+  function playForWorld(eventKind = "beat", profile = null, opts = {}) {
+    if (!enabled) return;
+    const p = profile ? resolveImpulseSfxProfile(profile) : defaultWorld;
+    const inst = p[eventKind] || p.beat || "tick";
+    const baseG = opts && typeof opts.gain === "number"
+      ? opts.gain
+      : (eventKind === "cut" ? 0.68 : eventKind === "stamp" ? 0.72 : eventKind === "settle" ? 0.62 : 0.52);
+    play(inst, { gain: baseG * (p.gainScale ?? 0.85), profile: p });
+  }
+
+  function whoosh(arg1, arg2, arg3, arg4) {
+    if (typeof arg1 === "number" && typeof arg2 === "number") {
+      noiseVoice({
+        dur: Math.max(0.05, arg1),
+        gain: Math.max(0.005, Math.min(0.12, arg2)),
+        filterType: "bandpass",
+        f0: arg3 || 380,
+        f1: arg4 || 1800,
+        q: 1.7,
+        attack: arg1 * 0.35,
+        pink: true,
+      });
       return;
     }
-    if (prof === "sketch_marker") {
-      tone(659.25, 659.25, 0.14, 0.026, "sine", 0);
-      tone(987.77, 987.77, 0.18, 0.022, "sine", 0.045);
-      return;
-    }
-    tone(880, 880, 0.16, 0.030, "sine"); tone(1318.5, 1318.5, 0.20, 0.024, "sine", 0.035);
+    const g = arg1 && typeof arg1 === "object" ? arg1.gain : (typeof arg1 === "number" ? arg1 : 0.7);
+    playWhoosh(g);
   }
-  function tick() {
-    if (prof === "arcade_8bit") { tone(1046, 523, 0.025, 0.018, "square"); return; }
-    tone(1180, 620, 0.022, 0.018, "square");
-  }
-  function riser() {
-    if (prof === "arcade_8bit") {
-      tone(261.6, 523.25, 0.14, 0.020, "square", 0);
-      tone(523.25, 1046.5, 0.16, 0.020, "square", 0.12);
-      return;
-    }
-    whoosh(0.30, 0.032); tone(220, 560, 0.28, 0.020, "sine");
-  }
-  function markerSwish() { whoosh(0.14, 0.026, 620, 2100); }
+  function markerSwish(g = 0.7) { playChalk(g); }
+
   return {
     profile: prof,
+    worldProfile: defaultWorld,
+    play,
+    playForWorld,
     beat() {
-      if (prof === "arcade_8bit") { tone(440, 660, 0.04, 0.020, "square"); }
-      else if (prof === "sketch_marker") { pop(); }
-      else if (prof === "pop_zine") { pop(); }
-      else if (prof === "editorial_crisp") { tone(540, 360, 0.045, 0.022, "triangle"); }
-      else if (energetic) { pop(); }
-      else { tone(540, 340, 0.05, 0.026, "triangle"); }
+      if (prof === "sketch_marker") { playChalk(0.55); return; }
+      playForWorld("beat", defaultWorld, { gain: 0.48 });
     },
     scene(isPayoff = false) {
-      if (prof === "arcade_8bit") {
-        tone(330, 660, 0.09, 0.024, "square", 0);
-        if (isPayoff) setTimeout(ding, 85);
-      } else if (prof === "sketch_marker") {
-        markerSwish();
-        if (isPayoff) setTimeout(ding, 95);
-      } else if (prof === "editorial_crisp") {
-        whoosh(0.13, 0.022, 420, 1450);
-        if (isPayoff) setTimeout(ding, 90);
-      } else if (prof === "pop_zine" || energetic) {
-        whoosh(0.15, 0.034); thump();
-        if (isPayoff) setTimeout(ding, 95);
-      } else {
-        tone(392, 523.25, 0.11, 0.030, "sine");
-      }
+      playForWorld(isPayoff ? "settle" : "cut", defaultWorld, { gain: 0.68 });
     },
-    ping() { if (energetic || prof !== "editorial") ding(); else tone(784, 1046.5, 0.075, 0.024, "sine"); },
-    thump, pop, whoosh, riser, ding, tick, markerSwish,
+    ping() { playForWorld("metric", defaultWorld, { gain: 0.52 }); },
+    thump: (g) => playThump(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    pop: (g) => playPop(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    whoosh,
+    ding: (g) => playDing(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    paper: (g) => playPaper(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    chalk: (g) => playChalk(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    shutter: (g) => playShutter(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    tick: (g) => playTick(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    stamp: (g) => playStamp(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    riser: (g) => playRiser(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    chime: (g) => playChime(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    glitch: (g) => playGlitch(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    slide: (g) => playSlide(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    confirm: (g) => playConfirm(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    markerSwish,
     setEnabled(v) { enabled = Boolean(v); },
     isEnabled() { return enabled; },
   };
 }
 
-function createImpulseApi(SVG_NS, assetsMap = {}) {
+function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
+  const sfxRef = sfxInstance || createImpulseSfx("editorial");
   function clamp(v, a = 0, b = 1) { return Math.max(a, Math.min(b, v)); }
   function lerp(a, b, k) { return a + (b - a) * k; }
   function invLerp(a, b, v) { return b === a ? 0 : clamp((v - a) / (b - a), 0, 1); }
@@ -1116,6 +1392,75 @@ function createImpulseApi(SVG_NS, assetsMap = {}) {
     node.setAttribute("opacity", lerp(dim, 1.0, clamp(weight01, 0, 1)).toFixed(3));
   }
 
+  function focusLayer(node, S, beatIdx, opts = {}) {
+    const dimOpacity = opts.dimOpacity ?? 0.22;
+    const enterDur = opts.enterDur ?? 0.72;
+    const dimDur = opts.dimDur ?? 0.55;
+    const dimAfter = opts.dimAfter !== false;
+    const scaleFocus = opts.scaleFocus ?? 1.0;
+    const dy = opts.dy ?? 12;
+    const uEnter = (S && typeof S.beat === "function") ? clamp(S.beat(beatIdx, enterDur), 0, 1) : 1;
+    const bLen = (S && S.beatStarts) ? S.beatStarts.length : 0;
+    const hasNext = dimAfter && (beatIdx + 1 < bLen);
+    const uNext = hasNext && S && typeof S.beat === "function" ? clamp(S.beat(beatIdx + 1, dimDur), 0, 1) : 0;
+    const op = hasNext ? uEnter * (1 - (1 - dimOpacity) * uNext) : uEnter;
+    const active = clamp(uEnter * (1 - uNext), 0, 1);
+    if (!node) return { opacity: op, enter: uEnter, active };
+
+    const isSvg = node.namespaceURI === SVG_NS || (!node.style && typeof node.setAttribute === "function");
+    const shiftY = (1 - uEnter) * dy;
+    const sc = lerp(1.0, scaleFocus, active);
+
+    if (isSvg) {
+      if (typeof node.hasAttribute === "function" && !node.hasAttribute("data-imp-base-tx")) {
+        const orig = node.__impBaseTf !== undefined ? node.__impBaseTf : (node.getAttribute("transform") || "").trim();
+        node.setAttribute("data-imp-base-tx", orig);
+        if (node.__impBaseTf === undefined) node.__impBaseTf = orig;
+      }
+      const base = (typeof node.getAttribute === "function" ? (node.getAttribute("data-imp-base-tx") || "") : (node.__impBaseTf || "")).trim();
+      node.setAttribute("opacity", clamp(op, 0, 1).toFixed(3));
+      const parts = [];
+      if (base) parts.push(base);
+      if (Math.abs(shiftY) > 0.05) parts.push("translate(0," + shiftY.toFixed(2) + ")");
+      if (Math.abs(sc - 1.0) > 0.001) parts.push("scale(" + sc.toFixed(4) + ")");
+      if (parts.length > 0) node.setAttribute("transform", parts.join(" "));
+      else if (typeof node.removeAttribute === "function") node.removeAttribute("transform");
+    } else if (node.style) {
+      if (typeof node.hasAttribute === "function" && !node.hasAttribute("data-imp-base-tx")) {
+        const orig = (node.style.transform || "").trim();
+        node.setAttribute("data-imp-base-tx", orig);
+      }
+      const base = (typeof node.getAttribute === "function" ? (node.getAttribute("data-imp-base-tx") || "") : "").trim();
+      node.style.opacity = clamp(op, 0, 1).toFixed(3);
+      const parts = [];
+      if (base && base !== "none") parts.push(base);
+      if (Math.abs(shiftY) > 0.05) parts.push("translateY(" + shiftY.toFixed(2) + "px)");
+      if (Math.abs(sc - 1.0) > 0.001) parts.push("scale(" + sc.toFixed(4) + ")");
+      node.style.transform = parts.length > 0 ? parts.join(" ") : "";
+    }
+    return { opacity: op, enter: uEnter, active };
+  }
+
+  function sfxCue(S, name, cueSec, opts = {}) {
+    if (!S || !S.sfx || typeof cueSec !== "number" || !Number.isFinite(cueSec)) return false;
+    const curT = typeof S.t === "number" ? S.t : (typeof S.localT === "number" ? S.localT : NaN);
+    if (!Number.isFinite(curT)) return false;
+    const key = String(name || "tick") + "@" + cueSec.toFixed(2);
+    if (S._sfxFired && curT < cueSec - 0.2) {
+      delete S._sfxFired[key];
+    }
+    if (!S.playing) return false;
+    if (!S._sfxFired) S._sfxFired = Object.create(null);
+    if (curT >= cueSec && curT - cueSec <= 0.14 && !S._sfxFired[key]) {
+      S._sfxFired[key] = true;
+      if (typeof S.sfx.play === "function") {
+        S.sfx.play(name, { gain: opts.gain ?? 0.65, profile: S.sfxProfile });
+        return true;
+      }
+    }
+    return false;
+  }
+
   function camera(svgEl, spec = {}) {
     if (!svgEl) return;
     const vp = getVp(spec.viewport || "desktop");
@@ -1402,17 +1747,17 @@ function createImpulseApi(SVG_NS, assetsMap = {}) {
   }
 
   return {
-    NS: SVG_NS, VIEWPORTS: IMP_VIEWPORTS, LAYOUTS: IMP_LAYOUTS,
+    NS: SVG_NS, VIEWPORTS: IMP_VIEWPORTS, LAYOUTS: IMP_LAYOUTS, sfx: sfxRef,
     el, h, getVp, assetUrl, fitText, symbol,
     clamp, lerp, invLerp, ease: easeInOut, easeOut, easeInOut, easeOutBack, spring, pulse, stagger,
     createStage, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
     casualGauge, stampSlam, microPunch, liveTicker,
     mountBackdrop, placeSlot, placeZone, placeTitle, placeFooter, connectSlots, connectZones,
-    reveal, drawPath, travel, focus, camera, cameraSlot, cameraZone, cameraFollow, count,
+    reveal, drawPath, travel, focus, focusLayer, sfxCue, camera, cameraSlot, cameraZone, cameraFollow, count,
   };
 }
 
-function makeImpulseTimingState(api, { localT, dur, clock, wordMap, beatStarts, viewport = "desktop" }) {
+function makeImpulseTimingState(api, { localT, dur, clock, wordMap, beatStarts, viewport = "desktop", t, sfx = null, sfxProfile = null, playing = false, sfxFired = null }) {
   const bStarts = (Array.isArray(beatStarts) && beatStarts.length >= 2) ? beatStarts : [0.15, dur * 0.35, dur * 0.68];
   const nBeats = bStarts.length;
   const bEnds = bStarts.map((_, i) => (i < nBeats - 1 ? bStarts[i + 1] : dur));
@@ -1462,9 +1807,11 @@ function makeImpulseTimingState(api, { localT, dur, clock, wordMap, beatStarts, 
   }
 
   return {
+    t: typeof t === "number" ? t : localT,
     localT, dur, p: api.clamp(localT / Math.max(0.1, dur), 0, 1), clock,
     viewport: IMP_VIEWPORTS[viewport] ? viewport : "desktop",
     beatStarts: bStarts, beatCount: nBeats, activeBeat, wordTime, cue, beat, beatSpan, beatFocus,
+    sfx, sfxProfile, playing: Boolean(playing), _sfxFired: sfxFired || null,
   };
 }
 
@@ -1545,4 +1892,589 @@ export function computeSceneBeatStarts({ scene, durationSec, chunks, wordMap }) 
     starts.push(t);
   }
   return starts;
+}
+
+/* --------------------------------------------------------------------------
+ * Pure-JS Zero-Dependency Node PCM WAV Micro-Foley Synthesizer (14 Instruments)
+ * Deterministic Mulberry32 PRNG + RBJ Biquad Filters + RIFF/WAVE Stereo Encoder
+ * -------------------------------------------------------------------------- */
+
+function hashSfxSeed(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 0x9e3779b9;
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function nextRand() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeWhiteNoise(n, rand) {
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = rand() * 2 - 1;
+  return out;
+}
+
+function makePinkNoise(n, rand) {
+  const out = new Float32Array(n);
+  let b0 = 0, b1 = 0, b2 = 0;
+  for (let i = 0; i < n; i++) {
+    const w = rand() * 2 - 1;
+    b0 = 0.99765 * b0 + w * 0.099046;
+    b1 = 0.963 * b1 + w * 0.2965164;
+    b2 = 0.57 * b2 + w * 1.0526913;
+    out[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + w * 0.1848) * 0.22));
+  }
+  return out;
+}
+
+function applyBiquad(input, sampleRate, type, freqAt, q = 1.5) {
+  const n = input.length;
+  const out = new Float32Array(n);
+  const nyq = sampleRate * 0.45;
+  const safeQ = Math.max(0.35, q);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  const twoPi = 2 * Math.PI;
+  for (let i = 0; i < n; i++) {
+    const u = n > 1 ? i / (n - 1) : 0;
+    const fc = Math.max(20, Math.min(nyq, typeof freqAt === "function" ? freqAt(u) : freqAt));
+    const w0 = (twoPi * fc) / sampleRate;
+    const cosW = Math.cos(w0);
+    const sinW = Math.sin(w0);
+    const alpha = sinW / (2 * safeQ);
+    let b0, b1, b2;
+    if (type === "lowpass") {
+      b0 = (1 - cosW) * 0.5;
+      b1 = 1 - cosW;
+      b2 = (1 - cosW) * 0.5;
+    } else if (type === "highpass") {
+      b0 = (1 + cosW) * 0.5;
+      b1 = -(1 + cosW);
+      b2 = (1 + cosW) * 0.5;
+    } else {
+      // bandpass (constant skirt gain, peak gain = Q -> normalized by sinW/2)
+      b0 = alpha;
+      b1 = 0;
+      b2 = -alpha;
+    }
+    const a0 = 1 + alpha;
+    const a1 = -2 * cosW;
+    const a2 = 1 - alpha;
+    const x0 = input[i];
+    const y0 = (b0 / a0) * x0 + (b1 / a0) * x1 + (b2 / a0) * x2 - (a1 / a0) * y1 - (a2 / a0) * y2;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+    out[i] = y0;
+  }
+  return out;
+}
+
+function triWave(phase) {
+  const p = ((phase / (2 * Math.PI)) % 1 + 1) % 1;
+  return p < 0.25 ? 4 * p : p < 0.75 ? 2 - 4 * p : 4 * p - 4;
+}
+
+function sawWave(phase) {
+  const p = ((phase / (2 * Math.PI)) % 1 + 1) % 1;
+  return 2 * p - 1;
+}
+
+function sqWave(phase) {
+  return Math.sin(phase) >= 0 ? 1 : -1;
+}
+
+function applyEdgeFade(buf, sampleRate, fadeOutMs = 3) {
+  const n = buf.length;
+  const fadeInN = Math.min(Math.floor(n * 0.15), Math.max(8, Math.round(sampleRate * 0.0012)));
+  const fadeOutN = Math.min(Math.floor(n * 0.35), Math.max(16, Math.round(sampleRate * (fadeOutMs / 1000))));
+  for (let i = 0; i < fadeInN; i++) buf[i] *= i / fadeInN;
+  for (let i = 0; i < fadeOutN; i++) {
+    const idx = n - 1 - i;
+    if (idx >= 0) buf[idx] *= i / fadeOutN;
+  }
+}
+
+export function synthesizeSfxSamples(name, { sampleRate = 44100, gain = 1.0 } = {}) {
+  const sr = Math.max(8000, Math.round(Number(sampleRate) || 44100));
+  const key = IMPULSE_SFX_NAMES.includes(String(name || "").toLowerCase())
+    ? String(name).toLowerCase()
+    : "tick";
+  const rand = mulberry32(hashSfxSeed(`impulse_v11_sfx_${key}`));
+  const twoPi = 2 * Math.PI;
+  let out;
+
+  if (key === "thump") {
+    const dur = 0.16;
+    const n = Math.max(1, Math.round(dur * sr));
+    const raw = new Float32Array(n);
+    let ph1 = 0, ph2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const f1 = 115 * Math.pow(42 / 115, u);
+      const f2 = 88 * Math.pow(38 / 88, Math.min(1, t / 0.11));
+      ph1 += (twoPi * f1) / sr;
+      ph2 += (twoPi * f2) / sr;
+      const env1 = Math.min(1, t / 0.004) * Math.exp(-t * 20);
+      const env2 = t < 0.11 ? Math.min(1, t / 0.004) * Math.exp(-t * 28) : 0;
+      raw[i] = Math.sin(ph1) * env1 * 0.85 + triWave(ph2) * env2 * 0.32;
+    }
+    out = applyBiquad(raw, sr, "lowpass", 250, 0.75);
+  } else if (key === "pop") {
+    const dur = 0.075;
+    const n = Math.max(1, Math.round(dur * sr));
+    out = new Float32Array(n);
+    let ph1 = 0, ph2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const f1 = 260 * Math.pow(540 / 260, u);
+      const f2 = 520 * Math.pow(780 / 520, Math.min(1, t / 0.04));
+      ph1 += (twoPi * f1) / sr;
+      ph2 += (twoPi * f2) / sr;
+      const env = Math.min(1, t / 0.0025) * Math.exp(-t * 46);
+      const env2 = t < 0.04 ? Math.min(1, t / 0.002) * Math.exp(-t * 80) : 0;
+      out[i] = Math.sin(ph1) * env * 0.72 + triWave(ph2) * env2 * 0.24;
+    }
+  } else if (key === "whoosh") {
+    const dur = 0.21;
+    const n = Math.max(1, Math.round(dur * sr));
+    const pink = makePinkNoise(n, rand);
+    const filtered = applyBiquad(
+      pink,
+      sr,
+      "bandpass",
+      (u) => (u < 0.45 ? 380 * Math.pow(1900 / 380, u / 0.45) : 1900 * Math.pow(620 / 1900, (u - 0.45) / 0.55)),
+      1.6
+    );
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const u = i / Math.max(1, n - 1);
+      const env = Math.pow(Math.sin(Math.PI * u), 1.25);
+      out[i] = filtered[i] * env * 1.45;
+    }
+  } else if (key === "ding") {
+    const dur = 0.26;
+    const n = Math.max(1, Math.round(dur * sr));
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const e1 = Math.min(1, t / 0.004) * Math.exp(-t * 14);
+      const t2 = Math.max(0, t - 0.016);
+      const e2 = t >= 0.016 ? Math.min(1, t2 / 0.004) * Math.exp(-t2 * 15) : 0;
+      const e3 = Math.min(1, t / 0.003) * Math.exp(-t * 32);
+      out[i] =
+        Math.sin(twoPi * 880 * t) * e1 * 0.56 +
+        Math.sin(twoPi * 1320 * t2) * e2 * 0.38 +
+        Math.sin(twoPi * 2640 * t) * e3 * 0.11;
+    }
+  } else if (key === "paper") {
+    const dur = 0.13;
+    const n = Math.max(1, Math.round(dur * sr));
+    const wn = makeWhiteNoise(n, rand);
+    const hp = applyBiquad(wn, sr, "highpass", 1800, 0.8);
+    const bp = applyBiquad(hp, sr, "lowpass", (u) => 2600 + 1600 * u, 0.9);
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const eA = t < 0.068 ? Math.sin(Math.PI * (t / 0.068)) * Math.exp(-t * 18) : 0;
+      const tB = t - 0.044;
+      const eB = tB >= 0 && tB < 0.086 ? Math.sin(Math.PI * (tB / 0.086)) * Math.exp(-tB * 14) * 0.72 : 0;
+      out[i] = bp[i] * (eA + eB) * 1.15;
+    }
+  } else if (key === "chalk") {
+    const dur = 0.15;
+    const n = Math.max(1, Math.round(dur * sr));
+    const wn = makeWhiteNoise(n, rand);
+    const bp = applyBiquad(wn, sr, "bandpass", (u) => 2200 + 220 * Math.sin(u * Math.PI * 2), 3.0);
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const grain = 0.62 + 0.38 * Math.sin(twoPi * 34 * t) * Math.cos(twoPi * 13 * t);
+      const env = Math.min(1, t / 0.012) * Math.pow(Math.max(0, 1 - u), 0.75);
+      out[i] = bp[i] * grain * env * 1.45;
+    }
+  } else if (key === "shutter") {
+    const dur = 0.09;
+    const n = Math.max(1, Math.round(dur * sr));
+    const wn1 = makeWhiteNoise(n, rand);
+    const wn2 = makeWhiteNoise(n, rand);
+    const bp1 = applyBiquad(wn1, sr, "bandpass", 1600, 2.8);
+    const bp2 = applyBiquad(wn2, sr, "bandpass", 3400, 2.6);
+    out = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const f = 320 * Math.pow(140 / 320, Math.min(1, t / 0.025));
+      ph += (twoPi * f) / sr;
+      const e1 = t < 0.03 ? Math.min(1, t / 0.0015) * Math.exp(-t * 115) : 0;
+      const t2 = t - 0.028;
+      const e2 = t2 >= 0 ? Math.min(1, t2 / 0.0015) * Math.exp(-t2 * 82) : 0;
+      out[i] = (bp1[i] * 1.35 + triWave(ph) * 0.42) * e1 + bp2[i] * 1.25 * e2;
+    }
+  } else if (key === "tick") {
+    const dur = 0.024;
+    const n = Math.max(1, Math.round(dur * sr));
+    const wn = makeWhiteNoise(n, rand);
+    const bp = applyBiquad(wn, sr, "bandpass", 3200, 3.2);
+    out = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const f = 2600 * Math.pow(1850 / 2600, Math.min(1, t / 0.018));
+      ph += (twoPi * f) / sr;
+      const env = Math.min(1, t / 0.0009) * Math.exp(-t * 210);
+      out[i] = (triWave(ph) * 0.65 + bp[i] * 0.95) * env;
+    }
+  } else if (key === "stamp") {
+    const dur = 0.18;
+    const n = Math.max(1, Math.round(dur * sr));
+    const body = new Float32Array(n);
+    let ph1 = 0, ph2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const f1 = 140 * Math.pow(52 / 140, u);
+      const f2 = 96 * Math.pow(44 / 96, Math.min(1, t / 0.12));
+      ph1 += (twoPi * f1) / sr;
+      ph2 += (twoPi * f2) / sr;
+      const e1 = Math.min(1, t / 0.003) * Math.exp(-t * 19);
+      const e2 = t < 0.12 ? Math.min(1, t / 0.003) * Math.exp(-t * 26) : 0;
+      body[i] = Math.sin(ph1) * e1 * 0.85 + triWave(ph2) * e2 * 0.3;
+    }
+    const lpBody = applyBiquad(body, sr, "lowpass", 280, 0.75);
+    const slapNoise = applyBiquad(makeWhiteNoise(n, rand), sr, "bandpass", (u) => 1400 + 1200 * Math.min(1, u * 4), 1.5);
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const eSlap = t < 0.048 ? Math.min(1, t / 0.0018) * Math.exp(-t * 68) : 0;
+      out[i] = lpBody[i] + slapNoise[i] * eSlap * 0.95;
+    }
+  } else if (key === "riser") {
+    const dur = 0.34;
+    const n = Math.max(1, Math.round(dur * sr));
+    const oscRaw = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const f = 180 * Math.pow(520 / 180, u);
+      ph += (twoPi * f) / sr;
+      oscRaw[i] = triWave(ph) * 0.65 + sawWave(ph) * 0.35;
+    }
+    const lpOsc = applyBiquad(oscRaw, sr, "lowpass", (u) => 520 + 680 * u, 0.85);
+    const pink = applyBiquad(makePinkNoise(n, rand), sr, "bandpass", (u) => 420 * Math.pow(2200 / 420, u), 1.8);
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const u = i / Math.max(1, n - 1);
+      const env = u < 0.8 ? Math.pow(u / 0.8, 1.65) : Math.max(0, (1 - u) / 0.2);
+      out[i] = (lpOsc[i] * 0.55 + pink[i] * 0.85) * env;
+    }
+  } else if (key === "chime") {
+    const dur = 0.38;
+    const n = Math.max(1, Math.round(dur * sr));
+    out = new Float32Array(n);
+    const notes = [
+      { f: 523.25, d: 0, a: 0.42 },
+      { f: 659.25, d: 0.026, a: 0.34 },
+      { f: 783.99, d: 0.052, a: 0.32 },
+      { f: 1046.5, d: 0.026, a: 0.1 },
+    ];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let s = 0;
+      for (const nt of notes) {
+        const dt = t - nt.d;
+        if (dt < 0) continue;
+        const env = Math.min(1, dt / 0.014) * Math.exp(-dt * 9.2);
+        s += Math.sin(twoPi * nt.f * dt) * env * nt.a;
+      }
+      out[i] = s;
+    }
+  } else if (key === "glitch") {
+    const dur = 0.085;
+    const n = Math.max(1, Math.round(dur * sr));
+    const raw = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let f, localT, stepDur;
+      if (t < 0.028) { f = 920; localT = t; stepDur = 0.028; }
+      else if (t < 0.054) { f = 640; localT = t - 0.028; stepDur = 0.026; }
+      else { f = 1280; localT = t - 0.054; stepDur = 0.031; }
+      ph += (twoPi * f) / sr;
+      const stepEnv = Math.min(1, localT / 0.0018) * Math.min(1, Math.max(0, (stepDur - localT) / 0.002));
+      raw[i] = (sqWave(ph) * 0.52 + triWave(ph) * 0.48) * stepEnv * 0.55;
+    }
+    out = applyBiquad(raw, sr, "lowpass", 2800, 0.8);
+  } else if (key === "slide") {
+    const dur = 0.14;
+    const n = Math.max(1, Math.round(dur * sr));
+    const pink = makePinkNoise(n, rand);
+    const bp = applyBiquad(pink, sr, "bandpass", (u) => 700 * Math.pow(1450 / 700, u), 5.2);
+    out = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const f = 700 * Math.pow(1450 / 700, u);
+      ph += (twoPi * f) / sr;
+      const env = Math.sin(Math.PI * u);
+      out[i] = (bp[i] * 1.8 + Math.sin(ph) * 0.22) * env;
+    }
+  } else {
+    // confirm: clean two-note resolution cadence (587.33Hz -> 880Hz, 240ms)
+    const dur = 0.24;
+    const n = Math.max(1, Math.round(dur * sr));
+    out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let s = 0;
+      if (t < 0.13) {
+        const e1 = Math.min(1, t / 0.005) * Math.exp(-t * 22);
+        s += (Math.sin(twoPi * 587.33 * t) * 0.55 + Math.sin(twoPi * 1174.66 * t) * 0.1) * e1;
+      }
+      if (t >= 0.09) {
+        const dt = t - 0.09;
+        const e2 = Math.min(1, dt / 0.005) * Math.exp(-dt * 18);
+        s += (Math.sin(twoPi * 880 * dt) * 0.62 + Math.sin(twoPi * 1760 * dt) * 0.1) * e2;
+      }
+      out[i] = s;
+    }
+  }
+
+  applyEdgeFade(out, sr, key === "tick" ? 2 : 4);
+  const g = Math.max(0, Number(gain ?? 1.0));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Math.tanh(out[i] * g);
+  }
+  return out;
+}
+
+function encodeStereoPcmWav(left, right, sampleRate = 44100) {
+  const sr = Math.max(8000, Math.round(Number(sampleRate) || 44100));
+  const frames = Math.min(left.length, right.length);
+  const dataBytes = frames * 4;
+  const buf = Buffer.allocUnsafe(44 + dataBytes);
+  buf.write("RIFF", 0, 4, "ascii");
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8, 4, "ascii");
+  buf.write("fmt ", 12, 4, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(sr, 24);
+  buf.writeUInt32LE(sr * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, 4, "ascii");
+  buf.writeUInt32LE(dataBytes, 40);
+  let off = 44;
+  for (let i = 0; i < frames; i++) {
+    const l = Math.max(-1, Math.min(1, left[i]));
+    const r = Math.max(-1, Math.min(1, right[i]));
+    buf.writeInt16LE(Math.round(l * 32767), off);
+    buf.writeInt16LE(Math.round(r * 32767), off + 2);
+    off += 4;
+  }
+  return buf;
+}
+
+export function synthesizeSfxWavBuffer(name, { sampleRate = 44100, gain = 1.0 } = {}) {
+  const mono = synthesizeSfxSamples(name, { sampleRate, gain });
+  return encodeStereoPcmWav(mono, mono, sampleRate);
+}
+
+export function buildDeterministicSfxCues({
+  timelineScenes = [],
+  themeId = "editorial_broadsheet",
+  vibe = "editorial",
+} = {}) {
+  if (!Array.isArray(timelineScenes) || timelineScenes.length === 0) return [];
+  const profile = resolveSfxProfile(themeId);
+  const normVibe = String(vibe || "editorial").toLowerCase();
+  const isEnergetic = normVibe === "punchy" || normVibe === "doomscroll" || normVibe === "brainrot";
+  const gainMult = (profile.gainScale ?? 0.85) * (isEnergetic ? 1.15 : 1.0);
+  const r3 = (v) => Number(Number(v).toFixed(3));
+
+  const cutTimes = [];
+  for (let i = 1; i < timelineScenes.length; i++) {
+    cutTimes.push(Number(timelineScenes[i]?.s) || 0);
+  }
+
+  const cues = [
+    {
+      timeSec: 0.08,
+      name: profile.beat,
+      gain: r3(0.45 * gainMult),
+      reason: "opening_beat",
+    },
+  ];
+
+  let addedStamp = false;
+  for (let i = 0; i < timelineScenes.length; i++) {
+    const sc = timelineScenes[i] || {};
+    const scStart = Number(sc.s) || 0;
+    const scEnd = Number(sc.e) || scStart + Math.max(0.1, Number(sc.durationSec) || 5);
+    const scDur = Math.max(0.1, scEnd - scStart);
+    const isLastScene = i === timelineScenes.length - 1;
+
+    if (i > 0) {
+      cues.push({
+        timeSec: r3(scStart),
+        name: profile.cut,
+        gain: r3(0.68 * gainMult),
+        reason: "scene_cut",
+      });
+    }
+
+    const beats = Array.isArray(sc.beatStarts) ? sc.beatStarts : [];
+    for (let bi = 1; bi < beats.length; bi++) {
+      const beatAbs = r3(scStart + (Number(beats[bi]) || 0));
+      if (cutTimes.some((ct) => Math.abs(beatAbs - ct) < 0.35)) continue;
+      if (Math.abs(beatAbs - 0.08) < 0.2) continue;
+
+      if (isLastScene && bi === beats.length - 1) {
+        cues.push({
+          timeSec: beatAbs,
+          name: profile.settle,
+          gain: r3(0.62 * gainMult),
+          reason: "closing_settle",
+        });
+      } else if (isEnergetic && sc.stampCallout && bi === beats.length - 1) {
+        cues.push({
+          timeSec: beatAbs,
+          name: profile.stamp,
+          gain: r3(0.64 * gainMult),
+          reason: "climax_stamp",
+        });
+        addedStamp = true;
+      } else if (isEnergetic && isLastScene && bi === beats.length - 2 && !addedStamp) {
+        cues.push({
+          timeSec: beatAbs,
+          name: profile.stamp,
+          gain: r3(0.64 * gainMult),
+          reason: "climax_stamp",
+        });
+        addedStamp = true;
+      } else {
+        const isMetric = bi % 2 === 0;
+        cues.push({
+          timeSec: beatAbs,
+          name: isMetric ? profile.metric : profile.beat,
+          gain: r3((isMetric ? 0.55 : 0.45) * gainMult),
+          reason: isMetric ? "metric_beat" : "beat_advance",
+        });
+      }
+    }
+
+    if (isLastScene && beats.length < 2 && scDur >= 0.6) {
+      const settleT = r3(scStart + scDur * 0.78);
+      if (!cutTimes.some((ct) => Math.abs(settleT - ct) < 0.35) && Math.abs(settleT - 0.08) >= 0.35) {
+        cues.push({
+          timeSec: settleT,
+          name: profile.settle,
+          gain: r3(0.62 * gainMult),
+          reason: "closing_settle",
+        });
+      }
+    }
+  }
+
+  if (isEnergetic && !addedStamp) {
+    const lastSc = timelineScenes[timelineScenes.length - 1] || {};
+    const lStart = Number(lastSc.s) || 0;
+    const lEnd = Number(lastSc.e) || lStart + Math.max(0.1, Number(lastSc.durationSec) || 5);
+    const lDur = Math.max(0.1, lEnd - lStart);
+    const stampT = r3(lStart + lDur * 0.52);
+    if (stampT >= 0.35 && cues.every((c) => Math.abs(c.timeSec - stampT) >= 0.25)) {
+      cues.push({
+        timeSec: stampT,
+        name: profile.stamp,
+        gain: r3(0.64 * gainMult),
+        reason: "climax_stamp",
+      });
+    }
+  }
+
+  cues.sort((a, b) => a.timeSec - b.timeSec);
+  return cues;
+}
+
+const HAAS_WIDE_SFX = new Set(["whoosh", "paper", "chime", "riser", "slide"]);
+const MONO_CENTER_SFX = new Set(["thump", "stamp"]);
+
+export function renderSfxTrackWav({
+  durationSec,
+  cues = [],
+  sampleRate = 44100,
+  masterGain = 0.9,
+} = {}) {
+  const sr = Math.max(8000, Math.round(Number(sampleRate) || 44100));
+  const frames = Math.max(1, Math.ceil((Number(durationSec) || 0) * sr));
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  const haasSamples = Math.max(1, Math.round(0.0015 * sr));
+  const sampleCache = new Map();
+
+  for (let idx = 0; idx < cues.length; idx++) {
+    const cue = cues[idx];
+    if (!cue || typeof cue.timeSec !== "number" || !Number.isFinite(cue.timeSec)) continue;
+    const offset = Math.round(cue.timeSec * sr);
+    if (offset >= frames) continue;
+    const key = String(cue.name || "tick").toLowerCase();
+    let mono = sampleCache.get(key);
+    if (!mono) {
+      mono = synthesizeSfxSamples(key, { sampleRate: sr, gain: 1.0 });
+      sampleCache.set(key, mono);
+    }
+    const g = Math.max(0, Number(cue.gain ?? 0.7)) * Math.max(0, Number(masterGain ?? 0.9));
+    if (g <= 0) continue;
+
+    let lGain = g;
+    let rGain = g;
+    let lDelay = 0;
+    let rDelay = 0;
+    if (HAAS_WIDE_SFX.has(key)) {
+      if (idx % 2 === 0) {
+        lGain = g * 0.96;
+        rGain = g * 1.04;
+        rDelay = haasSamples;
+      } else {
+        lGain = g * 1.04;
+        rGain = g * 0.96;
+        lDelay = haasSamples;
+      }
+    } else if (!MONO_CENTER_SFX.has(key)) {
+      const pan = ((idx % 3) - 1) * 0.08;
+      lGain = g * (1 - pan);
+      rGain = g * (1 + pan);
+    }
+
+    for (let i = 0; i < mono.length; i++) {
+      const s = mono[i];
+      const li = offset + i + lDelay;
+      if (li >= 0 && li < frames) left[li] += s * lGain;
+      const ri = offset + i + rDelay;
+      if (ri >= 0 && ri < frames) right[ri] += s * rGain;
+    }
+  }
+
+  for (let i = 0; i < frames; i++) {
+    left[i] = Math.tanh(left[i]);
+    right[i] = Math.tanh(right[i]);
+  }
+  return encodeStereoPcmWav(left, right, sr);
 }

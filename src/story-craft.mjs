@@ -130,14 +130,45 @@ const LAYOUT_META_PATTERNS = [
   /\bslot\s+[012]\b/i,
 ];
 
+export const INTAKE_BUDGETS = Object.freeze({
+  strict: Object.freeze({
+    maxActiveWords: 20,
+    maxActiveLabels: 8,
+    maxMustShowPerScene: 2,
+    maxTotalMustShow: 6,
+    targetWordsMin: 95,
+    targetWordsMax: 125,
+    tailHoldSec: 1.3,
+  }),
+  balanced: Object.freeze({
+    maxActiveWords: 28,
+    maxActiveLabels: 11,
+    maxMustShowPerScene: 2,
+    maxTotalMustShow: 8,
+    targetWordsMin: 105,
+    targetWordsMax: 145,
+    tailHoldSec: 1.1,
+  }),
+  off: null,
+});
+
+export function normalizeIntakeBudget(budget = "balanced") {
+  if (budget === false || budget === null) return "off";
+  const s = String(budget ?? "balanced").trim().toLowerCase();
+  if (s === "off" || s === "none" || s === "false" || s === "disabled") return "off";
+  if (s === "strict" || s === "tight" || s === "low") return "strict";
+  if (s === "balanced" || s === "default" || s === "normal") return "balanced";
+  return "balanced";
+}
+
 export const IMPULSE_VIBES = {
   editorial: {
     id: "editorial",
     name: "Editorial Documentary",
     maxHookWords: 20,
-    captionMaxWords: 6,
+    captionMaxWords: 8,
     captionStyle: "pill",
-    defaultPauseSec: 0.42,
+    defaultPauseSec: 0.55,
     useCasualGauge: false,
     description: "Calm, incisive documentary filmmaking for formal executive & technical reports.",
   },
@@ -145,11 +176,11 @@ export const IMPULSE_VIBES = {
     id: "punchy",
     name: "Punchy Shorts Edutainment",
     maxHookWords: 14,
-    captionMaxWords: 6,
+    captionMaxWords: 8,
     captionStyle: "kinetic",
-    defaultPauseSec: 0.28,
+    defaultPauseSec: 0.45,
     useCasualGauge: true,
-    description: "High-energy YouTube Shorts cadence: <3s loss-aversion hook, readable phrase-level kinetic captions with power-word highlights, steady theme-matched gauge, and congruent Shorts SFX while keeping 100% real technical depth.",
+    description: "High-energy YouTube Shorts cadence: <3s loss-aversion hook, calm natural-clause kinetic captions with power-word highlights, selective climax gauge, and congruent Shorts SFX while keeping 100% real technical depth.",
   },
   doomscroll: {
     id: "doomscroll",
@@ -157,7 +188,7 @@ export const IMPULSE_VIBES = {
     maxHookWords: 12,
     captionMaxWords: 6,
     captionStyle: "kinetic",
-    defaultPauseSec: 0.20,
+    defaultPauseSec: 0.35,
     useCasualGauge: true,
     description: "Scroll-stopping YouTube Shorts hook engine: 400ms visual hook, readable phrase-level highlighted captions, steady theme-matched reaction gauge, stamp slams, Zeigarnik progress bar, and congruent SFX — teaching real high-detail truth underneath.",
   },
@@ -171,25 +202,25 @@ export function normalizeVibe(raw = "editorial") {
 
 export const VOICE_STYLE_INSTRUCTIONS = {
   documentary:
-    "Thoughtful, incisive documentary filmmaker explaining a fascinating mechanism to a sharp colleague. Conversational rhythm, crisp articulation on numbers and technical terms, subtle vocal contrast between tension and resolution, brief natural breaths between ideas. Never sound like a commercial announcer or robotic presenter.",
+    "Calm, authoritative documentary filmmaker (~130-145 WPM) explaining a fascinating mechanism to a sharp colleague. Unhurried conversational rhythm, crisp articulation on numbers and technical terms, subtle vocal contrast between tension and resolution, and deliberate half-second beats on key contrasts so listeners effortlessly absorb each insight. Never sound rushed, robotic, or like a commercial announcer.",
   hook:
-    "Crisp, intriguing documentary cold-open delivery — lean forward slightly with genuine curiosity and quiet urgency, pausing briefly after the opening tension.",
+    "Crisp, intriguing documentary cold-open delivery (~135-145 WPM) — lean forward slightly with genuine curiosity and quiet authority, pausing a full half-second after the opening tension so the hook lands cleanly.",
   mechanism:
-    "Lucid, unhurried documentary explanation — clear, grounded, emphasizing exact numbers, contrasts, and causal links with natural human inflection.",
+    "Lucid, unhurried documentary explanation (~130-142 WPM) — calm, grounded, emphasizing exact numbers, contrasts, and causal links with deliberate half-second beats between steps so listeners actually absorb the mental model.",
   verdict:
-    "Composed, resonant closing cadence — measured pace, crisp finality on the decisive metric and takeaway.",
+    "Composed, resonant closing cadence (~130-140 WPM) — measured pace, deliberate breath before the decisive metric, crisp finality letting the takeaway settle.",
   punchy:
-    "Energetic, witty short-form tech educator speaking like a brilliant friend who just discovered something wild (~162 WPM). Snappy rhythm, expressive contrast on shocking numbers, crisp enunciation, zero corporate stiffness.",
+    "Energetic, witty short-form tech educator speaking like a brilliant friend (~140-155 WPM, never frantic). Expressive contrast on surprising numbers, crisp enunciation, and deliberate half-second beats on key contrasts so insights sink in cleanly with zero corporate stiffness.",
   doomscroll:
-    "High-energy, ultra-conversational YouTube Shorts storyteller (~170 WPM) stopping someone mid-scroll. Punchy, slightly incredulous on the problem, crisp clear cadence on the mechanics, genuinely hyped and decisive on the fix—like a sharp, funny engineer talking fast over coffee. Never sound like a dry lecture or radio ad.",
+    "High-energy, conversational YouTube Shorts storyteller (~155-165 WPM) stopping someone mid-scroll. Punchy and slightly incredulous on the problem, clear and unhurried on the core mechanism, decisive on the fix with crisp half-second pauses on numbers so nothing blurs together.",
   pop_zine:
-    "Blunt, punchy, witty short-form storyteller (~165 WPM) with bold emphasis on surprising numbers, sharp comedic contrast, and crisp diction—high-energy Pop-Zine poster voice without sounding frantic or gimmicky.",
+    "Blunt, punchy, witty short-form storyteller (~142-155 WPM) with bold emphasis on surprising numbers, sharp contrast, crisp diction, and deliberate half-second beats on punchlines — confident Pop-Zine poster voice without sounding frantic or rushed.",
   arcade_hud:
-    "Energetic, game-literate systems explainer (~162 WPM) narrating hardware bottlenecks like an epic boss fight and loadout upgrade—crisp, smart, punchy on multipliers and stats, zero stiff corporate cadence.",
+    "Engaging, game-literate systems explainer (~142-155 WPM) narrating hardware bottlenecks like a smart tactical upgrade — crisp, rhythmic, deliberate half-second beats on multipliers and stats, zero stiff corporate cadence.",
   sketch_doodle:
-    "Warm, sharp friend sketching an idea on a notebook over coffee (~158 WPM)—genuinely curious, approachable, crystal-clear everyday phrasing with natural smiles in the voice when the mechanism clicks.",
+    "Warm, sharp friend sketching an idea on a notebook over coffee (~135-148 WPM) — genuinely curious, approachable, unhurried phrasing with natural breaths as each part of the mechanism clicks.",
   editorial_collage:
-    "Sharp, dry investigative magazine journalist (~156 WPM)—commands attention through stark numerical contrasts, calm authority, and crisp journalistic intrigue with zero forced slang.",
+    "Calm, sharp investigative magazine journalist (~132-145 WPM) — commands attention through stark numerical contrasts, deliberate half-second beats on key evidence, and crisp journalistic authority with zero forced slang.",
 };
 
 function splitSentences(text) {
@@ -272,12 +303,19 @@ export function enforceThemeToneCongruence(blueprint, chosenTheme) {
  * Checks cliché hygiene, cold-open hook quality, rhythm burstiness,
  * show-don't-tell discipline, concrete factual detail density, and theme-tone congruence.
  */
-export function auditScriptAntiSlop(storyDraft, topicSpec = {}, { vibe = "editorial", themeId = null } = {}) {
+export function auditScriptAntiSlop(
+  storyDraft,
+  topicSpec = {},
+  { vibe = "editorial", themeId = null, intakeBudget = "balanced" } = {}
+) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
+  const budgetKey = normalizeIntakeBudget(intakeBudget);
+  const cap = INTAKE_BUDGETS[budgetKey];
   const resolvedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId || storyDraft?.recommendedThemeId || storyDraft?.chosenThemeId);
   const activeTheme = resolvedThemeId ? IMPULSE_THEMES[resolvedThemeId] : null;
   const scenes = Array.isArray(storyDraft?.scenes) ? storyDraft.scenes : [];
   const issues = [];
+  const warnings = [];
   const allText = scenes.map((s) => s.narration || "").join(" ");
   const lowerAll = allText.toLowerCase();
 
@@ -322,24 +360,68 @@ export function auditScriptAntiSlop(storyDraft, topicSpec = {}, { vibe = "editor
     issues.push(`Monotone sentence rhythm (stddev=${stdDev.toFixed(1)} words): mix crisp 5-9 word punches with detailed 15-22 word causal explanations.`);
   }
 
-  // 5. Concrete Detail Density (domain-general quantitative units across sciences, finance, property, crafts, music & tech)
+  // 5. Concrete Detail Density & Cognitive Intake Budget
   const numericMatches = allText.match(/\b\d+(?:[.,:/-]\d+)*(?:\s*(?:%|ms|s|sec|seconds|days?|months?|years?|x|times|gb|mb|kb|tb|k|m|b|tokens?|layers?|blocks?|bytes?|hz|khz|fps|bpm|db|usd|dollars?|nm|µm|um|mm|cm|in|inch(?:es)?|ft|sqft|bp|kbp|nt|kda|mol|kcal|ph|sts|stitches?|rows?|ply|keys?|notes?|measures?))?\b/gi) || [];
   const distinctNumbers = new Set(numericMatches.map((m) => m.toLowerCase().trim())).size;
-  const totalMustShow = scenes.reduce((a, s) => a + (Array.isArray(s.mustShowExact) ? s.mustShowExact.length : 0), 0);
+  const sceneMustShowCounts = scenes.map((s) => (Array.isArray(s.mustShowExact) ? s.mustShowExact.length : 0));
+  const totalMustShow = sceneMustShowCounts.reduce((a, b) => a + b, 0);
+  const maxSceneMustShow = sceneMustShowCounts.length ? Math.max(...sceneMustShowCounts) : 0;
   const factCount = Array.isArray(topicSpec.facts) ? topicSpec.facts.length : 0;
   const minNumbers = Math.min(3, Math.max(1, factCount));
   if (distinctNumbers < minNumbers && factCount > 0) {
     issues.push(`Low concrete detail density (${distinctNumbers} numeric/quantitative anchors): weave exact measurements, thresholds, and mechanisms from Verified Facts directly into the script.`);
   }
-  if (totalMustShow < Math.max(4, scenes.length * 2)) {
-    issues.push(`Under-specified visual detail anchors (${totalMustShow} total mustShowExact items): include 3-5 concrete numbers, component names, or technical terms per scene so every frame carries substantive detail.`);
+  const minTotalMustShow = cap ? Math.max(3, scenes.length) : Math.max(4, scenes.length * 2);
+  if (totalMustShow < minTotalMustShow) {
+    issues.push(
+      cap
+        ? `Under-specified visual detail anchors (${totalMustShow} total mustShowExact items): include 1-${cap.maxMustShowPerScene} concrete numbers, component names, or iconic anchors per scene so every frame carries substantive detail.`
+        : `Under-specified visual detail anchors (${totalMustShow} total mustShowExact items): include 3-5 concrete numbers, component names, or technical terms per scene so every frame carries substantive detail.`
+    );
   }
 
-  // 6. Scene word-count balance (avoid empty 5-word stubs or bloated 95-word walls)
+  // 6. Scene word-count balance & Cognitive Intake Triage Guard
   const sceneWordCounts = scenes.map((s) => wordCount(s.narration || ""));
+  const totalWords = sceneWordCounts.reduce((a, b) => a + b, 0);
   for (let i = 0; i < sceneWordCounts.length; i++) {
     if (sceneWordCounts[i] < 14) issues.push(`Scene ${i + 1} is too thin (${sceneWordCounts[i]} words): add concrete detail.`);
     if (sceneWordCounts[i] > 76) issues.push(`Scene ${i + 1} is overloaded (${sceneWordCounts[i]} words): tighten or split details cleanly across scenes.`);
+  }
+
+  if (cap) {
+    const sceneMustShowIssueLimit = budgetKey === "strict" ? cap.maxMustShowPerScene : cap.maxMustShowPerScene + 1;
+    const totalMustShowIssueLimit = budgetKey === "strict" ? cap.maxTotalMustShow : cap.maxTotalMustShow + 2;
+    const totalWordsIssueLimit = budgetKey === "strict" ? cap.targetWordsMax + 20 : cap.targetWordsMax + 30;
+
+    if (maxSceneMustShow > sceneMustShowIssueLimit) {
+      issues.push(
+        `Cognitive intake overload: a scene packs ${maxSceneMustShow} mustShowExact anchors (limit ${sceneMustShowIssueLimit} for "${budgetKey}" intake budget). Triage concepts down to 1 core mental model with 1-${cap.maxMustShowPerScene} iconic anchors per scene.`
+      );
+    } else if (maxSceneMustShow > cap.maxMustShowPerScene) {
+      warnings.push(
+        `Scene anchor density (${maxSceneMustShow} mustShowExact in one scene) exceeds ideal ${cap.maxMustShowPerScene}/scene for "${budgetKey}" intake budget — consider trimming secondary labels.`
+      );
+    }
+
+    if (totalMustShow > totalMustShowIssueLimit) {
+      issues.push(
+        `Cognitive intake overload: ${totalMustShow} total mustShowExact anchors across the video (limit ${totalMustShowIssueLimit} for "${budgetKey}" intake budget). Triage concepts down to 1 core mental model with <= ${cap.maxTotalMustShow} total iconic anchors.`
+      );
+    } else if (totalMustShow > cap.maxTotalMustShow) {
+      warnings.push(
+        `Total mustShowExact anchors (${totalMustShow}) exceed ideal ${cap.maxTotalMustShow} for "${budgetKey}" intake budget.`
+      );
+    }
+
+    if (totalWords > totalWordsIssueLimit) {
+      issues.push(
+        `Cognitive intake overload: script runs ${totalWords} spoken words (limit ${totalWordsIssueLimit} for "${budgetKey}" intake budget). Triage concepts down to 1 core mental model targeting ${cap.targetWordsMin}-${cap.targetWordsMax} spoken words at calm documentary pace.`
+      );
+    } else if (totalWords > cap.targetWordsMax) {
+      warnings.push(
+        `Spoken word count (${totalWords}) is slightly above the calm ${cap.targetWordsMin}-${cap.targetWordsMax} word window for "${budgetKey}" intake budget.`
+      );
+    }
   }
 
   // 7. Theme-to-Tone Congruence Guard (ban meme slang on precision/print themes!)
@@ -364,14 +446,17 @@ export function auditScriptAntiSlop(storyDraft, topicSpec = {}, { vibe = "editor
     passed: issues.length === 0,
     score,
     issues,
+    warnings,
     stats: {
       sceneCount: scenes.length,
-      totalWords: sceneWordCounts.reduce((a, b) => a + b, 0),
+      totalWords,
       sceneWordCounts,
       hookWords,
       sentenceStdDev: Number(stdDev.toFixed(2)),
       distinctNumbers,
       totalMustShow,
+      maxSceneMustShow,
+      intakeBudget: budgetKey,
       foundCliches,
       foundMismatchedSlang,
       themeId: resolvedThemeId || null,
@@ -435,8 +520,13 @@ function formatThemeMenuForPrompt(ids) {
     .join("\n");
 }
 
-export function buildStoryArchitectPrompt(topicSpec, { targetSceneCount = 4, availableAssets = [], vibe = "editorial", themeId = null } = {}) {
+export function buildStoryArchitectPrompt(
+  topicSpec,
+  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced" } = {}
+) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
+  const budgetKey = normalizeIntakeBudget(intakeBudget);
+  const cap = INTAKE_BUDGETS[budgetKey];
   const lockedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId);
   const lockedTheme = lockedThemeId ? IMPULSE_THEMES[lockedThemeId] : null;
   const arcMenu = Object.values(NARRATIVE_ARCS)
@@ -465,44 +555,82 @@ ${formatThemeMenuForPrompt([...PRECISION_THEME_IDS, "editorial_collage"])}
   const sampleGaugeStates = lockedTheme ? lockedTheme.toneLock.exampleGaugeStates : ["COMBO 4x", "DEBUFF", "HP CRITICAL"];
   const sampleStamp = lockedTheme ? (lockedTheme.toneLock.exampleStamps[0] || "80% WASTED") : "-70% DEBUFF";
 
-  const vibeRules = vSpec.useCasualGauge
+  const pauseRange =
+    vSpec.id === "doomscroll" ? "0.35..0.55" : vSpec.id === "punchy" ? "0.45..0.70" : "0.55..0.85";
+
+  const intakeTriageBlock = cap
     ? `
-SCROLL-STOPPING RETENTION & "${vSpec.id.toUpperCase()}" VIBE RULES (HOLISTIC STYLE-TONE CONGRUENCE):
-- 400ms VISUAL SHOCK + LOSS-AVERSION COLD OPEN (<= ${vSpec.maxHookWords} words in Sentence 1!): Open directly mid-crisis with an impossible-to-scroll-past contrast, hidden cost, or sharp human observation.
-- ZEIGARNIK OPEN LOOP: Open a sharp unresolved question in Scene 1 that ONLY closes in the final scene—and end the final sentence so it feels loopable/re-watchable!
-- THEME-CONGRUENT LIVE INDICATOR ARC: Design ONE domain-grounded indicator carried across ALL scenes whose label, states, and stampCallouts NATIVELY match your chosen visual world (e.g., "${sampleGaugeLabel}" with 3 states ${JSON.stringify(sampleGaugeStates)}). Specify each scene's \`gaugeArc: { from01, to01, valueText }\` (starting high/stressed 0.78->0.94 during the crisis, fighting downward during the mechanism, and resolving low/healthy 0.08 on the payoff!) PLUS a crisp 1-3 word congruent \`stampCallout\` (e.g. "${sampleStamp}").
-- ZERO DUMBING DOWN: Keep EVERY concrete real number, technical mechanism, layer count, address, or equation—compelling delivery makes deep technical truth *addictive*, never shallow!
-- Tight editorial pauses (\`pauseAfterSec\`: 0.18..0.32 between scenes so momentum never stalls!).`
+EFFORTLESS 60-SECOND INTAKE & CONCEPT TRIAGE (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
+- TEACH 1 CORE MENTAL MODEL (with at most 2 supporting contrasts) — NEVER try to cram every source fact into 60 seconds! Leave out secondary trivia so the ONE central insight clicks effortlessly on first watch.
+- CAP \`mustShowExact\` TO 1-${cap.maxMustShowPerScene} ULTRA-SHORT ICONIC ANCHORS PER SCENE (<= 3-4 words each, max ${cap.maxTotalMustShow} across the whole video) instead of 3-6 facts per scene.
+- CAP \`visualDetails\` TO 2-3 HIGH-SIGNAL CONCRETE DETAILS PER SCENE (focused visual evidence & geometry, NOT text clutter).
+- TARGET ${cap.targetWordsMin}-${cap.targetWordsMax} SPOKEN WORDS TOTAL (~${Math.round(cap.targetWordsMin / 3)}-${Math.round(cap.targetWordsMax / 3)} words/scene for 3 scenes, ~${Math.round(cap.targetWordsMin / 4)}-${Math.round(cap.targetWordsMax / 4)} words/scene for 4 scenes) at a calm, unhurried documentary pace (130-145 WPM), targeting a 50-65s video with generous visual breathing room.
+- DELIBERATE PAUSE CADENCE: set \`pauseAfterSec\` inside ${pauseRange}s between sentences/scenes so ideas land cleanly and viewers have time to absorb the visual.`
     : "";
 
+  const vibeRules = vSpec.id === "doomscroll"
+    ? `
+SCROLL-STOPPING RETENTION & "DOOMSCROLL" VIBE RULES (HOLISTIC STYLE-TONE CONGRUENCE):
+- 400ms VISUAL SHOCK + LOSS-AVERSION COLD OPEN (<= ${vSpec.maxHookWords} words in Sentence 1!): Open directly mid-crisis with an impossible-to-scroll-past contrast, hidden cost, or sharp human observation.
+- ZEIGARNIK OPEN LOOP: Open a sharp unresolved question in Scene 1 that ONLY closes in the final scene—and end the final sentence so it feels loopable/re-watchable!
+- THEME-CONGRUENT LIVE INDICATOR ARC: Design ONE domain-grounded indicator carried across scenes whose label, states, and stampCallouts NATIVELY match your chosen visual world (e.g., "${sampleGaugeLabel}" with 3 states ${JSON.stringify(sampleGaugeStates)}). Specify each scene's \`gaugeArc: { from01, to01, valueText }\` (starting high/stressed 0.78->0.94 during the crisis, resolving low/healthy 0.08 on the payoff!) PLUS a crisp 1-3 word congruent \`stampCallout\` (e.g. "${sampleStamp}").
+- ZERO DUMBING DOWN: Keep real numbers and exact mechanisms—compelling delivery makes deep technical truth *addictive*, never shallow!
+- Crisp breathing pauses (\`pauseAfterSec\`: 0.35..0.55 between scenes so momentum stays sharp without rushing comprehension!).`
+    : vSpec.id === "punchy"
+      ? `
+SCROLL-STOPPING RETENTION & "PUNCHY" VIBE RULES (HOLISTIC STYLE-TONE CONGRUENCE):
+- LOSS-AVERSION COLD OPEN (<= ${vSpec.maxHookWords} words in Sentence 1!): Open immediately on a crisp paradox, hidden cost, or sharp human observation.
+- ZEIGARNIK OPEN LOOP: Open a clear unresolved question in Scene 1 that closes decisively in the final scene.
+- SELECTIVE CLIMAX GAUGE (NOT PERMANENTLY DOCKED ON EVERY SCENE!): Define \`casualGaugeSpec\` matched natively to your chosen visual world (e.g., "${sampleGaugeLabel}" with 3 states ${JSON.stringify(sampleGaugeStates)}), and attach \`gaugeArc: { from01, to01, valueText }\` ONLY on 1-2 peak climax/verdict scenes (omit \`gaugeArc\` on calm setup scenes so the visual stage breathes!). Add a crisp 1-3 word \`stampCallout\` (e.g. "${sampleStamp}") only on punchy payoff moments.
+- ZERO DUMBING DOWN: Keep real concrete numbers and mechanisms — never trade clarity for clutter!
+- Deliberate editorial pauses (\`pauseAfterSec\`: 0.45..0.70 between scenes so punchlines and numbers actually land!).`
+      : `
+EDITORIAL DOCUMENTARY GAUGE POLICY:
+- OMIT \`casualGaugeSpec\` and \`gaugeArc\` completely — let calm editorial typography, clean geometry, and unhurried pauses (\`pauseAfterSec\`: 0.55..0.85) carry the authority.`;
+
+  const factHeader = cap
+    ? "VERIFIED FACTS & SOURCE POOL (TRIAGE RUTHLESSLY — select the strongest numbers & mechanism that prove ONE core mental model; do NOT cram every fact into 60 seconds!):"
+    : "VERIFIED FACTS & CONCRETE DETAILS (weave ALL key numbers, mechanisms, comparisons, and named components into the story — do NOT oversimplify into vague slogans!):";
+
+  const dualCodingBullet = cap
+    ? `   - DUAL-CODING DISCIPLINE (TRIAGED, HIGH-SIGNAL): For every scene, list 1-${cap.maxMustShowPerScene} ultra-short iconic verbatim metrics or component anchors (<= 3-4 words each; max ${cap.maxTotalMustShow} across the whole video) in "mustShowExact", PLUS 2-3 focused "visualDetails" describing the concrete visual evidence the audience should SEE on screen (exact values, visual transformation, geometry — zero text walls or generic fluff!).`
+    : `   - DUAL-CODING RICHNESS: For every scene, list 3-6 exact verbatim metrics, component names, equations, code identifiers, or micro-facts in "mustShowExact", PLUS 3-5 concrete "visualDetails" describing the rich domain-authentic details the audience should SEE on screen (axis scales, exact values, internal sub-layers, memory blocks, traces, annotations — zero generic fluff!).`;
+
+  const pacingBullets = cap
+    ? `     * Opening Hook scene: crisp & clear (2-3 beats, ~30-40 words) — hooks curiosity and frames the single stakes contrast!
+     * Middle Mechanism scene(s): lucid & focused (2-3 beats, ~38-48 words) — explains the ONE core mechanism cleanly with exact numbers and visual cause-and-effect!
+     * Closing Proof / Verdict scene: decisive, calm payoff (2 beats, ~28-38 words) — lands the measured delta and memorable takeaway!`
+    : `     * Opening Hook scene: crisp & punchy (2-3 beats, ~20-30 words) — hooks curiosity and states the exact stakes!
+     * Middle Mechanism / Deep-Dive scene(s): RICH, substantive, detailed (3-4 beats, ~40-58 words) — explains HOW and WHY with exact numbers, named components, real trade-offs, and intermediate causal steps!
+     * Closing Proof / Verdict scene: decisive, concrete payoff (2-3 beats, ~22-36 words) — lands the measured delta and takeaway!`;
+
   return `You are an Award-Winning Short-Form Story Architect (Pass 1A of Impulse's Writers' Room · Vibe = "${vSpec.id}" — ${vSpec.name}).
-Your ONLY job right now is **extraordinary storytelling, narrative tension, style-tone congruence, human pacing, and deep factual detail** — do NOT mention layouts, SVGs, aspect ratios, or UI mechanics in narration!
+Your ONLY job right now is **extraordinary storytelling, effortless 60-second comprehension, narrative tension, style-tone congruence, human pacing, and concrete factual craft** — do NOT mention layouts, SVGs, aspect ratios, or UI mechanics in narration!
 
 TOPIC: ${topicSpec.title}
 DOMAIN: ${topicSpec.domain || "Technical & Analytical Brief"}
 SOURCE: ${topicSpec.sourceLabel || topicSpec.title}
 ${topicSpec.learnerContext ? `AUDIENCE & GOAL: ${topicSpec.learnerContext}\n` : ""}${availableAssets.length ? `REAL CAPTURED MEDIA ASSETS AVAILABLE TO SHOW: ${availableAssets.join(", ")}\n` : ""}
-VERIFIED FACTS & CONCRETE DETAILS (weave ALL key numbers, mechanisms, comparisons, and named components into the story — do NOT oversimplify into vague slogans!):
+${factHeader}
 ${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
 
 NARRATIVE ARC MENU (pick the ONE best fit):
 ${arcMenu}
 ${themeWorldBlock}
+${intakeTriageBlock}
 ${vibeRules}
 
-FILMMAKING, HIGH-DETAIL & ANTI-SLOP STORYTELLING RULES:
+FILMMAKING, CLARITY & ANTI-SLOP STORYTELLING RULES:
 1. COLD-OPEN HOOK (Scene 1, Sentence 1): Open IMMEDIATELY with a sharp paradox, costly failure, surprising number, or concrete question in <= ${vSpec.maxHookWords} words. NEVER start with "In this video", "Today we'll explore", "Welcome", or a bland feature-list announcement!
 2. VARIABLE HUMAN PACING (NEVER 3 IDENTICAL ROBOTIC BLOCKS!):
    - Design ${targetSceneCount} purposeful scenes with CONTRASTING rhythm:
-     * Opening Hook scene: crisp & punchy (2-3 beats, ~20-30 words) — hooks curiosity and states the exact stakes!
-     * Middle Mechanism / Deep-Dive scene(s): RICH, substantive, detailed (3-4 beats, ~40-58 words) — explains HOW and WHY with exact numbers, named components, real trade-offs, and intermediate causal steps!
-     * Closing Proof / Verdict scene: decisive, concrete payoff (2-3 beats, ~22-36 words) — lands the measured delta and takeaway!
-3. SHORT-LONG-SHORT SPOKEN RHYTHM: Vary sentence length naturally! Pair crisp 4-8 word punches with lucid 14-20 word explanations of the exact mechanism.
-4. HIGH CONCRETE DETAIL, ZERO AI SLOP:
+${pacingBullets}
+3. SHORT-LONG-SHORT SPOKEN RHYTHM: Vary sentence length naturally! Pair crisp 5-9 word punches with lucid 13-19 word causal explanations.
+4. CONCRETE DETAIL WITHOUT OVERLOAD, ZERO AI SLOP:
    - FORBIDDEN CLICHÉS: NEVER use ${AI_SLOP_PHRASES.slice(0, 18).map((p) => `"${p}"`).join(", ")}.
    - SHOW-DON'T-TELL: Never narrate visual layout mechanics unless the topic itself is literally about layouts. Narrate the real-world cause, mechanism, numbers, and consequences!
-   - DUAL-CODING RICHNESS: For every scene, list 3-6 exact verbatim metrics, component names, equations, code identifiers, or micro-facts in "mustShowExact", PLUS 3-5 concrete "visualDetails" describing the rich domain-authentic details the audience should SEE on screen (axis scales, exact values, internal sub-layers, memory blocks, traces, annotations — zero generic fluff!).
-   - Assign "voiceTone" ("hook" | "mechanism" | "verdict") and "pauseAfterSec" (${vSpec.useCasualGauge ? "0.18..0.34" : "0.22..0.55"}).
+${dualCodingBullet}
+   - Assign "voiceTone" ("hook" | "mechanism" | "verdict") and "pauseAfterSec" (${pauseRange}).
 
 Return STRICT JSON ONLY (no markdown fences):
 {
@@ -524,11 +652,10 @@ Return STRICT JSON ONLY (no markdown fences):
       "gaugeArc": { "from01": 0.78, "to01": 0.94, "valueText": "80% FULL" },
       "stampCallout": "${sampleStamp}",` : ""}
       "narration": "Sentence 1. Sentence 2. Sentence 3.",
-      "mustShowExact": ["Exact Metric 1", "Named Mechanism", "Exact Threshold"],
+      "mustShowExact": ${cap ? `["Exact Metric 1", "Named Mechanism"]` : `["Exact Metric 1", "Named Mechanism", "Exact Threshold"]`},
       "visualDetails": [
         "Concrete schematic/data detail 1 to depict visibly (exact numbers/units/sub-components)",
-        "Concrete detail 2 (real before/after comparison, axis ticks, micro-labels)",
-        "Concrete detail 3 (how the recurringMotif transforms in place during this scene)"
+        "Concrete detail 2 (how the recurringMotif transforms in place during this scene)"
       ],
       "beats": [
         { "sentence": "Exact sentence 1.", "anchorWord": "salientWord", "storyBeat": "What the viewer discovers on this beat" }
@@ -538,8 +665,14 @@ Return STRICT JSON ONLY (no markdown fences):
 }`;
 }
 
-export function buildCinematographerPrompt(storyPlan, topicSpec, { availableAssets = [], mode = "auto", vibe = "editorial", themeId = null } = {}) {
+export function buildCinematographerPrompt(
+  storyPlan,
+  topicSpec,
+  { availableAssets = [], mode = "auto", vibe = "editorial", themeId = null, intakeBudget = "balanced" } = {}
+) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
+  const budgetKey = normalizeIntakeBudget(intakeBudget);
+  const cap = INTAKE_BUDGETS[budgetKey];
   const lockedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId || storyPlan?.recommendedThemeId);
   const lockedTheme = lockedThemeId ? IMPULSE_THEMES[lockedThemeId] : null;
 
@@ -563,16 +696,29 @@ export function buildCinematographerPrompt(storyPlan, topicSpec, { availableAsse
 
   const gaugeStyleHint = lockedTheme ? lockedTheme.toneLock.gaugeStyle : (vSpec.useCasualGauge ? "sticker|arcade_hp|doodle|audit_scale" : "telemetry");
 
-  const vibeCineRules = vSpec.useCasualGauge
+  const intakeCineBlock = cap
     ? `
-4. "${vSpec.id.toUpperCase()}" THEME-CONGRUENT RETENTION & PATTERN-INTERRUPT CHOREOGRAPHY:
-   - FRAME-ZERO MOTION (0.0s–0.4s): Never open on a quiet blank screen! Have the rock-steady theme-matched gauge (\`api.casualGauge\` with \`style: "${gaugeStyleHint}"\`) + primary visual ALREADY live and animated by t=0.25s!
-   - 2-SECOND PATTERN INTERRUPTS: Plan a crisp visual hit every 2–3 seconds across each scene using \`api.microPunch\` (brief damped scale impact on shocking metrics — NEVER perpetual shaking!), \`api.stampSlam\` (theme-matched stamp like "${storyPlan.scenes?.[0]?.stampCallout || "80% WASTED"}" in dedicated clean whitespace — NEVER straddling borders!), and \`api.liveTicker\` (continuous ticking real metric counter).
-   - DEDICATED GAUGE DOCK (0 OVERLAPS ON 16:9, 4:3, AND 9:16!): Specify an exact, collision-free screen zone for \`api.casualGauge\` in every scene (Desktop top-right \`x: 700, y: 18, w: 236, h: 52\`; Tablet top-right \`x: 520, y: 16, w: 224, h: 52\`; Mobile top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline so it NEVER overlaps any text or chart!).`
+4. SINGLE-FOCAL-ZONE CHOREOGRAPHY & CONCISE LABEL DISCIPLINE (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
+   - ONE BRIGHT FOCAL ZONE PER BEAT: Direct each beat to spotlight ONE clear visual zone at full contrast while previously revealed beats dim smoothly to 0.18-0.22 opacity via \`api.focusLayer(el, S, beatIdx)\` so the viewer's eye never hunts across competing panels.
+   - CONCISE LABELS ONLY: Keep EVERY on-screen label <= 4 words and keep <= 18-22 active printed words (hard ceiling <= ${cap.maxActiveWords} active words / <= ${cap.maxActiveLabels} active labels at opacity >= 0.45) visible on screen at any moment! Show concepts with icons, diagrams, and motion instead of printed prose sentences.`
     : "";
 
+  const vibeSectionNum = cap ? "5" : "4";
+  const vibeCineRules = vSpec.id === "doomscroll"
+    ? `
+${vibeSectionNum}. "DOOMSCROLL" THEME-CONGRUENT RETENTION & PATTERN-INTERRUPT CHOREOGRAPHY:
+   - FRAME-ZERO MOTION (0.0s–0.4s): Never open on a quiet blank screen! Have the rock-steady theme-matched gauge (\`api.casualGauge\` with \`style: "${gaugeStyleHint}"\`) + primary visual ALREADY live and animated by t=0.25s!
+   - 2-SECOND PATTERN INTERRUPTS: Plan a crisp visual hit every 2–3 seconds across each scene using \`api.microPunch\` (brief damped scale impact on shocking metrics — NEVER perpetual shaking!), \`api.stampSlam\` (theme-matched stamp like "${storyPlan.scenes?.[0]?.stampCallout || "80% WASTED"}" in dedicated clean whitespace — NEVER straddling borders!), and \`api.liveTicker\` (continuous ticking real metric counter).
+   - DEDICATED GAUGE DOCK (0 OVERLAPS ON 16:9, 4:3, AND 9:16!): Specify an exact, collision-free screen zone for \`api.casualGauge\` (Desktop top-right \`x: 700, y: 18, w: 236, h: 52\`; Tablet top-right \`x: 520, y: 16, w: 224, h: 52\`; Mobile top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline so it NEVER overlaps any text or chart!).`
+    : vSpec.id === "punchy"
+      ? `
+${vibeSectionNum}. "PUNCHY" SELECTIVE CLIMAX GAUGE & PATTERN-INTERRUPT CHOREOGRAPHY:
+   - SELECTIVE GAUGE PLACEMENT: Use \`api.casualGauge\` (\`style: "${gaugeStyleHint}"\`) ONLY on the 1-2 peak climax/verdict scenes that carry \`gaugeArc\` (keep calm setup scenes completely uncluttered!). When present, dock it cleanly in dedicated whitespace (Desktop top-right \`x: 700, y: 18, w: 236, h: 52\`; Tablet top-right \`x: 520, y: 16, w: 224, h: 52\`; Mobile top strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline).
+   - CRISP PATTERN INTERRUPTS: Use \`api.microPunch\` and \`api.stampSlam\` (like "${storyPlan.scenes?.[0]?.stampCallout || "80% WASTED"}") selectively on key payoff beats in clean negative space — NEVER cluttering active text or straddling borders!`
+      : "";
+
   return `You are a Principal Film Cinematographer & Visual Art Director (Pass 1B of Impulse's Writers' Room · Vibe = "${vSpec.id}").
-The Story Architect has locked a high-detail, zero-slop narrative script. Do NOT alter the spoken narration words! Your job is to direct the visual cinematography, format selection, color discipline, match-cut continuity, and rich 3-layer visual staging across Desktop 16:9, Tablet 4:3, and Mobile 9:16.
+The Story Architect has locked a high-detail, zero-slop narrative script. Do NOT alter the spoken narration words! Your job is to direct the visual cinematography, single-focal-zone attention choreography, format selection, color discipline, match-cut continuity, and crisp 3-layer visual staging across Desktop 16:9, Tablet 4:3, and Mobile 9:16.
 
 LOCKED STORY PLAN:
 ${JSON.stringify(storyPlan, null, 2)}
@@ -589,14 +735,14 @@ ${nativeMenu}
 ${preferredLayoutsHint}
 
 CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
-1. THREE-LAYER VISUAL DETAIL ARCHITECTURE (RICH, NEVER SPARSE, NEVER CLUTTERED):
+1. THREE-LAYER VISUAL DETAIL ARCHITECTURE (CRISP, FOCUSED, NEVER CLUTTERED):
    - Ground Layer (15-28% contrast): domain-authentic schematic craft — blueprint grid ticks, ruled notebook lines, CRT grid lines, editorial newsprint rules, scale bars, timeline indices.
-   - Evidence / Detail Layer (75-90% contrast): EVERY concrete number, unit, sub-component, code/trace line, block address, or intermediate causal link from "visualDetails" & "mustShowExact" — rendered with crisp visual hierarchy and generous padding!
-   - Hero Focal Layer (100% contrast): ONE unmistakable primary visual transformation per beat.
+   - Evidence / Detail Layer (75-90% contrast): render the triaged concrete numbers, units, and visual evidence from "visualDetails" & "mustShowExact" using crisp <= 4-word labels, generous whitespace, and clear visual hierarchy!
+   - Hero Focal Layer (100% contrast): ONE unmistakable primary visual transformation per beat (dim prior beats smoothly to 0.18-0.22 opacity via \`api.focusLayer(el, S, beatIdx)\`).
 2. HOLISTIC STYLE-TONE CONGRUENCE & COLOR DISCIPLINE:
    - Lock the exact paper/backdrop, ink, typography, accent palette, and gauge style ("${gaugeStyleHint}") of the chosen visual world across EVERY scene (no rainbow palettes, no emoji spam, no generic card-soup, and ZERO mood mismatch!).
 3. MATCH-CUT CONTINUITY:
-   - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!${vibeCineRules}
+   - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!${intakeCineBlock}${vibeCineRules}
 
 Return STRICT JSON ONLY (no markdown fences):
 {
@@ -614,7 +760,7 @@ Return STRICT JSON ONLY (no markdown fences):
     {
       "id": "s1",
       "layout": "${NATIVE_FORMAT_IDS.join("|")}",
-      "cameraIntent": "Exact visual staging, focal hierarchy, and in-place transformation plan.",
+      "cameraIntent": "Exact visual staging, single-focal-zone hierarchy via api.focusLayer, and in-place transformation plan.",
       "groundDetails": "Specific schematic background craft matching the chosen visual world.",
       "motifBridge": "How the recurring visual motif appears and carries into the next cut.",
       "beatChoreography": [

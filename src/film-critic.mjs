@@ -52,15 +52,39 @@ export function parseFilmCriticJson(raw) {
     showDontTell: clamp10(sc.showDontTell),
     mobileNativeCraft: clamp10(sc.mobileNativeCraft),
   };
+  if (Object.prototype.hasOwnProperty.call(sc, "intakeClarity") && sc.intakeClarity !== undefined) {
+    scores.intakeClarity = clamp10(sc.intakeClarity);
+  }
   const vals = Object.values(scores);
   const avgScore = Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1));
   const minScore = Math.min(...vals);
   const aiSlopFlags = Array.isArray(obj.aiSlopFlags) ? obj.aiSlopFlags.filter(Boolean).map(String) : [];
   const detailGaps = Array.isArray(obj.detailGaps) ? obj.detailGaps.filter(Boolean).map(String) : [];
+  const cognitiveOverload = Boolean(obj.cognitiveOverload);
+  const overloadedRegions = Array.isArray(obj.overloadedRegions)
+    ? obj.overloadedRegions.filter(Boolean).map(String)
+    : [];
   const revisionNotes = String(obj.revisionNotes || "").trim();
   const explicitPass = obj.pass === undefined ? true : obj.pass === true;
-  const pass = Boolean(hasScoresObj && explicitPass && minScore >= 7 && aiSlopFlags.length === 0 && detailGaps.length === 0);
-  return { pass, scores, avgScore, minScore, aiSlopFlags, detailGaps, revisionNotes };
+  const pass = Boolean(
+    hasScoresObj &&
+    explicitPass &&
+    !cognitiveOverload &&
+    minScore >= 7 &&
+    aiSlopFlags.length === 0 &&
+    detailGaps.length === 0
+  );
+  return {
+    pass,
+    scores,
+    avgScore,
+    minScore,
+    cognitiveOverload,
+    overloadedRegions,
+    aiSlopFlags,
+    detailGaps,
+    revisionNotes,
+  };
 }
 
 function buildCriticPrompt({ scene, layoutId, visualIdentity, imgPaths = [], readFilesInstruction = false }) {
@@ -68,7 +92,7 @@ function buildCriticPrompt({ scene, layoutId, visualIdentity, imgPaths = [], rea
     ? `\nFirst use your Read tool to inspect these 3 rendered JPEG stills on disk:\n${imgPaths.map((p, i) => `  - Image ${i + 1}: ${p}`).join("\n")}\n`
     : "";
 
-  return `You are a Brutally Honest Principal Film Creative Director & Anti-Slop Visual Critic reviewing rendered stills from an Impulse short-form explainer scene.${filesBlock}
+  return `You are a Brutally Honest Principal Film Creative Director & Cognitive-Clarity Visual Critic reviewing rendered stills from an Impulse short-form explainer scene.${filesBlock}
 You are reviewing 3 rendered stills of Scene "${scene.shortLabel}" (Format: "${layoutId}", Role: "${scene.narrativeRole || "Scene"}"):
 - Image 1: Desktop 16:9 mid-scene frame
 - Image 2: Desktop 16:9 settled hero frame
@@ -79,25 +103,29 @@ PROMISED VERBATIM DETAILS: ${JSON.stringify(scene.mustShowExact || [])}
 PROMISED VISUAL DETAILS: ${JSON.stringify(scene.visualDetails || [])}
 SHARED VISUAL IDENTITY: ${JSON.stringify(visualIdentity || {})}
 
-Evaluate ruthlessly on 5 dimensions (1-10 each):
-1. "hookAndHierarchy": Does the eye lock onto ONE unmistakable visual focal point immediately, with crisp visual hierarchy?
-2. "detailDepth": Does the frame carry rich, authentic, concrete technical/domain details (exact numbers, units, scale ticks, schematic depth, specific mechanisms) rather than looking bare, sparse, or superficial?
-3. "antiSlopCraft": Does it look like a hand-crafted editorial documentary film (restrained palette, crisp typography, deliberate negative space, authentic diagrams) — ZERO generic AI-template card soup, rainbow clutter, cartoon clip-art, or awkward blank voids?
-4. "showDontTell": Does the visual genuinely EXPLAIN the spoken mechanism visually rather than repeating a bulleted text wall?
-5. "mobileNativeCraft": Does the Mobile 9:16 still feel intentionally composed for vertical viewing with zero cramped edges or awkward empty half-screens?
+Evaluate ruthlessly on 6 dimensions (1-10 each):
+1. "hookAndHierarchy": Does the eye lock onto ONE unmistakable visual focal point immediately, with crisp visual hierarchy and quiet dimming of non-active zones?
+2. "intakeClarity": 5-Second Glance Comprehension — can a tired first-time viewer grasp the ONE core point of this frame within 5 seconds without reading a paragraph? FAIL ("intakeClarity" <= 6, "cognitiveOverload": true) ANY still that looks like a crowded slide with >25 simultaneously active printed words, verbose multi-line captions, or competing panels fighting at equal full brightness!
+3. "detailDepth": Does the frame show domain-authentic visual craft & concrete schematic evidence (accurate diagrams, scale ticks, crisp visual metaphors, authentic icons/cutouts/photos, exact key numbers) WITHOUT cluttering the canvas? Generous clean whitespace is a STRENGTH, never penalize calm breathing room or ask for text walls!
+4. "antiSlopCraft": Does it look like a hand-crafted editorial documentary film (restrained palette, crisp typography, deliberate negative space, authentic diagrams) — ZERO generic AI-template card soup, rainbow clutter, or cartoon clip-art?
+5. "showDontTell": Does the visual genuinely EXPLAIN the spoken mechanism visually rather than repeating a bulleted text wall?
+6. "mobileNativeCraft": Does the Mobile 9:16 still feel intentionally composed for vertical viewing with zero cramped edges, crowded stacks, or awkward empty voids?
 
-If ANY score is below 7, or you spot ANY AI-slop habit or missing visual detail that would noticeably elevate the frame, list exact "aiSlopFlags", "detailGaps", and concrete, surgical "revisionNotes" the SVG/HTML engineer can implement immediately without breaking layout clearance!
+If ANY score is below 7, OR if you detect cognitive overload (>25 active printed words or competing bright panels), set "pass": false, set "cognitiveOverload": true with exact "overloadedRegions" to trim or dim via api.focusLayer, list exact "aiSlopFlags" / "detailGaps", and provide surgical "revisionNotes" the SVG/HTML engineer can implement immediately without breaking layout clearance!
 
 Return STRICT JSON ONLY (no markdown fences):
 {
   "pass": true,
   "scores": {
     "hookAndHierarchy": 8,
+    "intakeClarity": 8,
     "detailDepth": 8,
     "antiSlopCraft": 8,
     "showDontTell": 8,
     "mobileNativeCraft": 8
   },
+  "cognitiveOverload": false,
+  "overloadedRegions": [],
   "aiSlopFlags": [],
   "detailGaps": [],
   "revisionNotes": ""

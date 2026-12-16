@@ -25,7 +25,12 @@ import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { IMPULSE_VIEWPORTS, MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
+import {
+  IMPULSE_VIEWPORTS,
+  MOTION_KIT_BROWSER_SOURCE,
+  buildDeterministicSfxCues,
+  renderSfxTrackWav,
+} from "./motion-kit.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
 import { getThemeSpec } from "./themes.mjs";
 
@@ -220,11 +225,13 @@ function loadBuildTimeline({ buildDir, manifest, cache }) {
         ? aud.beatStarts
         : [0.15, Number((dur * 0.35).toFixed(3)), Number((dur * 0.68).toFixed(3))];
 
+    const bpScene = Array.isArray(cache?.blueprint?.scenes) ? cache.blueprint.scenes[i] : null;
     timelineScenes.push({
       id: sc.id || `s${i + 1}`,
       layout: sc.layout || "chambers",
       fnName: sc.fnName,
       shortLabel: sc.shortLabel || `Scene ${i + 1}`,
+      stampCallout: sc.stampCallout || bpScene?.stampCallout || "",
       beatStarts,
       s: start,
       e: end,
@@ -423,9 +430,11 @@ export function buildVideoExportHarnessHtml({
     color: #f8fafc;
     border: 1px solid rgba(148, 163, 184, 0.35);
     border-radius: 2px;
-    padding: 5px 11px;
-    font-size: 0.84rem;
+    padding: 6px 13px;
+    font-size: 0.87rem;
     font-weight: 600;
+    line-height: 1.32;
+    letter-spacing: 0.005em;
     text-align: center;
   }
   .imp-kcap {
@@ -434,11 +443,11 @@ export function buildVideoExportHarnessHtml({
     border: 1.5px solid var(--imp-cap-border, rgba(251, 191, 36, 0.45));
     border-radius: 2px;
     padding: 6px 14px;
-    font-size: 0.96rem;
+    font-size: 0.94rem;
     font-weight: 800;
     letter-spacing: 0.01em;
     text-align: center;
-    line-height: 1.24;
+    line-height: 1.28;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   }
   .imp-kcap.ct-pop_zine {
@@ -474,22 +483,26 @@ export function buildVideoExportHarnessHtml({
     box-shadow: 0 3px 12px rgba(28, 25, 23, 0.28);
   }
   .imp-w {
-    opacity: 0.62;
+    opacity: 0.66;
     margin: 0 2px;
     display: inline-block;
   }
   .imp-w.past { opacity: 0.92; }
-  .imp-w.now { opacity: 1; color: var(--imp-cap-hi, #fbbf24); text-decoration: underline; }
-  .imp-kcap .imp-w { opacity: 0.68; margin: 0 2.5px; text-decoration: none; }
+  .imp-w.now { opacity: 1; color: var(--imp-cap-hi, #fbbf24); font-weight: 700; transform: none; text-decoration: none; }
+  .imp-kcap .imp-w { opacity: 0.7; margin: 0 2.5px; text-decoration: none; }
   .imp-kcap .imp-w.past { opacity: 0.94; }
-  .imp-kcap .imp-w.now { opacity: 1; color: var(--imp-cap-hi, #ffffff); transform: scale(1.08); text-decoration: none; }
-  .imp-kcap .imp-w.now.pwr { color: var(--imp-cap-hi, #fbbf24); transform: scale(1.13); }
-  .imp-kcap .imp-w.now.alert { color: #fb7185; transform: scale(1.14); }
-  .imp-kcap .imp-w.now.win { color: #2dd4bf; transform: scale(1.13); }
+  .imp-kcap .imp-w.now { opacity: 1; color: var(--imp-cap-hi, #ffffff); transform: scale(1.03); text-decoration: none; }
+  .imp-kcap .imp-w.now.pwr { color: var(--imp-cap-hi, #fbbf24); transform: scale(1.03); }
+  .imp-kcap .imp-w.now.alert { color: #fb7185; transform: scale(1.03); }
+  .imp-kcap .imp-w.now.win { color: #2dd4bf; transform: scale(1.03); }
+  #stageShell[data-imp-vibe="doomscroll"] .imp-kcap .imp-w.now { transform: scale(1.06); }
+  #stageShell[data-imp-vibe="doomscroll"] .imp-kcap .imp-w.now.pwr,
+  #stageShell[data-imp-vibe="doomscroll"] .imp-kcap .imp-w.now.alert,
+  #stageShell[data-imp-vibe="doomscroll"] .imp-kcap .imp-w.now.win { transform: scale(1.07); }
 </style>
 </head>
 <body>
-<div id="stageShell" style="--imp-cap-border:${capBorder};--imp-cap-hi:${capAccent};--imp-accent:${themeAccent};--imp-alert:${themeAlert};--imp-win:${themeWin};">
+<div id="stageShell" data-imp-vibe="${String(vibe || "editorial").replace(/"/g, "")}" style="--imp-cap-border:${capBorder};--imp-cap-hi:${capAccent};--imp-accent:${themeAccent};--imp-alert:${themeAlert};--imp-win:${themeWin};">
   <div id="stageRoot"></div>
   <div id="chromeOverlay">
     ${isKinetic ? '<div class="imp-prog-track"><div id="impProg" class="imp-prog-bar"></div></div>' : ""}
@@ -618,6 +631,8 @@ export function buildVideoExportHarnessHtml({
       wordMap: DATA.wordMaps[idx] || {},
       beatStarts: sc.beatStarts,
       viewport: DATA.viewport,
+      t: localT,
+      playing: false,
     });
     try {
       curCtrl.update(S);
@@ -1052,6 +1067,9 @@ async function renderSingleViewport({
   timeline,
   assets,
   audioPath,
+  sfxWavPath = null,
+  includeSfx = true,
+  sfxCueCount = 0,
   vpId,
   outPath,
   format,
@@ -1211,10 +1229,27 @@ async function renderSingleViewport({
   await fs.writeFile(concatTxtPath, concatBody, "utf8");
 
   const hasAudio = Boolean(audioPath && fsSync.existsSync(audioPath) && format !== "gif");
+  const hasSfxTrack = Boolean(hasAudio && includeSfx && sfxWavPath && fsSync.existsSync(sfxWavPath));
+  const sfxMixFilter =
+    "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.14[sfx];[nar][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]";
 
   if (format === "mp4") {
     const args = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concatTxtPath];
-    if (hasAudio) {
+    if (hasAudio && hasSfxTrack) {
+      args.push(
+        "-i", audioPath,
+        "-i", sfxWavPath,
+        "-filter_complex", sfxMixFilter,
+        "-map", "0:v:0",
+        "-map", "[aout]",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-t", actualVideoDur.toFixed(3),
+        "-movflags", "+faststart",
+        outPath
+      );
+    } else if (hasAudio) {
       args.push(
         "-i", audioPath,
         "-map", "0:v:0",
@@ -1232,7 +1267,15 @@ async function renderSingleViewport({
     await runFfmpeg(args);
   } else if (format === "webm") {
     const args = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concatTxtPath];
-    if (hasAudio) {
+    if (hasAudio && hasSfxTrack) {
+      args.push(
+        "-i", audioPath,
+        "-i", sfxWavPath,
+        "-filter_complex", sfxMixFilter,
+        "-map", "0:v:0",
+        "-map", "[aout]"
+      );
+    } else if (hasAudio) {
       args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0");
     }
     args.push(
@@ -1286,6 +1329,8 @@ async function renderSingleViewport({
     frames: totalFrames,
     durationSec: Number(actualVideoDur.toFixed(3)),
     hasAudio,
+    includeSfx: Boolean(includeSfx),
+    sfxCueCount: hasSfxTrack ? sfxCueCount : 0,
     bytes: stat.size,
     renderSec,
     framesPerSec: Number((totalFrames / Math.max(0.01, renderSec)).toFixed(1)),
@@ -1315,6 +1360,7 @@ export async function exportImpulseVideo(opts = {}) {
     crf = 16,
     maxDurationSec = null,
     includeSubtitles = true,
+    includeSfx = true,
     onProgress = null,
   } = opts;
 
@@ -1377,6 +1423,32 @@ export async function exportImpulseVideo(opts = {}) {
     const isAll = viewport === "all";
     const targetViewports = isAll ? ["desktop", "mobile"] : [viewport];
 
+    let sfxWavPath = null;
+    let sfxCueCount = 0;
+    const wantSfxMix =
+      includeSfx !== false &&
+      Boolean(audioPath && fsSync.existsSync(audioPath)) &&
+      (format === "mp4" || format === "webm");
+    if (wantSfxMix) {
+      const sfxCues = buildDeterministicSfxCues({
+        timelineScenes: timeline.timelineScenes,
+        themeId: timeline.themeId,
+        vibe: timeline.vibe,
+      });
+      sfxCueCount = sfxCues.length;
+      const sfxDurSec =
+        maxDurationSec !== undefined && maxDurationSec !== null && Number(maxDurationSec) > 0
+          ? Math.min(timeline.totalDurationSec, Math.max(0.2, Number(maxDurationSec)))
+          : Math.max(0.2, timeline.totalDurationSec);
+      const sfxBuf = renderSfxTrackWav({
+        durationSec: sfxDurSec,
+        cues: sfxCues,
+        sampleRate: 44100,
+      });
+      sfxWavPath = path.join(tmpDir, "sfx_track.wav");
+      await fs.writeFile(sfxWavPath, sfxBuf);
+    }
+
     let maxWinW = 1280;
     let maxWinH = 1080;
     for (const vpId of targetViewports) {
@@ -1402,6 +1474,9 @@ export async function exportImpulseVideo(opts = {}) {
         timeline,
         assets,
         audioPath,
+        sfxWavPath,
+        includeSfx: includeSfx !== false,
+        sfxCueCount,
         vpId,
         outPath: vpOutPath,
         format,
@@ -1428,6 +1503,8 @@ export async function exportImpulseVideo(opts = {}) {
         viewport: "all",
         resolution,
         frameFormat,
+        includeSfx: Boolean(includeSfx !== false),
+        sfxCueCount,
         outputs,
         totalRenderSec,
       };

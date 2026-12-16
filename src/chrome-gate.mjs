@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { IMPULSE_VIEWPORTS, IMPULSE_LAYOUTS, MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
+import { INTAKE_BUDGETS, normalizeIntakeBudget } from "./story-craft.mjs";
 
 export function getChromeSandboxArgs() {
   return process.env.IMPULSE_CHROME_NO_SANDBOX === "1" || process.env.CI === "true"
@@ -103,7 +104,8 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
     const stageRoot = document.getElementById("stageRoot");
     const shell = document.getElementById("stageShell");
     const empty = {
-      viewport: "${vp.id}", textCount: 0, collisions: [], textShapeCollisions: [],
+      viewport: "${vp.id}", textCount: 0, activeTextCount: 0, activeWordCount: 0,
+      collisions: [], textShapeCollisions: [],
       borderCrossings: [], subZoneHits: [], outOfBounds: [], renderedText: "",
     };
     if (!stageRoot || !shell) return empty;
@@ -111,6 +113,21 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
     if (sr.width < 10 || sr.height < 10) return empty;
     const W = ${vp.w}, H = ${vp.h}, FENCE = ${vp.subFenceY}, OPEN_PAN = ${openPanFlag};
     const scaleX = W / sr.width, scaleY = H / sr.height;
+
+    function effectiveOpacity(el) {
+      let op = 1;
+      let cur = el;
+      while (cur && cur !== stageRoot && cur !== document.body) {
+        if (cur.classList && cur.classList.contains("imp-bg")) return 0;
+        const cs = getComputedStyle(cur);
+        if (cs.display === "none" || cs.visibility === "hidden") return 0;
+        const o = parseFloat(cs.opacity || "1");
+        if (!Number.isFinite(o) || o <= 0) return 0;
+        op *= o;
+        cur = cur.parentElement;
+      }
+      return op;
+    }
 
     function isVisible(el) {
       let cur = el;
@@ -154,7 +171,8 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
         if (!txt) continue;
         const b = toBox(el);
         if (!b) continue;
-        const item = { kind: "svg", blockId: 0, text: txt.slice(0, 36), fullText: txt, ...b };
+        const effOp = +effectiveOpacity(el).toFixed(3);
+        const item = { kind: "svg", blockId: 0, text: txt.slice(0, 36), fullText: txt, effOp, ...b };
         boxes.push(item);
         svgBoxes.push(item);
       }
@@ -174,11 +192,18 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
         range.selectNodeContents(node);
         const b = rectToBox(range.getBoundingClientRect());
         if (!b) continue;
-        boxes.push({ kind: "html", blockId: getBlockId(parent), text: txt.slice(0, 36), fullText: txt, ...b });
+        const effOp = +effectiveOpacity(parent).toFixed(3);
+        boxes.push({ kind: "html", blockId: getBlockId(parent), text: txt.slice(0, 36), fullText: txt, effOp, ...b });
       }
     }
 
     const activeBoxes = OPEN_PAN ? boxes.filter((t) => t.right > 2 && t.x < W - 2 && t.bottom > 2 && t.y < H - 2) : boxes;
+    const brightBoxes = activeBoxes.filter((t) => (t.effOp ?? 1) >= 0.45);
+    const activeTextCount = brightBoxes.length;
+    const activeWordCount = brightBoxes.reduce((sum, t) => {
+      const w = String(t.fullText || "").trim().split(/\\s+/).filter(Boolean).length;
+      return sum + w;
+    }, 0);
 
     // 1. Text vs Text collisions (ignore wrapped/inline spans inside the SAME HTML block container)
     const collisions = [];
@@ -274,6 +299,8 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
     return {
       viewport: "${vp.id}",
       textCount: boxes.length,
+      activeTextCount,
+      activeWordCount,
       collisions,
       textShapeCollisions,
       borderCrossings,
@@ -463,6 +490,7 @@ export async function createChromeAuditPool() {
     layoutId = "chambers",
     mustShowExact = [],
     assets = {},
+    intakeBudget = "balanced",
     qaDir,
     tag,
   }) {
@@ -472,13 +500,23 @@ export async function createChromeAuditPool() {
       buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets }),
       "utf8"
     );
-    return auditHarnessFile({ htmlPath, chunks, layoutId, mustShowExact, qaDir, tag });
+    return auditHarnessFile({ htmlPath, chunks, layoutId, mustShowExact, intakeBudget, qaDir, tag });
   }
 
-  async function auditHarnessFile({ htmlPath, chunks = [], layoutId = "chambers", mustShowExact = [], qaDir, tag }) {
+  async function auditHarnessFile({
+    htmlPath,
+    chunks = [],
+    layoutId = "chambers",
+    mustShowExact = [],
+    intakeBudget = "balanced",
+    qaDir,
+    tag,
+  }) {
     const lay = IMPULSE_LAYOUTS[layoutId] || IMPULSE_LAYOUTS.chambers;
     const openCanvas = Boolean(lay.openCanvas);
     const spatialPan = layoutId === "spatial-atlas";
+    const normalizedIntakeBudget = normalizeIntakeBudget(intakeBudget);
+    const intakeCap = INTAKE_BUDGETS[normalizedIntakeBudget];
     return withTab(pathToFileURL(htmlPath).href, async ({ send, exceptions }) => {
       // Wait for any real <img> assets to decode cleanly
       await send("Runtime.evaluate", {
@@ -502,13 +540,17 @@ export async function createChromeAuditPool() {
       let minNodes = 9999;
       let minVisualScore = 9999;
       let maxBrokenImages = 0;
+      let maxActiveWords = 0;
+      let maxActiveLabels = 0;
+      const activeWordSamples = [];
 
       // 1. Desktop 16:9 across ALL 6 timestamps (captures + full hybrid DOM probe)
       const deskDomExpr = buildDomProbeExpression("desktop", { openCanvas, spatialPan });
       const fracs = [0.12, 0.30, 0.50, 0.70, 0.86, 0.96];
       const deskImgs = [];
       let domDesktop = {
-        viewport: "desktop", textCount: 0, collisions: [], textShapeCollisions: [],
+        viewport: "desktop", textCount: 0, activeTextCount: 0, activeWordCount: 0,
+        collisions: [], textShapeCollisions: [],
         borderCrossings: [], subZoneHits: [], outOfBounds: [], renderedText: "",
       };
 
@@ -537,6 +579,11 @@ export async function createChromeAuditPool() {
         const dr = await send("Runtime.evaluate", { expression: deskDomExpr, returnByValue: true });
         const d = dr.result.value;
         if (d.renderedText) renderedTexts.push(d.renderedText);
+        const aw = Number(d.activeWordCount) || 0;
+        const al = Number(d.activeTextCount) || 0;
+        activeWordSamples.push(aw);
+        if (aw > maxActiveWords) maxActiveWords = aw;
+        if (al > maxActiveLabels) maxActiveLabels = al;
         if (countDomIssues(d) >= countDomIssues(domDesktop)) domDesktop = d;
 
         const cap = await send("Page.captureScreenshot", {
@@ -551,7 +598,8 @@ export async function createChromeAuditPool() {
       // 2. Tablet 4:3 across Beat 1 & Beat 2 (0.50, 0.88)
       const tabDomExpr = buildDomProbeExpression("tablet", { openCanvas, spatialPan });
       let domTablet = {
-        viewport: "tablet", textCount: 0, collisions: [], textShapeCollisions: [],
+        viewport: "tablet", textCount: 0, activeTextCount: 0, activeWordCount: 0,
+        collisions: [], textShapeCollisions: [],
         borderCrossings: [], subZoneHits: [], outOfBounds: [], renderedText: "",
       };
       for (const frac of [0.50, 0.88]) {
@@ -578,7 +626,8 @@ export async function createChromeAuditPool() {
       // 3. Mobile 9:16 across 3 beats (0.30, 0.65, 0.88) + 540x960 hero capture
       const mobDomExpr = buildDomProbeExpression("mobile", { openCanvas, spatialPan });
       let domMobile = {
-        viewport: "mobile", textCount: 0, collisions: [], textShapeCollisions: [],
+        viewport: "mobile", textCount: 0, activeTextCount: 0, activeWordCount: 0,
+        collisions: [], textShapeCollisions: [],
         borderCrossings: [], subZoneHits: [], outOfBounds: [], renderedText: "",
       };
       let mobileHeroImg = path.join(qaDir, `${tag}_mobile_p88.jpg`);
@@ -601,6 +650,11 @@ export async function createChromeAuditPool() {
         await new Promise((r) => setTimeout(r, 40));
         const mr = await send("Runtime.evaluate", { expression: mobDomExpr, returnByValue: true });
         const d = mr.result.value;
+        const aw = Number(d.activeWordCount) || 0;
+        const al = Number(d.activeTextCount) || 0;
+        activeWordSamples.push(aw);
+        if (aw > maxActiveWords) maxActiveWords = aw;
+        if (al > maxActiveLabels) maxActiveLabels = al;
         if (countDomIssues(d) >= countDomIssues(domMobile)) domMobile = d;
         if (frac === 0.88) {
           const mobCap = await send("Page.captureScreenshot", {
@@ -624,10 +678,17 @@ export async function createChromeAuditPool() {
       );
 
       const missingFacts = checkMustShowCoverage(mustShowExact, renderedTexts);
+      const avgActiveWords = activeWordSamples.length
+        ? Number((activeWordSamples.reduce((a, b) => a + b, 0) / activeWordSamples.length).toFixed(1))
+        : 0;
+      const cognitiveOverload = intakeCap
+        ? Boolean(maxActiveWords > intakeCap.maxActiveWords || maxActiveLabels > intakeCap.maxActiveLabels)
+        : false;
 
       return {
         err, exceptions, svgNodes: minNodes, visualScore: minVisualScore, brokenImages: maxBrokenImages,
         domDesktop, domTablet, domMobile, missingFacts,
+        maxActiveWords, maxActiveLabels, avgActiveWords, cognitiveOverload, intakeBudget: normalizedIntakeBudget,
         deskImgs, threeColImgs: [deskImgs[1], deskImgs[3], deskImgs[5]],
         heroImg: deskImgs[4], mobileHeroImg,
         pacing: { earlyPct, midPct, latePct },

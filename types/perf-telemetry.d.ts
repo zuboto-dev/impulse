@@ -1,4 +1,10 @@
-import type { ImpulseBatchVideoOutcome, ImpulseManifest, ImpulsePerformanceSummary } from "./index.js";
+import type {
+  ImpulseBatchVideoOutcome,
+  ImpulseIntakeBudget,
+  ImpulseIntakeTelemetry,
+  ImpulseManifest,
+  ImpulsePerformanceSummary,
+} from "./index.js";
 
 export const MODEL_PRICING_TABLE: Readonly<Record<string, Record<string, unknown>>>;
 export const TTS_PRICING_PER_1K_CHARS: Readonly<Record<string, number>>;
@@ -18,6 +24,9 @@ export function resolveModelPricing(rawSpec?: string): {
 export function createPerfTracker(opts?: {
   agentSpec?: string;
   directorSpec?: string | null;
+  repairSpec?: string | null;
+  intakeBudget?: ImpulseIntakeBudget | string | null;
+  concurrency?: number | null;
   ttsProvider?: string;
   sceneCount?: number;
 }): {
@@ -25,6 +34,8 @@ export function createPerfTracker(opts?: {
   recordLlmCall(opts?: Record<string, unknown>): Record<string, unknown>;
   recordTts(opts?: Record<string, unknown>): Record<string, unknown>;
   markFirstPlayable(sec?: number | null): number;
+  recordOverlapSaved(sec?: number): number;
+  recordIntakeSummary(summary?: Partial<ImpulseIntakeTelemetry> | null): ImpulseIntakeTelemetry | null;
   finalize(totalWallSec?: number | null): ImpulsePerformanceSummary;
 };
 export function summarizeBatchPerformance(

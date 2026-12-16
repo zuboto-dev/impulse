@@ -373,11 +373,20 @@ function resolveTtsRatePer1k(provider = "openai") {
 export function createPerfTracker({
   agentSpec = "claude:opus:low",
   directorSpec = null,
+  repairSpec = null,
+  intakeBudget = null,
+  concurrency = null,
   ttsProvider = "openai",
   sceneCount = 0,
 } = {}) {
   const normAgentSpec = safeNormalizeAgentSpec(agentSpec || "claude:opus:low");
   const normDirectorSpec = safeNormalizeAgentSpec(directorSpec || normAgentSpec);
+  const normRepairSpec = repairSpec ? safeNormalizeAgentSpec(repairSpec) : normAgentSpec;
+  const normIntakeBudget = intakeBudget ? String(intakeBudget).trim().toLowerCase() : "balanced";
+  const normConcurrency =
+    concurrency !== null && concurrency !== undefined && Number.isFinite(Number(concurrency)) && Number(concurrency) >= 1
+      ? Math.floor(Number(concurrency))
+      : null;
   const normTtsProvider = String(ttsProvider || "openai").toLowerCase().trim();
   const primaryPricing = resolveModelPricing(normAgentSpec);
   const tStart = performance.now();
@@ -397,6 +406,10 @@ export function createPerfTracker({
   let rawTtsCostUsd = 0;
 
   let timeToFirstPlayableSec = null;
+  let overlapSavedSec = 0;
+  let intakeSummary = null;
+  let stage4aParallelWorkers = null;
+  let stage4aRepairRounds = 0;
 
   /**
    * Record per-stage wall latency. Repeated calls for the same stage accumulate `sec`
@@ -412,6 +425,12 @@ export function createPerfTracker({
       sec: nextSec,
     };
     stages[name] = merged;
+    if (name === "stage4a_chrome_qa" && meta && typeof meta === "object") {
+      const pw = firstFinite(meta.stage4aParallelWorkers, meta.parallelWorkers);
+      if (pw !== null && pw >= 1) stage4aParallelWorkers = Math.floor(pw);
+      const rr = firstFinite(meta.stage4aRepairRounds, meta.repairRounds);
+      if (rr !== null && rr >= 0) stage4aRepairRounds = Math.floor(rr);
+    }
     return merged;
   }
 
@@ -428,7 +447,12 @@ export function createPerfTracker({
     sec = 0,
     cached = false,
   } = {}) {
-    const defaultSpec = String(stage || "").startsWith("stage1") ? normDirectorSpec : normAgentSpec;
+    const stageStr = String(stage || "");
+    const defaultSpec = stageStr.startsWith("stage1")
+      ? normDirectorSpec
+      : stageStr.startsWith("stage4a")
+        ? normRepairSpec
+        : normAgentSpec;
     const pricing = resolveModelPricing(callAgentSpec || defaultSpec);
     const isCached = Boolean(cached);
 
@@ -512,6 +536,28 @@ export function createPerfTracker({
   }
 
   /**
+   * Record wall seconds saved via parallel stage overlap (e.g., Stage 1B || Stage 2).
+   */
+  function recordOverlapSaved(sec = 0) {
+    overlapSavedSec = roundTo(overlapSavedSec + safeNonNeg(sec), 2);
+    return overlapSavedSec;
+  }
+
+  /**
+   * Record aggregate cognitive intake telemetry measured across final scenes.
+   */
+  function recordIntakeSummary(summary = null) {
+    if (!summary || typeof summary !== "object") return intakeSummary;
+    intakeSummary = {
+      avgActiveWords: roundTo(safeNonNeg(summary.avgActiveWords), 1),
+      maxActiveWords: Math.max(0, Math.round(safeNonNeg(summary.maxActiveWords))),
+      maxActiveLabels: Math.max(0, Math.round(safeNonNeg(summary.maxActiveLabels))),
+      cognitiveOverloadScenes: Math.max(0, Math.round(safeNonNeg(summary.cognitiveOverloadScenes))),
+    };
+    return { ...intakeSummary };
+  }
+
+  /**
    * Produce the final `performance` telemetry object for `manifest.json`.
    */
   function finalize(totalWallSec = null) {
@@ -537,10 +583,17 @@ export function createPerfTracker({
     return {
       agentSpec: normAgentSpec,
       directorSpec: normDirectorSpec,
+      repairSpec: normRepairSpec,
+      intakeBudget: normIntakeBudget,
+      concurrency: normConcurrency,
       ttsProvider: normTtsProvider,
       sceneCount: Math.max(0, Number(sceneCount) || 0),
       totalWallSec: roundTo(wallSec, 2),
       timeToFirstPlayableSec: timeToFirstPlayableSec !== null ? roundTo(timeToFirstPlayableSec, 2) : null,
+      overlapSavedSec: roundTo(overlapSavedSec, 2),
+      stage4aParallelWorkers,
+      stage4aRepairRounds,
+      intakeSummary: intakeSummary ? { ...intakeSummary } : null,
       modelTier: primaryPricing.tier,
       billingMode,
       stages: stagesCopy,
@@ -567,6 +620,8 @@ export function createPerfTracker({
     recordLlmCall,
     recordTts,
     markFirstPlayable,
+    recordOverlapSaved,
+    recordIntakeSummary,
     finalize,
   };
 }

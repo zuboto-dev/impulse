@@ -7,6 +7,7 @@
  * with zero awkward horizontal mobile cropping.
  */
 import { IMPULSE_LAYOUTS } from "./motion-kit.mjs";
+import { INTAKE_BUDGETS, normalizeIntakeBudget } from "./story-craft.mjs";
 
 export const IMPULSE_CRAFT_PLAYBOOK = `IMPULSE FILMMAKING, HIGH-DETAIL & ANTI-SLOP CRAFT LAWS:
 1. BEAT-LOCKED CINEMATOGRAPHY & IN-PLACE TRANSFORMATION (SHOW, DON'T LIST):
@@ -16,7 +17,7 @@ export const IMPULSE_CRAFT_PLAYBOOK = `IMPULSE FILMMAKING, HIGH-DETAIL & ANTI-SL
 2. HIGH CONCRETE DETAIL, ZERO AI SLOP (3-LAYER EDITORIAL DEPTH):
    - NEVER render sparse, empty, generic diagrams OR buzzword-stuffed bullet walls! Build EVERY scene with 3 deliberate visual layers:
      * Schematic Ground Layer (15-28% contrast): domain-authentic grid ticks, scale bars, axis indices, subtle cross-section hairlines, coordinate registers.
-     * Concrete Evidence & Annotation Layer (75-90% contrast): exact numbers, units, named sub-components, intermediate steps, real parameters/thresholds, concise callout pointers — EVERY critical fact spoken aloud is visibly anchored in the active beat (Mayer Dual-Coding)!
+     * Concrete Evidence & Annotation Layer (75-90% contrast): exact numbers, units, named sub-components, real parameters/thresholds, concise 2-4 word callouts — EVERY critical fact spoken aloud is visibly anchored in the active beat (Mayer Dual-Coding)!
      * Primary Hero Focal Layer (100% contrast): ONE unmistakable dominant focal subject per beat, threaded by the film's recurring visual motif.
    - ANTI-SLOP RESTRAINT: Stick to disciplined paper + ink + max 2 semantic accents (no rainbow palettes, no emoji clutter, no vague placeholder text, no cartoon UI mockups when real \`assets\` exist).
 3. NATIVE MULTI-RATIO CRAFT (11 NATIVE FORMATS — ZERO HORIZONTAL MOBILE CROPPING):
@@ -24,10 +25,15 @@ export const IMPULSE_CRAFT_PLAYBOOK = `IMPULSE FILMMAKING, HIGH-DETAIL & ANTI-SL
    - Structured SVG Slots (3): "chambers", "hero-chart", "before-after"
    - ALWAYS design native uncropped geometry for Desktop 16:9 (960x540), Tablet 4:3 (768x576), AND Mobile 9:16 (540x960) cleanly above the subtitle fence (Desktop y<462, Tablet y<514, Mobile y<874)!
 4. NATURAL 60FPS PHYSICS:
-   - FORBIDDEN: NEVER write \`if (S.cue(...))\` or \`latch[\`. Drive every transform, clip, opacity, and path from continuous 0..1 floats!`;
+   - FORBIDDEN: NEVER write \`if (S.cue(...))\` or \`latch[\`. Drive every transform, clip, opacity, and path from continuous 0..1 floats!
+5. EFFORTLESS 60-SECOND INTAKE & ATTENTION DISCIPLINE:
+   - SINGLE-FOCAL-ZONE DISCIPLINE: Only ONE focal zone may be at \`opacity = 1.0\` per beat. Use \`api.focusLayer(groupEl, S, beatIdx, { dimOpacity: 0.20 })\` so earlier beats recede cleanly into calm visual context while the active beat takes center stage (for slot-placed SVG groups, wrap inner art in a child \`<g>\` and pass that child to \`api.focusLayer(..., { dimOpacity: 0.20, dy: 0 })\`).
+   - ACTIVE WORD CEILING: Keep <= 18-22 active printed words (\`opacity >= 0.45\`) and <= 7-9 active labels on screen during any beat. Prefer crisp icons (\`api.symbol\`), geometry, live motion, and 2-4 word callouts over prose sentences!
+   - CONCISE IDIOMATIC SCENE CODE (140-240 LINES): Use \`motion-kit\` primitives (\`api.focusLayer\`, \`api.reveal\`, \`api.drawPath\`, \`api.badge\`, \`api.symbol\`, \`api.sfxCue\`) cleanly instead of 500-line repetitive boilerplate.
+   - MICRO-FOLEY ACCENT CUES: Optionally call \`api.sfxCue(S, "stamp" | "chime" | "tick" | "pop" | "paper" | "chalk" | "shutter", beatStartSec)\` on 1-2 key reveal moments (never spam every frame).`;
 
 export const LAYOUT_REFERENCE_SHOTS = {
-  chambers: `APACHE-2.0 REFERENCE SHOT ("chambers" — 3 equal chambers, x:-126..126, y:-108..108):
+  chambers: `APACHE-2.0 REFERENCE SHOT ("chambers" — 3 equal chambers, x:-126..126, y:-108..108, with Single-Focal-Zone api.focusLayer):
 function ref_chambers(root, api) {
   const L = "chambers";
   const svg = api.el("svg", { viewBox: "0 0 960 540", style: "width:100%;height:100%;display:block" });
@@ -40,6 +46,11 @@ function ref_chambers(root, api) {
   zTitle.appendChild(api.el("text", { x: 0, y: 0, "text-anchor": "middle", "font-size": 20, "font-weight": 800, fill: "#1f2937" }, "1 · Cutaway Flow"));
   zFooter.appendChild(api.el("text", { x: 0, y: 0, "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: "#2b6f78" }, "Key verified summary"));
   const s0 = api.el("g"), s1 = api.el("g"), s2 = api.el("g");
+  const g0 = api.el("g"), g1 = api.el("g"), g2 = api.el("g");
+  g0.append(api.el("rect", { x: -120, y: -102, width: 240, height: 204, rx: 4, fill: "#fffdf8", stroke: "#d49a45", "stroke-width": 2 }), api.el("text", { x: 0, y: 6, "text-anchor": "middle", "font-size": 16, "font-weight": 800, fill: "#1f2937" }, "Input Stage"));
+  g1.append(api.el("rect", { x: -120, y: -102, width: 240, height: 204, rx: 4, fill: "#fffdf8", stroke: "#2b6f78", "stroke-width": 2 }), api.el("text", { x: 0, y: 6, "text-anchor": "middle", "font-size": 16, "font-weight": 800, fill: "#1f2937" }, "Core Engine"));
+  g2.append(api.el("rect", { x: -120, y: -102, width: 240, height: 204, rx: 4, fill: "#fffdf8", stroke: "#3b7a57", "stroke-width": 2 }), api.el("text", { x: 0, y: 6, "text-anchor": "middle", "font-size": 16, "font-weight": 800, fill: "#1f2937" }, "Verified Output"));
+  s0.appendChild(g0); s1.appendChild(g1); s2.appendChild(g2);
   svg.append(link01, link12, s0, s1, s2, p01, p12, zTitle, zFooter);
   return {
     update(S) {
@@ -47,15 +58,18 @@ function ref_chambers(root, api) {
       bg.update(vp);
       const b0 = S.beat(0, 0.85), sp0 = S.beatSpan(0), b1 = S.beat(1, 0.9), f1 = S.beatFocus(1, 0.6), b2 = S.beat(2, 0.9), sp2 = S.beatSpan(2);
       api.placeTitle(zTitle, L, vp, b0);
-      api.placeSlot(s0, 0, L, vp, b0, { baseOpacity: api.lerp(1, 0.45, f1 * (1 - b2)) });
+      api.placeSlot(s0, 0, L, vp, b0);
       api.placeSlot(s1, 1, L, vp, b1, { scaleFrom: 0.94 });
       api.placeSlot(s2, 2, L, vp, b2, { back: 1.2 });
+      api.focusLayer(g0, S, 0, { dimOpacity: 0.20, dy: 0 });
+      api.focusLayer(g1, S, 1, { dimOpacity: 0.20, dy: 0 });
+      api.focusLayer(g2, S, 2, { dimOpacity: 0.20, dy: 0 });
       api.placeFooter(zFooter, L, vp, b2);
       api.connectSlots(link01, 0, 1, L, vp, api.easeOut(api.clamp(sp0 * 1.4, 0, 1)));
       api.connectSlots(link12, 1, 2, L, vp, api.easeOut(api.clamp(sp2 * 1.4, 0, 1)));
       api.travel(link01, p01, S.clock * 0.55, { opacity: b1 });
       api.travel(link12, p12, S.clock * 0.62 + 0.2, { opacity: b2 });
-      api.cameraSlot(svg, 1, 1 + 0.1 * f1, L, vp);
+      api.cameraSlot(svg, 1, 1 + (vp === "mobile" ? 0.04 : 0.1) * f1, L, vp);
     }
   };
 }`,
@@ -99,7 +113,7 @@ function ref_heroChart(root, api) {
   };
 }`,
 
-  "before-after": `APACHE-2.0 REFERENCE SHOT ("before-after" — Slot 0 Before x:-180..180, y:-120..120 | Slot 1 After x:-180..180, y:-120..120 | Slot 2 Delta Bar x:-220..220, y:-34..34):
+  "before-after": `APACHE-2.0 REFERENCE SHOT ("before-after" — Slot 0 Before x:-180..180, y:-120..120 | Slot 1 After x:-180..180, y:-120..120 | Slot 2 Delta Bar x:-220..220, y:-34..34, with Single-Focal-Zone api.focusLayer):
 function ref_beforeAfter(root, api) {
   const L = "before-after";
   const svg = api.el("svg", { viewBox: "0 0 960 540", style: "width:100%;height:100%;display:block" });
@@ -109,9 +123,11 @@ function ref_beforeAfter(root, api) {
   const tok = api.el("circle", { r: 6, fill: "#0f766e" });
   const zTitle = api.el("g"), zFooter = api.el("g");
   const s0 = api.el("g"), s1 = api.el("g"), s2 = api.el("g");
-  s0.appendChild(api.el("rect", { x: -176, y: -116, width: 352, height: 232, rx: 4, fill: "#fffdf8", stroke: "#dc2626", "stroke-width": 2 }));
-  s1.appendChild(api.el("rect", { x: -176, y: -116, width: 352, height: 232, rx: 4, fill: "#fffdf8", stroke: "#0f766e", "stroke-width": 2 }));
-  s2.appendChild(api.el("rect", { x: -216, y: -32, width: 432, height: 64, rx: 4, fill: "#1c1917" }));
+  const g0 = api.el("g"), g1 = api.el("g"), g2 = api.el("g");
+  g0.append(api.el("rect", { x: -176, y: -116, width: 352, height: 232, rx: 4, fill: "#fffdf8", stroke: "#dc2626", "stroke-width": 2 }), api.el("text", { x: 0, y: 6, "text-anchor": "middle", "font-size": 18, "font-weight": 800, fill: "#dc2626" }, "Before · 70% Wasted"));
+  g1.append(api.el("rect", { x: -176, y: -116, width: 352, height: 232, rx: 4, fill: "#fffdf8", stroke: "#0f766e", "stroke-width": 2 }), api.el("text", { x: 0, y: 6, "text-anchor": "middle", "font-size": 18, "font-weight": 800, fill: "#0f766e" }, "After · <4% Waste"));
+  g2.append(api.el("rect", { x: -216, y: -32, width: 432, height: 64, rx: 4, fill: "#1c1917" }), api.el("text", { x: 0, y: 6, "text-anchor": "middle", "font-size": 16, "font-weight": 800, fill: "#ffffff" }, "3.5x Live Throughput"));
+  s0.appendChild(g0); s1.appendChild(g1); s2.appendChild(g2);
   svg.append(link01, s0, s1, s2, tok, zTitle, zFooter);
   return {
     update(S) {
@@ -119,9 +135,12 @@ function ref_beforeAfter(root, api) {
       bg.update(vp);
       const b0 = S.beat(0, 0.85), b1 = S.beat(1, 0.9), sp1 = S.beatSpan(1), f1 = S.beatFocus(1, 0.6), b2 = S.beat(2, 0.9);
       api.placeTitle(zTitle, L, vp, b0);
-      api.placeSlot(s0, 0, L, vp, b0, { dx: -16, dy: 0, baseOpacity: api.lerp(1, 0.48, f1 * (1 - b2)) });
+      api.placeSlot(s0, 0, L, vp, b0, { dx: -16, dy: 0 });
       api.placeSlot(s1, 1, L, vp, b1, { dx: 16, dy: 0, scaleFrom: 0.95 });
       api.placeSlot(s2, 2, L, vp, b2, { dy: 14, back: 1.25 });
+      api.focusLayer(g0, S, 0, { dimOpacity: 0.20, dy: 0 });
+      api.focusLayer(g1, S, 1, { dimOpacity: 0.20, dy: 0 });
+      api.focusLayer(g2, S, 2, { dimOpacity: 0.20, dy: 0 });
       api.placeFooter(zFooter, L, vp, b2);
       api.connectSlots(link01, 0, 1, L, vp, api.easeOut(api.clamp(sp1 * 1.4, 0, 1)));
       api.travel(link01, tok, S.clock * 0.58, { opacity: b1 });
@@ -130,7 +149,7 @@ function ref_beforeAfter(root, api) {
   };
 }`,
 
-  "editorial-poster": `APACHE-2.0 REFERENCE SHOT ("editorial-poster" — ZERO BOXES! Full-bleed Swiss magazine typography + hairline rules + oversized KPI):
+  "editorial-poster": `APACHE-2.0 REFERENCE SHOT ("editorial-poster" — ZERO BOXES! Full-bleed Swiss magazine typography + hairline rules + oversized KPI + Single-Focal-Zone api.focusLayer):
 function ref_editorialPoster(root, api) {
   const st = api.createStage(root, { fill: "#faf8f5", color: "#141413" });
   const kicker = api.h("div", "position:absolute;font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#0f766e;", "WEEKLY STATUS · ZERO CARD GRIDS");
@@ -152,11 +171,14 @@ function ref_editorialPoster(root, api) {
       const b0 = S.beat(0, 0.8), b1 = S.beat(1, 0.85), sp1 = S.beatSpan(1), b2 = S.beat(2, 0.85);
       const pad = mob ? 32 : tab ? 40 : 54;
       kicker.style.cssText = "position:absolute;left:" + pad + "px;top:" + (mob ? 62 : 44) + "px;font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#0f766e;opacity:" + b0.toFixed(3);
-      head.style.cssText = "position:absolute;left:" + pad + "px;top:" + (mob ? 92 : 76) + "px;width:" + (mob ? vp.w - pad * 2 : tab ? 400 : 520) + "px;font-size:" + (mob ? 40 : tab ? 38 : 48) + "px;font-weight:900;letter-spacing:-0.03em;line-height:1.04;color:#141413;opacity:" + b0.toFixed(3) + ";transform:translateY(" + api.lerp(18, 0, b0).toFixed(1) + "px)";
-      kpiWrap.style.cssText = "position:absolute;left:" + (mob ? pad : tab ? 470 : 620) + "px;top:" + (mob ? 316 : 96) + "px;width:" + (mob ? vp.w - pad * 2 : 280) + "px;opacity:" + b1.toFixed(3) + ";transform:translateY(" + api.lerp(16, 0, b1).toFixed(1) + "px)";
+      head.style.cssText = "position:absolute;left:" + pad + "px;top:" + (mob ? 92 : 76) + "px;width:" + (mob ? vp.w - pad * 2 : tab ? 400 : 520) + "px;font-size:" + (mob ? 40 : tab ? 38 : 48) + "px;font-weight:900;letter-spacing:-0.03em;line-height:1.04;color:#141413;";
+      kpiWrap.style.cssText = "position:absolute;left:" + (mob ? pad : tab ? 470 : 620) + "px;top:" + (mob ? 316 : 96) + "px;width:" + (mob ? vp.w - pad * 2 : 280) + "px;";
       kpiNum.style.fontSize = (mob ? 88 : tab ? 74 : 96) + "px";
       kpiNum.textContent = api.count(api.clamp(sp1 * 1.4, 0, 1), 0, 74, 0) + "%";
-      verdict.style.cssText = "position:absolute;left:" + pad + "px;top:" + (mob ? 590 : tab ? 390 : 352) + "px;width:" + (mob ? vp.w - pad * 2 : 520) + "px;border-left:4px solid #0f766e;padding-left:14px;font-size:" + (mob ? 18 : 16) + "px;font-weight:700;line-height:1.35;color:#1c1917;opacity:" + b2.toFixed(3) + ";transform:translateY(" + api.lerp(14, 0, b2).toFixed(1) + "px)";
+      verdict.style.cssText = "position:absolute;left:" + pad + "px;top:" + (mob ? 590 : tab ? 390 : 352) + "px;width:" + (mob ? vp.w - pad * 2 : 520) + "px;border-left:4px solid #0f766e;padding-left:14px;font-size:" + (mob ? 18 : 16) + "px;font-weight:700;line-height:1.35;color:#1c1917;";
+      api.focusLayer(head, S, 0, { dimOpacity: 0.20, dy: 16 });
+      api.focusLayer(kpiWrap, S, 1, { dimOpacity: 0.20, dy: 14 });
+      api.focusLayer(verdict, S, 2, { dimOpacity: 0.20, dy: 14 });
       const rY = mob ? 286 : tab ? 344 : 316;
       rule.setAttribute("d", "M " + pad + " " + rY + " L " + (vp.w - pad) + " " + rY);
       api.drawPath(rule, b0);
@@ -438,28 +460,49 @@ function ref_openWorld(root, api) {
 }`,
 };
 
-export function buildImpulseSceneContract(fnName, prefix, layoutId = "chambers", visualIdentity = null, vibe = "editorial", themeSpec = null) {
+export function buildImpulseSceneContract(
+  fnName,
+  prefix,
+  layoutId = "chambers",
+  visualIdentity = null,
+  vibe = "editorial",
+  themeSpec = null,
+  opts = {}
+) {
   const lay = IMPULSE_LAYOUTS[layoutId] || IMPULSE_LAYOUTS.chambers;
   const isRetentionVibe = vibe === "punchy" || vibe === "doomscroll";
+  const budgetKey = normalizeIntakeBudget(opts?.intakeBudget ?? "balanced");
+  const cap = INTAKE_BUDGETS[budgetKey];
   const tl = themeSpec?.toneLock || null;
   const gaugeStyle = tl?.gaugeStyle || "telemetry";
   const gaugeDark = tl ? tl.dark : true;
   const patternNote = themeSpec?.backdropPattern && themeSpec.backdropPattern !== "none"
     ? `\n- Backdrop Material Pattern: pass \`pattern: "${themeSpec.backdropPattern}"\` to \`api.mountBackdrop(svg, { fill: "${themeSpec.backdrop}", frameStroke: "${themeSpec.frameStroke}", pattern: "${themeSpec.backdropPattern}" })\` (or render matching background craft inside \`.imp-bg\`) so this visual world feels 100% tactile and native!`
     : "";
+  const intakeBlock = cap
+    ? `\nCOGNITIVE INTAKE & CONCISE AUTHORING CONTRACT (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
+- SINGLE-FOCAL-ZONE ATTENTION: Call \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20, enterDur: 0.72, dimDur: 0.55, dy: 12 })\` on each beat's group so ONLY ONE zone is at full brightness per beat while earlier beats recede cleanly to ~0.20 opacity (for slot-placed SVG groups, wrap inner content in a child \`<g>\` and pass \`dy: 0\` so \`api.placeSlot\` owns responsive slot transforms).
+- ACTIVE WORD & LABEL CEILING (AUDITED BY HEADLESS CHROME!): Keep <= ${cap.maxActiveWords} active printed words and <= ${cap.maxActiveLabels} active text labels (\`opacity >= 0.45\`) on screen during any beat. Prefer crisp 2-4 word labels, icons (\`api.symbol\`), and live geometry over prose sentences!
+- MICRO-FOLEY ACCENT CUES: Optionally call \`api.sfxCue(S, "stamp" | "chime" | "tick" | "pop" | "paper" | "chalk" | "shutter", beatStartSec, { gain: 0.65 })\` on 1-2 key reveal moments (NEVER spam every frame).
+- CONCISE IDIOMATIC CODE (140-240 LINES): Compose cleanly with \`motion-kit\` primitives (\`api.focusLayer\`, \`api.reveal\`, \`api.drawPath\`, \`api.symbol\`, \`api.sfxCue\`) instead of 500-line repetitive boilerplate.\n`
+    : `\nATTENTION & MICRO-FOLEY PRIMITIVES:
+- \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20, enterDur: 0.72, dimDur: 0.55, dy: 12 })\` smoothly spotlights the active beat and dims prior beats.
+- \`api.sfxCue(S, "stamp" | "chime" | "tick" | "pop" | "paper" | "chalk" | "shutter", beatStartSec, { gain: 0.65 })\` triggers optional 1-2 micro-foley cues on key reveals.
+- Keep scene code concise and idiomatic (140-240 lines).\n`;
   const vibeBlock = isRetentionVibe
-    ? `\nSCROLL-STOPPING "${vibe.toUpperCase()}" VIBE & THEME-LOCKED GAUGE CONTRACT (ZERO OVERLAPS ON ALL 3 VIEWPORTS!):\n- Render the rock-steady, theme-matched gauge EVERY frame via \`api.casualGauge(svg, { x, y, w, h: 52, label, value01, states, valueText, style: "${gaugeStyle}", dark: ${gaugeDark}, clock: S.clock })\` in a DEDICATED clear header dock so it NEVER touches titles, charts, or borders (ZERO continuous vibration/shuttering!):\n  * Desktop 16:9 (960x540): top-right dock \`x: 700, y: 18, w: 236, h: 52\` (keep scene title left-aligned x<=670!)\n  * Tablet 4:3  (768x576): top-right dock \`x: 520, y: 16, w: 224, h: 52\` (keep scene title left-aligned x<=495!)\n  * Mobile 9:16 (540x960): dedicated top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline (start headline at y>=96!)\n- Add a theme-matched reaction stamp via \`api.stampSlam(svg, { text, x, y, color, rot: -5, u, fontSize: 14, style: "${gaugeStyle}", dark: ${gaugeDark} })\` in dedicated clean negative space (NEVER overlapping any text or panel border!), plus subtle \`api.microPunch(group, beatU, { cx, cy, punchScale: 1.045, shakePx: 1.8, clock: S.clock })\` or \`api.liveTicker(...)\` so something visually engages the eye every 2-3 seconds while preserving 100% concrete technical detail!${tl?.gaugeGuidance ? `\n- World Congruence Rule: ${tl.gaugeGuidance}` : ""}${patternNote}\n`
+    ? `\nSCROLL-STOPPING "${vibe.toUpperCase()}" VIBE & THEME-LOCKED GAUGE CONTRACT (ZERO OVERLAPS ON ALL 3 VIEWPORTS!):\n- ${vibe === "punchy" ? "When this scene carries a climax/verdict `gaugeArc`, render" : "Render"} the rock-steady, theme-matched gauge via \`api.casualGauge(svg, { x, y, w, h: 52, label, value01, states, valueText, style: "${gaugeStyle}", dark: ${gaugeDark}, clock: S.clock })\` in a DEDICATED clear header dock so it NEVER touches titles, charts, or borders (ZERO continuous vibration/shuttering!):\n  * Desktop 16:9 (960x540): top-right dock \`x: 700, y: 18, w: 236, h: 52\` (keep scene title left-aligned x<=670!)\n  * Tablet 4:3  (768x576): top-right dock \`x: 520, y: 16, w: 224, h: 52\` (keep scene title left-aligned x<=495!)\n  * Mobile 9:16 (540x960): dedicated top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline (start headline at y>=96!)\n- Add a theme-matched reaction stamp via \`api.stampSlam(svg, { text, x, y, color, rot: -5, u, fontSize: 14, style: "${gaugeStyle}", dark: ${gaugeDark} })\` in dedicated clean negative space (NEVER overlapping any text or panel border!), plus subtle \`api.microPunch(group, beatU, { cx, cy, punchScale: 1.045, shakePx: 1.8, clock: S.clock })\` or \`api.liveTicker(...)\` selectively on payoff beats while preserving crisp cognitive clarity!${tl?.gaugeGuidance ? `\n- World Congruence Rule: ${tl.gaugeGuidance}` : ""}${patternNote}\n`
     : patternNote
       ? `\nTHEME MATERIAL CRAFT:${patternNote}\n`
       : "";
   const idBlock = visualIdentity
-    ? `\nSHARED FILM VISUAL IDENTITY (keep consistent across ALL scenes for unified documentary craft):\n- Header Style: ${visualIdentity.headerStyle || "Editorial uppercase kicker + bold display title"}\n- Chrome / Hairline Style: ${visualIdentity.chromeStyle || "Crisp 1-2px hairline dividers, <=3px corners, schematic ticks"}\n- Accent Primary: ${visualIdentity.accentPrimary || "#0f766e"} | Accent Secondary: ${visualIdentity.accentSecondary || "#d97706"}${visualIdentity.alertColor ? ` | Alert: ${visualIdentity.alertColor}` : ""}${visualIdentity.recurringMotif ? `\n- Recurring Visual Motif (carry this thread visibly in this scene!): ${visualIdentity.recurringMotif}` : ""}\n${vibeBlock}`
-    : vibeBlock;
+    ? `\nSHARED FILM VISUAL IDENTITY (keep consistent across ALL scenes for unified documentary craft):\n- Header Style: ${visualIdentity.headerStyle || "Editorial uppercase kicker + bold display title"}\n- Chrome / Hairline Style: ${visualIdentity.chromeStyle || "Crisp 1-2px hairline dividers, <=3px corners, schematic ticks"}\n- Accent Primary: ${visualIdentity.accentPrimary || "#0f766e"} | Accent Secondary: ${visualIdentity.accentSecondary || "#d97706"}${visualIdentity.alertColor ? ` | Alert: ${visualIdentity.alertColor}` : ""}${visualIdentity.recurringMotif ? `\n- Recurring Visual Motif (carry this thread visibly in this scene!): ${visualIdentity.recurringMotif}` : ""}\n${intakeBlock}${vibeBlock}`
+    : `${intakeBlock}${vibeBlock}`;
 
   if (lay.openCanvas) {
     return `STRICT IMPULSE OPEN-WORLD CONTRACT (LAYOUT = "open-world"):
 1. Define ONE function: function ${fnName}(root, api) { ... return { update(S) { ... } }; }
-   Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\`, \`viewport\` ("desktop" | "tablet" | "mobile"), \`S.beat(idx)\`, \`S.beatSpan(idx)\`, \`S.beatFocus(idx)\`, \`S.cue(kw, dur, fallbackBeat)\`.
+   Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\`, \`viewport\` ("desktop" | "tablet" | "mobile"), \`S.beatStarts\`, \`S.beat(idx)\`, \`S.beatSpan(idx)\`, \`S.beatFocus(idx)\`, \`S.cue(kw, dur, fallbackBeat)\`.
+   Available \`api\`: \`api.mountBackdrop\`, \`api.cameraFollow\`, \`api.focusLayer(el, S, beatIdx, opts)\`, \`api.sfxCue(S, name, cueSec, opts)\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.symbol\`, \`api.fitText\`.
 2. Compose ONE full-bleed illustrated world inside \`x: 36..924, y: 44..448\` using \`api.mountBackdrop(svg, { fill, bleed: true })\` and \`api.cameraFollow(svg, { cx, cy, zoom, viewport: S.viewport })\`.
 3. FORBIDDEN: NEVER write \`if (S.cue(...))\` or \`latch[\`. Prefix every id/url(#...) with "${prefix}". ZERO literal http://, https://, fetch(, new WebSocket(, XMLHttpRequest, data-theme=.${idBlock}
 4. Return ONLY raw valid JavaScript defining \`function ${fnName}(root, api) { ... }\`. No markdown fences.`;
@@ -468,12 +511,12 @@ export function buildImpulseSceneContract(fnName, prefix, layoutId = "chambers",
   if (lay.hybrid) {
     return `STRICT IMPULSE NATIVE MULTI-RATIO HYBRID CONTRACT (LAYOUT = "${lay.id}" — ${lay.name}):
 1. Define ONE function: function ${fnName}(root, api) { ... return { update(S) { ... } }; }
-   Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\` (60fps), \`viewport\` ("desktop" | "tablet" | "mobile"), \`S.beatCount\`, \`S.activeBeat\`,
+   Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\` (60fps), \`viewport\` ("desktop" | "tablet" | "mobile"), \`S.beatStarts\`, \`S.beatCount\`, \`S.activeBeat\`,
    \`S.beat(idx, dur=0.85)\`, \`S.beatSpan(idx)\`, \`S.beatFocus(idx)\`, \`S.cue(kw, dur=0.75, fallbackBeat)\`.
    Available \`api\`:
    - 4-Layer Hybrid Stage: \`const st = api.createStage(root, { fill, color, customViewBox? })\` -> call \`const vp = st.update(S.viewport)\` EVERY frame! Use \`st.canvasLayer\`, \`st.mediaLayer\`, \`st.htmlLayer\`, \`st.svg\`, and \`st.safeRect(S.viewport)\`.
    - Composable Format Primitives: \`api.h(tag, css, text?)\`, \`api.el(tag, attrs, text?)\`, \`api.assetUrl(key)\`, \`api.fitText(textEl, maxW, minSize)\`, \`api.symbol(svg, name, { x, y, size, color, accent, badgeBg })\`, \`api.cutout(st, assetKey, { x, y, w, h, u, clock, floatPx, shadow })\`, \`api.photoCard(st, assetKey, { id, x, y, w, h, u, clock, caption, subcaption, badge, badgeColor, style, dark })\`, \`api.simCanvas(st, opts)\`, \`api.mountMedia(st, assetKey, opts)\`, \`api.spotlight(svg, opts)\`, \`api.drawSankey(svg, opts)\`, \`api.drawCutawayStack(svg, opts)\`, \`api.renderCodeDiff(div, opts)\`.
-   - Motion & Drawing: \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`, \`api.cameraFollow\`.
+   - Motion, Attention & Micro-Foley: \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20 })\`, \`api.sfxCue(S, name, cueSec, opts)\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`, \`api.cameraFollow\`.
 2. MANDATORY NATIVE MULTI-RATIO REFLOW FOR "${lay.id}" (ZERO HORIZONTAL MOBILE CROPPING!):
    - Reflow Rule: ${lay.reflowNote || "Adapt natively across Desktop 960x540, Tablet 768x576, and Mobile 540x960."}
    - Hard Subtitle Fence (AUDITED BY HEADLESS CHROME ON ALL 3 VIEWPORTS!):
@@ -496,11 +539,11 @@ export function buildImpulseSceneContract(fnName, prefix, layoutId = "chambers",
 
   return `STRICT IMPULSE RESPONSIVE HTML5 + INLINE SVG CONTRACT (LAYOUT = "${lay.id}", AUDITED ON DESKTOP 16:9, TABLET 4:3, AND MOBILE 9:16!):
 1. Define ONE function: function ${fnName}(root, api) { ... return { update(S) { ... } }; }
-   Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\` (60fps), \`viewport\` ("desktop" | "tablet" | "mobile"),
+   Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\` (60fps), \`viewport\` ("desktop" | "tablet" | "mobile"), \`S.beatStarts\`,
    \`S.beat(0|1|2, dur=0.85)\`, \`S.beatSpan(0|1|2)\`, \`S.beatFocus(0|1|2)\`, \`S.cue(kw, dur=0.75, fallbackBeat)\`.
    Available \`api\`:
    - Responsive Layout: \`api.mountBackdrop(svg, { fill, frameStroke })\`, \`api.placeSlot(g, 0|1|2, "${lay.id}", vp, u, opts)\`, \`api.placeTitle(g, "${lay.id}", vp, u)\`, \`api.placeFooter(g, "${lay.id}", vp, u)\`, \`api.connectSlots(pathEl, fromIdx, toIdx, "${lay.id}", vp, u)\`, \`api.cameraSlot(svg, slotIdx, zoom, "${lay.id}", vp)\`
-   - Motion & Drawing: \`api.el(tag, attrs, text?)\`, \`api.symbol(svg, name, opts)\`, \`api.fitText\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`
+   - Motion, Attention & Micro-Foley: \`api.focusLayer(g, S, beatIdx, { dimOpacity: 0.20, dy: 0 })\`, \`api.sfxCue(S, name, cueSec, opts)\`, \`api.el(tag, attrs, text?)\`, \`api.symbol(svg, name, opts)\`, \`api.fitText\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`
 2. MANDATORY RESPONSIVE SLOT BOUNDS FOR "${lay.id}" (HARD GATE ON ALL 3 VIEWPORTS!):
 ${boundsDesc}
    - Keep title text <= 42 chars and footer text <= 54 chars so they fit cleanly on 540px mobile width!
@@ -510,7 +553,7 @@ ${boundsDesc}
    - FORBIDDEN: NEVER write \`if (S.cue(...))\` or \`latch[\`.
    - Stage progressively across ALL beats with \`api.travel\` / \`api.pulse\` / animated gauges alive through t=96%!
 4. PREFIX EVERY id="..." and url(#...) with "${prefix}"!
-5. Rich crafted SVG (80..200 nodes), readable fonts (>=11.5px), ALWAYS create SVG elements via \`api.el(...)\` (ZERO literal http://, https://, fetch(, new WebSocket(, XMLHttpRequest, data-theme=).${idBlock}
+5. Concise crafted SVG (80..200 nodes, 140-240 lines), readable fonts (>=11.5px), ALWAYS create SVG elements via \`api.el(...)\` (ZERO literal http://, https://, fetch(, new WebSocket(, XMLHttpRequest, data-theme=).${idBlock}
 6. Return ONLY raw valid JavaScript defining \`function ${fnName}(root, api) { ... }\`. No markdown fences, no commentary.`;
 }
 

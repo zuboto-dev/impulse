@@ -24,6 +24,7 @@ import {
   exportImpulsePdf,
   exportImpulseSlides,
   ingestReportToTopicSpec,
+  normalizeIntakeBudget,
   IMPULSE_VERSION,
 } from "../src/engine.mjs";
 
@@ -124,6 +125,7 @@ Export Options (impulse export):
   --crf <n>               H.264/VP9 CRF quality factor (default: 16)
   --max-sec <n>           Optional preview trim duration in seconds
   --no-subtitles          Disable burned-in kinetic captions on video export
+  --no-sfx                Disable synthesized procedural SFX cues on video export (default: enabled)
   --mode <scenes|beats>   Slide granularity for pptx/pdf decks (default: scenes)
   --no-notes              Omit speaker notes (pptx) or archival transcript footer (pdf)
   --no-cover              Omit Slide 1 / Page 1 cover thumbnail
@@ -154,8 +156,11 @@ Build Options:
                                     gemini:gemini-2.5-pro:low, anthropic:claude-opus-4-6,
                                     openai:gpt-4.1, ollama:gemma4:12b
   --director <spec>       Optional separate Director agent (defaults to --agent)
+  --repair-agent <spec>   Optional fast model for Stage 4A surgical Chrome QA repairs (e.g. claude:sonnet:low, ollama:qwen2.5-coder:14b; defaults to --agent)
   --director-mode <mode>  Directing pipeline: writers-room (default) | single-pass
   --vibe <vibe>           Retention & tone vibe: editorial (default) | punchy | doomscroll
+  --intake-budget <mode>  Cognitive intake & pacing budget: strict | balanced (default) | off
+  --concurrency <n>       Parallel Stage 3 authoring & Stage 4A QA workers per video (default: 3)
   --theme <id>            Lock a cohesive visual world (9 themes: 5 precision + 4 casual: pop_zine_brutalist | arcade_hud | sketch_doodle | editorial_collage; aliases: pop-zine, arcade, doodle, collage)
   --viewport <vp>         Initial player viewport: auto (default) | desktop | tablet | mobile
   --critic <mode>         Stage 4B Vision Critic: auto (local codex-cli/claude-cli, zero API keys) | self | off | codex-cli | claude-cli | openai-api | gemini-api
@@ -264,7 +269,9 @@ async function main() {
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       agents: agentsList,
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
+      repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
       vibe: argVal("--vibe", undefined),
+      intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
       critic: argVal("--critic", "self"),
       ttsProvider: validateTtsProvider(argVal("--tts", "openai")),
@@ -356,6 +363,7 @@ async function main() {
     const crf = Number(argVal("--crf", "16"));
     const maxDurationSec = argVal("--max-sec") ? Number(argVal("--max-sec")) : null;
     const includeSubtitles = !hasFlag("--no-subtitles");
+    const includeSfx = !hasFlag("--no-sfx");
     const mode = String(argVal("--mode", "scenes")).toLowerCase();
     const includeNotes = !hasFlag("--no-notes");
     const includeCover = !hasFlag("--no-cover");
@@ -392,6 +400,7 @@ async function main() {
         crf,
         maxDurationSec,
         includeSubtitles,
+        includeSfx,
       });
       console.log(JSON.stringify(res, null, 2));
       return;
@@ -437,6 +446,7 @@ async function main() {
         crf,
         maxDurationSec,
         includeSubtitles,
+        includeSfx,
       });
       const pptxRes = await exportImpulsePptx({ buildDir: absDir, outPath: path.join(exportDir, "deck.pptx"), mode, includeNotes, includeCover });
       const pdfRes = await exportImpulsePdf({ buildDir: absDir, outPath: path.join(exportDir, "deck.pdf"), mode, includeNotes, includeCover });
@@ -482,8 +492,11 @@ async function main() {
       inputDir,
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
+      repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
       directorMode: argVal("--director-mode", "writers-room"),
+      concurrency: argVal("--concurrency") ? Math.max(1, Number(argVal("--concurrency"))) : undefined,
       vibe: argVal("--vibe", undefined),
+      intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
       defaultViewport: argVal("--viewport", "auto"),
       critic: argVal("--critic", undefined),

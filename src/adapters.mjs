@@ -30,7 +30,8 @@ export const SUPPORTED_PROVIDERS = [
 ];
 
 export function normalizeAgentSpec(raw = "claude:opus:low") {
-  const s = String(raw || "claude:opus:low").trim();
+  const s = String(raw ?? "").trim() || "claude:opus:low";
+  if (s.includes(":")) return s;
   if (s === "opus" || s === "opus-low") return "claude:opus:low";
   if (s === "sonnet" || s === "sonnet-low") return "claude:sonnet:low";
   if (s === "haiku" || s === "haiku-low") return "claude:haiku:low";
@@ -39,10 +40,20 @@ export function normalizeAgentSpec(raw = "claude:opus:low") {
   if (s === "gemini-flash") return "gemini:gemini-2.5-flash:low";
   if (s === "anthropic" || s === "claude-api") return "anthropic:claude-opus-4-6:low";
   if (s === "openai") return "openai:gpt-4.1";
-  if (s.includes(":")) return s;
+  if (s === "ollama") return "ollama:gemma4:12b";
+  if (s === "local") return "local:gemma4:12b";
   if (s.startsWith("gpt-")) return `openai:${s}`;
   if (s.startsWith("gemini-")) return `gemini:${s}`;
   return `claude:${s}:low`;
+}
+
+export function resolveRepairAgentSpec(explicitRepairAgent = null, fallbackAgent = "claude:opus:low") {
+  const raw = explicitRepairAgent ?? process.env.IMPULSE_REPAIR_AGENT ?? null;
+  const trimmed = raw !== null && raw !== undefined ? String(raw).trim() : "";
+  if (!trimmed || /^(same|default|inherit|none|off)$/i.test(trimmed)) {
+    return normalizeAgentSpec(fallbackAgent);
+  }
+  return normalizeAgentSpec(trimmed);
 }
 
 export function parseAgentSpec(rawSpec = "claude:opus:low") {
@@ -84,9 +95,33 @@ export function detectEnvironmentTools() {
   };
 }
 
-const CLI_TIMEOUT_MS = Number(process.env.IMPULSE_MODEL_TIMEOUT_MS) || 300000;
+function getModelTimeoutMs() {
+  const n = Number(process.env.IMPULSE_MODEL_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 300000;
+}
+
+let cachedHasGeminiCli = null;
+function hasGeminiCli() {
+  if (cachedHasGeminiCli === null) {
+    cachedHasGeminiCli = spawnSync("which", ["gemini"], { encoding: "utf8" }).status === 0;
+  }
+  return cachedHasGeminiCli;
+}
+
+function killWithFallback(child) {
+  try {
+    child.kill("SIGTERM");
+  } catch {}
+  const force = setTimeout(() => {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+  }, 3000);
+  if (typeof force.unref === "function") force.unref();
+}
 
 function callGeminiCli(prompt, model, spec, label, t0) {
+  const timeoutMs = getModelTimeoutMs();
   const args = ["-p", ""];
   if (model) args.unshift("-m", model);
   return new Promise((resolve, reject) => {
@@ -94,11 +129,12 @@ function callGeminiCli(prompt, model, spec, label, t0) {
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      reject(new Error(`Gemini CLI [${spec}] timeout ${Math.round(CLI_TIMEOUT_MS / 1000)}s`));
-    }, CLI_TIMEOUT_MS);
+      killWithFallback(child);
+      reject(new Error(`Gemini CLI [${spec}] timeout ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
+    child.stdin.on("error", () => {});
     child.on("error", (err) => {
       clearTimeout(timer);
       reject(err);
@@ -119,6 +155,7 @@ function callGeminiCli(prompt, model, spec, label, t0) {
 export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", label = "impulse") {
   assertReferenceFree(prompt, label);
   const { spec, provider, model, effort } = parseAgentSpec(rawSpec);
+  const timeoutMs = getModelTimeoutMs();
   const t0 = performance.now();
 
   if (!SUPPORTED_PROVIDERS.includes(provider)) {
@@ -148,10 +185,11 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
         const child = spawn("codex", args, { stdio: ["pipe", "pipe", "pipe"] });
         let stderr = "";
         const timer = setTimeout(() => {
-          child.kill("SIGTERM");
-          reject(new Error(`Codex [${spec}] timeout ${Math.round(CLI_TIMEOUT_MS / 1000)}s`));
-        }, CLI_TIMEOUT_MS);
+          killWithFallback(child);
+          reject(new Error(`Codex [${spec}] timeout ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs);
         child.stderr.on("data", (d) => (stderr += d.toString()));
+        child.stdin.on("error", () => {});
         child.on("error", (err) => {
           clearTimeout(timer);
           reject(err);
@@ -179,9 +217,8 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
   }
 
   if (provider === "gemini" || provider === "gemini-api") {
-    if (provider === "gemini") {
-      const hasCli = spawnSync("which", ["gemini"], { encoding: "utf8" }).status === 0;
-      if (hasCli) return callGeminiCli(prompt, model || "gemini-2.5-pro", spec, label, t0);
+    if (provider === "gemini" && hasGeminiCli()) {
+      return callGeminiCli(prompt, model || "gemini-2.5-pro", spec, label, t0);
     }
     const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
     if (!apiKey) {
@@ -197,6 +234,7 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const j = await res.json();
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
@@ -225,6 +263,7 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const j = await res.json();
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
@@ -271,6 +310,7 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
       method: "POST",
       headers,
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const j = await res.json();
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
@@ -288,11 +328,12 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      reject(new Error(`Claude [${spec}] timeout ${Math.round(CLI_TIMEOUT_MS / 1000)}s`));
-    }, CLI_TIMEOUT_MS);
+      killWithFallback(child);
+      reject(new Error(`Claude [${spec}] timeout ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
+    child.stdin.on("error", () => {});
     child.on("error", (err) => {
       clearTimeout(timer);
       reject(err);

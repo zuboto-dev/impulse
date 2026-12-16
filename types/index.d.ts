@@ -1,5 +1,13 @@
 export type ImpulseViewportId = "desktop" | "tablet" | "mobile";
 export type ImpulseVibeId = "editorial" | "punchy" | "doomscroll";
+export type ImpulseIntakeBudget = "strict" | "balanced" | "off";
+
+export interface ImpulseIntakeTelemetry {
+  avgActiveWords: number;
+  maxActiveWords: number;
+  maxActiveLabels: number;
+  cognitiveOverloadScenes: number;
+}
 
 export type ImpulseNativeLayoutId =
   | "chambers"
@@ -50,10 +58,17 @@ export type ImpulseCriticMode =
 export interface ImpulsePerformanceSummary {
   agentSpec?: string;
   directorSpec?: string;
+  repairSpec?: string;
+  intakeBudget?: ImpulseIntakeBudget | string;
+  concurrency?: number | null;
   ttsProvider?: string;
   sceneCount?: number;
   totalWallSec: number;
   timeToFirstPlayableSec: number | null;
+  overlapSavedSec?: number;
+  stage4aParallelWorkers?: number | null;
+  stage4aRepairRounds?: number;
+  intakeSummary?: ImpulseIntakeTelemetry | null;
   modelTier: string;
   billingMode: "subscription-cli" | "api" | "local-free" | "hybrid";
   stages: Record<string, { sec: number; [k: string]: unknown }>;
@@ -127,6 +142,7 @@ export interface TopicSpec {
   sourceLabel?: string;
   sceneCount?: number;
   vibe?: ImpulseVibeId;
+  intakeBudget?: ImpulseIntakeBudget;
   preferredThemeId?: ImpulseThemeId;
   preferredLayouts?: ImpulseLayoutId[];
   assets?: Record<string, string>;
@@ -139,9 +155,12 @@ export interface BuildImpulseOptions {
   inputDir?: string;
   agent?: string;
   directorAgent?: string;
+  repairAgent?: string | null;
   directorMode?: "writers-room" | "single-pass";
   concurrency?: number;
+  qaConcurrency?: number;
   vibe?: ImpulseVibeId;
+  intakeBudget?: ImpulseIntakeBudget;
   theme?: ImpulseThemeId;
   defaultViewport?: "auto" | ImpulseViewportId;
   critic?: ImpulseCriticMode;
@@ -183,6 +202,10 @@ export interface ImpulseManifestScene {
   pacing: { earlyPct: number; midPct: number; latePct: number };
   repairs: number;
   missingFacts: string[];
+  maxActiveWords?: number | null;
+  maxActiveLabels?: number | null;
+  avgActiveWords?: number | null;
+  cognitiveOverload?: boolean;
   critic?: SceneCriticReport | null;
 }
 
@@ -195,8 +218,13 @@ export interface ImpulseManifest {
   title: string;
   agentSpec: string;
   directorSpec: string;
+  repairAgent?: string;
   directorMode?: "writers-room" | "single-pass";
   vibe: ImpulseVibeId;
+  intakeBudget?: ImpulseIntakeBudget;
+  stage4aParallelWorkers?: number;
+  stage4aRepairRounds?: number;
+  intakeTelemetry?: ImpulseIntakeTelemetry;
   casualGaugeSpec: Record<string, unknown> | null;
   narrativeArcId: string | null;
   hookStrategy: string;
@@ -220,6 +248,7 @@ export interface ImpulseManifest {
     runtimeErrors?: number;
     pacingIssues?: number;
     lowVisualScore?: number;
+    cognitiveOverloadScenes?: number;
     criticFailures?: number;
     pauseLeaks: number;
     pauseChecks: number;
@@ -248,10 +277,12 @@ export interface BatchTopicItem {
   inputDir?: string;
   agent?: string;
   directorAgent?: string;
+  repairAgent?: string | null;
   directorMode?: "writers-room" | "single-pass";
   sceneConcurrency?: number;
   theme?: ImpulseThemeId;
   vibe?: ImpulseVibeId;
+  intakeBudget?: ImpulseIntakeBudget;
   critic?: ImpulseCriticMode;
   ttsProvider?: ImpulseTtsProvider;
   ttsFn?: BuildImpulseOptions["ttsFn"];
@@ -328,7 +359,17 @@ export interface ExportVideoOptions {
   crf?: number;
   maxDurationSec?: number | null;
   includeSubtitles?: boolean;
+  includeSfx?: boolean;
   onProgress?: (info: { doneFrames: number; totalFrames: number; pct: number }) => void;
+}
+
+export type ExportImpulseVideoOptions = ExportVideoOptions;
+
+export interface ExportImpulseVideoResult {
+  ok?: boolean;
+  includeSfx?: boolean;
+  sfxCueCount?: number;
+  [k: string]: unknown;
 }
 
 export interface ExportDeckOptions {
@@ -404,6 +445,28 @@ export interface ParsedReportDocument {
 }
 
 export const IMPULSE_VERSION: string;
+export const INTAKE_BUDGETS: Readonly<{
+  strict: Readonly<{
+    maxActiveWords: number;
+    maxActiveLabels: number;
+    maxMustShowPerScene: number;
+    maxTotalMustShow: number;
+    targetWordsMin: number;
+    targetWordsMax: number;
+    tailHoldSec: number;
+  }>;
+  balanced: Readonly<{
+    maxActiveWords: number;
+    maxActiveLabels: number;
+    maxMustShowPerScene: number;
+    maxTotalMustShow: number;
+    targetWordsMin: number;
+    targetWordsMax: number;
+    tailHoldSec: number;
+  }>;
+  off: null;
+}>;
+export function normalizeIntakeBudget(raw?: string | boolean | null): ImpulseIntakeBudget;
 export const VIDEO_EXPORT_PRESETS: Record<
   ImpulseViewportId,
   { width: number; height: number; logicalW: number; logicalH: number }
@@ -421,7 +484,7 @@ export function buildImpulseBatch(
   items: Array<string | BatchTopicItem>,
   opts?: BuildImpulseBatchOptions
 ): Promise<ImpulseBatchResult>;
-export function exportImpulseVideo(opts: ExportVideoOptions): Promise<Record<string, unknown>>;
+export function exportImpulseVideo(opts: ExportImpulseVideoOptions): Promise<ExportImpulseVideoResult>;
 export function resolveBuildAssets(
   buildDir: string,
   opts?: { manifest?: ImpulseManifest | Record<string, unknown> | null; cache?: Record<string, unknown> | null }

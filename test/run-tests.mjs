@@ -11,6 +11,13 @@ import {
   NATIVE_FORMAT_IDS,
   MOTION_KIT_BROWSER_SOURCE,
   computeSceneBeatStarts,
+  IMPULSE_SFX_NAMES,
+  SFX_WORLD_PROFILES,
+  resolveSfxProfile,
+  synthesizeSfxSamples,
+  synthesizeSfxWavBuffer,
+  buildDeterministicSfxCues,
+  renderSfxTrackWav,
 } from "../src/motion-kit.mjs";
 import {
   IMPULSE_THEMES,
@@ -29,6 +36,7 @@ import {
 import {
   normTok,
   computeAudioCacheKey,
+  splitSceneIntoPhraseChunks,
   parseFfmpegSilences,
   buildSentenceLockedSubtitles,
   auditSubtitlePauseGaps,
@@ -37,11 +45,13 @@ import {
 } from "../src/audio-align.mjs";
 import { compilePharosEmbedBundle, compileStandalonePlayerHtml } from "../src/player-compiler.mjs";
 import { detectChromeBinary, getChromeSandboxArgs, checkMustShowCoverage, createChromeAuditPool, countDomIssues } from "../src/chrome-gate.mjs";
-import { normalizeAgentSpec, parseAgentSpec, callImpulseModel } from "../src/adapters.mjs";
+import { normalizeAgentSpec, parseAgentSpec, callImpulseModel, resolveRepairAgentSpec } from "../src/adapters.mjs";
 import {
   NARRATIVE_ARCS,
   IMPULSE_VIBES,
   normalizeVibe,
+  INTAKE_BUDGETS,
+  normalizeIntakeBudget,
   auditScriptAntiSlop,
   auditVisualCraft,
   enforceThemeToneCongruence,
@@ -1072,6 +1082,8 @@ await test("Zero-Dependency PPTX/PDF Deck Export & Deterministic Chrome-to-FFmpe
     const mp4Out = path.join(tmpDir, "video.mp4");
     const mp4Res = await exportImpulseVideo({ buildDir, outPath: mp4Out, format: "mp4", viewport: "all", resolution: "1080p", fps: 10, workers: 1, maxDurationSec: 0.6 });
     assert.equal(mp4Res.ok, true);
+    assert.equal(mp4Res.includeSfx, true, "MP4 export should enable procedural SFX mixing by default");
+    assert.ok(mp4Res.sfxCueCount >= 1, `Expected deterministic SFX cues in MP4 export, got ${mp4Res.sfxCueCount}`);
     assert.equal(mp4Res.outputs.length, 2, "Expected both 16:9 and 9:16 1080p MP4 outputs");
     for (const [idx, expected] of [[0, [1920, 1080]], [1, [1080, 1920]]]) {
       const o = mp4Res.outputs[idx];
@@ -1103,6 +1115,255 @@ await test("Zero-Dependency PPTX/PDF Deck Export & Deterministic Chrome-to-FFmpe
     assert.ok(!/transition:\s*all\b/i.test(styleBody), "slides.html CSS must avoid transition: all");
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 21. v1.1 Cognitive Intake Overhaul: Concept Triage, Calm Clause Captions, 6-Key Film Critic & Live Chrome Focus Dimming
+await test("v1.1 Cognitive Intake Overhaul enforces concept triage, calm captions, focusLayer dimming & overload detection", async () => {
+  assert.equal(normalizeIntakeBudget("strict"), "strict");
+  assert.equal(normalizeIntakeBudget("off"), "off");
+  assert.equal(normalizeIntakeBudget("unknown"), "balanced");
+  assert.equal(INTAKE_BUDGETS.balanced.maxActiveWords, 28);
+  assert.equal(INTAKE_BUDGETS.strict.maxActiveWords, 20);
+  assert.equal(INTAKE_BUDGETS.off, null);
+
+  // Concept triage audit catches fact-stuffed scripts under strict/balanced and relaxes under off
+  const bloatedPlan = {
+    narrativeArcId: "paradox_reveal",
+    scenes: [
+      {
+        id: "s1",
+        narration: "Forty-two megawatts drop into twelve racks while seven cooling loops push ninety-nine percent efficiency through dual manifolds.",
+        mustShowExact: ["42 MW", "12 racks", "7 loops", "99%", "2 manifolds"],
+        visualDetails: ["Rack cutaway", "Manifold valve"],
+      },
+      {
+        id: "s2",
+        narration: "Sixteen sensors log thirty-two readings every four seconds across eight redundant optical paths.",
+        mustShowExact: ["16 sensors", "32/s", "4s", "8 paths"],
+        visualDetails: ["Optical path trace", "Sensor bus"],
+      },
+      {
+        id: "s3",
+        narration: "Cut latency from eighty milliseconds to twelve milliseconds by stripping six middle layers.",
+        mustShowExact: ["80 ms", "12 ms", "6 layers", "6.6x"],
+        visualDetails: ["Latency bar diff", "Stripped stack"],
+      },
+    ],
+  };
+  const strictAudit = auditScriptAntiSlop(bloatedPlan, { title: "Data Center Cooling", facts: ["42 MW", "12 ms"] }, { vibe: "editorial", intakeBudget: "strict" });
+  const offAudit = auditScriptAntiSlop(bloatedPlan, { title: "Data Center Cooling", facts: ["42 MW", "12 ms"] }, { vibe: "editorial", intakeBudget: "off" });
+  assert.equal(strictAudit.stats.intakeBudget, "strict");
+  assert.equal(strictAudit.stats.maxSceneMustShow, 5);
+  assert.ok(strictAudit.issues.some((x) => /mustShowExact|triage|anchors/i.test(x)), `Expected strict triage issue, got: ${JSON.stringify(strictAudit.issues)}`);
+  assert.ok(offAudit.issues.length < strictAudit.issues.length, "intakeBudget=off should disable concept triage cap issues");
+
+  // Calm natural-clause subtitle chunking (maxWords=8, safe orphan merge, acoustic silence hard-break, 0 leaks)
+  const timedWords = [
+    { word: "Waves", start: 0.05, end: 0.35 },
+    { word: "cancel", start: 0.38, end: 0.72 },
+    { word: "wrong", start: 0.75, end: 1.02 },
+    { word: "answers", start: 1.05, end: 1.42 },
+    { word: "before", start: 1.45, end: 1.78 },
+    { word: "you", start: 1.80, end: 1.98 },
+    { word: "measure", start: 2.00, end: 2.40 },
+    { word: "them.", start: 2.42, end: 2.75 },
+    // 0.45s acoustic silence (>= 0.24s) MUST force a clean chunk break
+    { word: "Only", start: 3.20, end: 3.52 },
+    { word: "coherent", start: 3.55, end: 4.02 },
+    { word: "peaks", start: 4.05, end: 4.40 },
+    { word: "survive.", start: 4.43, end: 4.88 },
+  ];
+  const calmChunks = splitSceneIntoPhraseChunks(timedWords);
+  assert.equal(calmChunks.length, 2, `Expected 2 calm clause chunks separated by acoustic silence, got ${calmChunks.length}`);
+  assert.equal(calmChunks[0].words.length, 8, "First clause should hold 8 words cleanly without splintering");
+  assert.equal(calmChunks[1].words.length, 4, "Second clause should stay after the silence gap");
+  const pauseAudit = auditSubtitlePauseGaps(calmChunks);
+  assert.equal(pauseAudit.leakCount, 0, "Calm phrase chunker must produce zero acoustic silence leaks");
+
+  // Film Critic v1.1 6-key intakeClarity + legacy 5-key backward compatibility
+  const legacyCritic = parseFilmCriticJson(JSON.stringify({
+    scores: { hookAndHierarchy: 8, detailDepth: 8, antiSlopCraft: 9, showDontTell: 8, mobileNativeCraft: 8 },
+    pass: true, aiSlopFlags: [], detailGaps: [], revisionNotes: "",
+  }));
+  assert.equal(legacyCritic.pass, true);
+  assert.equal(legacyCritic.scores.intakeClarity, undefined);
+  assert.equal(legacyCritic.avgScore, 8.2);
+
+  const v11Critic = parseFilmCriticJson(JSON.stringify({
+    scores: { hookAndHierarchy: 8, detailDepth: 8, antiSlopCraft: 9, showDontTell: 8, mobileNativeCraft: 8, intakeClarity: 5 },
+    cognitiveOverload: true,
+    overloadedRegions: ["center diagram"],
+    pass: true, aiSlopFlags: [], detailGaps: [], revisionNotes: "Dim earlier beats.",
+  }));
+  assert.equal(v11Critic.scores.intakeClarity, 5);
+  assert.equal(v11Critic.cognitiveOverload, true);
+  assert.equal(v11Critic.pass, false, "cognitiveOverload=true or intakeClarity < 7 must fail-closed");
+
+  // Live Headless Chrome QA check: api.focusLayer dimming keeps active words clean vs crowded overload flag
+  if (detectChromeBinary()) {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-v11-intake-"));
+    const pool = await createChromeAuditPool();
+    try {
+      const focusCode = `function mount_v11_focus(root, api) {
+        const st = api.createStage(root, { bg: "#faf8f4" });
+        const svg = st.svg;
+        const g0 = api.el("g", { id: "v11_b0" }); svg.appendChild(g0);
+        const g1 = api.el("g", { id: "v11_b1" }); svg.appendChild(g1);
+        const r0 = api.el("rect", { x: 80, y: 120, width: 340, height: 150, rx: 3, fill: "#ffffff", stroke: "#0f766e" });
+        const t0 = api.el("text", { x: 110, y: 200, "font-size": 24, fill: "#111827" }); t0.textContent = "Beat One Core Model";
+        g0.appendChild(r0); g0.appendChild(t0);
+        const r1 = api.el("rect", { x: 480, y: 120, width: 380, height: 150, rx: 3, fill: "#ffffff", stroke: "#d97706" });
+        const t1 = api.el("text", { x: 510, y: 200, "font-size": 24, fill: "#111827" }); t1.textContent = "Beat Two Proof Result";
+        g1.appendChild(r1); g1.appendChild(t1);
+        return {
+          update(S) {
+            api.focusLayer(g0, S, 0, { dimOpacity: 0.20 });
+            api.focusLayer(g1, S, 1, { dimOpacity: 0.20 });
+          },
+        };
+      }`;
+      const focusQa = await pool.auditScene({
+        fnName: "mount_v11_focus", sceneCode: focusCode, durationSec: 8, chunks: [], wordMap: {},
+        beatStarts: [0.2, 4.0], layoutId: "editorial-poster", mustShowExact: ["Beat Two Proof Result"],
+        qaDir: tmpDir, tag: "focus_clean", intakeBudget: "strict",
+      });
+      assert.equal(focusQa.err, null);
+      assert.ok(focusQa.maxActiveWords <= 8, `Expected focusLayer to dim Beat 0 below 0.45 so active words stay <= 8, got ${focusQa.maxActiveWords}`);
+      assert.equal(focusQa.cognitiveOverload, false, "Clean focusLayer scene must pass strict cognitive load gate");
+
+      const crowdedCode = `function mount_v11_crowd(root, api) {
+        const st = api.createStage(root, { bg: "#faf8f4" });
+        const svg = st.svg;
+        for (let row = 0; row < 12; row++) {
+          const t = api.el("text", { x: 60, y: 50 + row * 32, "font-size": 14, fill: "#111827" });
+          t.textContent = "Line " + row + " dense wall of text words";
+          svg.appendChild(t);
+        }
+        return { update() {} };
+      }`;
+      const crowdBalanced = await pool.auditScene({
+        fnName: "mount_v11_crowd", sceneCode: crowdedCode, durationSec: 6, chunks: [], wordMap: {},
+        beatStarts: [0.2], layoutId: "editorial-poster", qaDir: tmpDir, tag: "crowd_bal", intakeBudget: "balanced",
+      });
+      const crowdOff = await pool.auditScene({
+        fnName: "mount_v11_crowd", sceneCode: crowdedCode, durationSec: 6, chunks: [], wordMap: {},
+        beatStarts: [0.2], layoutId: "editorial-poster", qaDir: tmpDir, tag: "crowd_off", intakeBudget: "off",
+      });
+      assert.ok(crowdBalanced.maxActiveWords >= 60, `Expected crowded scene active words >= 60, got ${crowdBalanced.maxActiveWords}`);
+      assert.equal(crowdBalanced.cognitiveOverload, true, "Crowded scene must trigger cognitiveOverload under balanced");
+      assert.equal(crowdOff.cognitiveOverload, false, "Crowded scene must not trigger cognitiveOverload under off");
+    } finally {
+      await pool.close();
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+});
+
+// 22. v1.1 Procedural SFX (14 Instruments, Pure-JS WAV Mix, Calm Player CC Toggle & MP4 SFX Flag)
+await test("v1.1 14-instrument Procedural SFX, pure-JS WAV track synthesis, calm CC toggle & MP4 SFX mixing work cleanly", async () => {
+  assert.equal(IMPULSE_SFX_NAMES.length, 14, `Expected 14 SFX instruments, got ${IMPULSE_SFX_NAMES.length}`);
+  assert.ok(SFX_WORLD_PROFILES.editorial_paper && SFX_WORLD_PROFILES.telemetry_dark);
+  assert.equal(resolveSfxProfile("editorial_broadsheet").cut, "paper");
+  assert.equal(resolveSfxProfile("telemetry_noir").metric, "glitch");
+
+  for (const name of IMPULSE_SFX_NAMES) {
+    const a = synthesizeSfxSamples(name, { sampleRate: 22050, gain: 0.9 });
+    const b = synthesizeSfxSamples(name, { sampleRate: 22050, gain: 0.9 });
+    assert.ok(a instanceof Float32Array && a.length > 100, `Expected non-empty samples for ${name}`);
+    let peak = 0;
+    for (let i = 0; i < a.length; i++) {
+      assert.equal(a[i], b[i], `Samples for ${name} must be deterministic`);
+      const v = Math.abs(a[i]);
+      if (v > peak) peak = v;
+      assert.ok(v <= 1.0001, `Sample out of [-1, 1] for ${name}: ${a[i]}`);
+    }
+    assert.ok(peak > 0.02, `Instrument ${name} was unexpectedly silent (peak=${peak})`);
+    const wav = synthesizeSfxWavBuffer(name, { sampleRate: 22050 });
+    assert.equal(wav.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.equal(wav.subarray(8, 12).toString("ascii"), "WAVE");
+  }
+
+  const cues = buildDeterministicSfxCues({
+    timelineScenes: [
+      { id: "s1", s: 0, e: 5.0, beatStarts: [0.1, 2.2, 3.8] },
+      { id: "s2", s: 5.0, e: 10.0, beatStarts: [0.15, 2.5, 4.0] },
+    ],
+    themeId: "editorial_broadsheet",
+    vibe: "editorial",
+  });
+  assert.ok(cues.length >= 4, `Expected multiple deterministic SFX cues, got ${cues.length}`);
+  assert.ok(cues.some((c) => c.name === "paper" && Math.abs(c.timeSec - 5.0) < 0.02), "Expected paper cut SFX at scene 2 boundary");
+  assert.ok(cues.every((c) => !(c.reason === "beat" && Math.abs(c.timeSec - 5.0) < 0.35)), "Beat SFX must not double-fire within 0.35s of a cut");
+
+  const sr = 22050;
+  const dur = 2.0;
+  const trackWav = renderSfxTrackWav({ durationSec: dur, cues: [{ timeSec: 0.1, name: "paper", gain: 0.7 }, { timeSec: 1.0, name: "chime", gain: 0.6 }], sampleRate: sr });
+  assert.equal(trackWav.subarray(0, 4).toString("ascii"), "RIFF");
+  assert.equal(trackWav.length, 44 + Math.ceil(dur * sr) * 4, "Expected exact stereo 16-bit PCM WAV byte length");
+
+  // Player compiler: 1-click CC toggle, calm editorial captions (no scale(1.13)), world SFX profile & 100% CSP safety
+  const bundle = compilePharosEmbedBundle({
+    mountId: "v11cc",
+    title: "Calm CC & SFX Test",
+    themeId: "editorial_broadsheet",
+    vibe: "editorial",
+    audioSrc: "/api/files/test/content",
+    durationSec: 6.0,
+    timelineScenes: [{ id: "s1", layout: "editorial-poster", fnName: "mount_s1", shortLabel: "1 · Core", s: 0, e: 6.0, durationSec: 6.0, beatStarts: [0.1, 3.0] }],
+    mergedChunks: [{ scIdx: 0, s: 0.1, e: 2.8, dispEnd: 2.9, words: [["Calm", 0.1, 0.5], ["captions", 0.6, 1.2]] }],
+    wordMaps: [{}],
+    sceneCodes: ["function mount_s1(root, api){ const st = api.createStage(root); return { update(S){ api.sfxCue(S, 'chime', 3.0); } }; }"],
+    fnNames: ["mount_s1"],
+  });
+  assert.ok(!/https?:\/\//.test(bundle.script), "v1.1 player script must stay 100% CSP-safe");
+  assert.ok(bundle.markup.includes('aria-label="Toggle captions"'), "Player HTML must include 1-click CC toggle button");
+  assert.ok(typeof bundle.css === "string" && !bundle.css.includes("scale(1.13)"), "Editorial caption CSS must not bounce with scale(1.13)");
+  assert.ok(bundle.script.includes("playForWorld"), "Player runtime must wire world-matched procedural SFX");
+  new Function(bundle.script);
+});
+
+// 23. v1.1 Single-Video Latency Telemetry, Repair Agent Routing & CLI Flags
+await test("v1.1 Latency telemetry, repair-agent resolver & CLI flags parse and report cleanly", async () => {
+  const prevEnv = process.env.IMPULSE_REPAIR_AGENT;
+  try {
+    delete process.env.IMPULSE_REPAIR_AGENT;
+    assert.equal(resolveRepairAgentSpec(null, "claude:opus:low"), "claude:opus:low");
+    assert.equal(resolveRepairAgentSpec("claude:sonnet:low", "claude:opus:low"), "claude:sonnet:low");
+    process.env.IMPULSE_REPAIR_AGENT = "ollama:qwen2.5-coder:14b";
+    assert.equal(resolveRepairAgentSpec(null, "claude:opus:low"), "ollama:qwen2.5-coder:14b");
+    assert.equal(resolveRepairAgentSpec("claude:sonnet:low", "claude:opus:low"), "claude:sonnet:low");
+  } finally {
+    if (prevEnv === undefined) delete process.env.IMPULSE_REPAIR_AGENT;
+    else process.env.IMPULSE_REPAIR_AGENT = prevEnv;
+  }
+
+  const tracker = createPerfTracker({
+    agentSpec: "claude:opus:low",
+    directorSpec: "claude:opus:low",
+    repairSpec: "claude:sonnet:low",
+    intakeBudget: "balanced",
+    concurrency: 3,
+    ttsProvider: "kokoro",
+    sceneCount: 3,
+  });
+  tracker.recordOverlapSaved(48.5);
+  tracker.recordStage("stage4a_chrome_qa", 22.1, { parallelWorkers: 3, repairRounds: 1 });
+  tracker.recordIntakeSummary({ avgActiveWords: 16.4, maxActiveWords: 22, maxActiveLabels: 7, cognitiveOverloadScenes: 0 });
+  const summary = tracker.finalize({ totalWallSec: 185 });
+  assert.equal(summary.overlapSavedSec, 48.5);
+  assert.equal(summary.repairSpec, "claude:sonnet:low");
+  assert.equal(summary.intakeBudget, "balanced");
+  assert.equal(summary.concurrency, 3);
+  assert.equal(summary.stage4aParallelWorkers, 3);
+  assert.equal(summary.stage4aRepairRounds, 1);
+  assert.equal(summary.intakeSummary.maxActiveWords, 22);
+  assert.equal(summary.intakeSummary.cognitiveOverloadScenes, 0);
+
+  const helpRes = spawnSync("node", ["bin/impulse.mjs", "--help"], { encoding: "utf8" });
+  assert.equal(helpRes.status, 0);
+  for (const flag of ["--repair-agent", "--intake-budget", "--concurrency", "--no-sfx"]) {
+    assert.ok(helpRes.stdout.includes(flag), `CLI --help must document ${flag}`);
   }
 });
 

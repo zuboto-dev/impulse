@@ -5,11 +5,17 @@ import type {
   VisualIdentitySpec,
 } from "./index.js";
 
+export type FilmCriticScores = SceneCriticReport["scores"] & {
+  intakeClarity?: number;
+};
+
 export function parseFilmCriticJson(raw: string): {
   pass: boolean;
-  scores: SceneCriticReport["scores"];
+  scores: FilmCriticScores;
   avgScore: number;
   minScore: number;
+  cognitiveOverload: boolean;
+  overloadedRegions: string[];
   aiSlopFlags: string[];
   detailGaps: string[];
   revisionNotes: string;

@@ -14,4 +14,6 @@ export function resolveBuildAssets(
   opts?: { manifest?: ImpulseManifest | Record<string, unknown> | null; cache?: Record<string, unknown> | null }
 ): Promise<Record<string, string>>;
 export function buildVideoExportHarnessHtml(opts: Record<string, unknown>): string;
-export function exportImpulseVideo(opts: ExportVideoOptions): Promise<Record<string, unknown>>;
+export function exportImpulseVideo(
+  opts: ExportVideoOptions & { includeSfx?: boolean }
+): Promise<Record<string, unknown>>;

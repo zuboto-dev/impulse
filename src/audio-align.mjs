@@ -48,17 +48,27 @@ export function computeAudioCacheKey({
   voiceStyle = "",
   voiceTone = "",
   pauseAfterSec = null,
+  tailHoldSec = null,
   vibe = "",
   ttsModel = "",
   ttsBaseUrl = "",
 }) {
   const normProvider = String(ttsProvider ?? "openai").trim().toLowerCase();
   const payload = { v: "1.1", ttsProvider, voice, aligner, narration: String(narration || "").trim() };
-  if (voiceStyle || voiceTone || (pauseAfterSec !== null && pauseAfterSec !== undefined) || (vibe && vibe !== "editorial")) {
+  if (
+    voiceStyle ||
+    voiceTone ||
+    (pauseAfterSec !== null && pauseAfterSec !== undefined) ||
+    (tailHoldSec !== null && tailHoldSec !== undefined) ||
+    (vibe && vibe !== "editorial")
+  ) {
     payload.v = "1.3";
     payload.voiceStyle = voiceStyle || "documentary";
     payload.voiceTone = voiceTone || "";
-    payload.pauseAfterSec = pauseAfterSec !== null && pauseAfterSec !== undefined ? Number(Number(pauseAfterSec).toFixed(2)) : 0.45;
+    payload.pauseAfterSec = pauseAfterSec !== null && pauseAfterSec !== undefined ? Number(Number(pauseAfterSec).toFixed(2)) : 0.55;
+    if (tailHoldSec !== null && tailHoldSec !== undefined) {
+      payload.tailHoldSec = Number(Number(tailHoldSec).toFixed(2));
+    }
     if (vibe && vibe !== "editorial") payload.vibe = normalizeVibe(vibe);
   }
   if (normProvider === "kokoro" || normProvider === "openai-compat" || normProvider === "local-api") {
@@ -91,8 +101,246 @@ export function computeAudioCacheKey({
     .slice(0, 24);
 }
 
-export function splitSceneIntoPhraseChunks(text, { maxWords = 7 } = {}) {
-  const sentences = String(text || "")
+function normalizeChunkOptions(optsOrMaxWords = {}) {
+  const opts =
+    typeof optsOrMaxWords === "number"
+      ? { maxWords: optsOrMaxWords }
+      : (optsOrMaxWords && typeof optsOrMaxWords === "object" ? optsOrMaxWords : {});
+  const maxWords = Math.max(2, Math.min(14, Number(opts.maxWords) || 8));
+  const maxDurSec = Math.max(1.2, Number(opts.maxDurSec) || 3.6);
+  const minChunkWords = Math.max(1, Math.min(maxWords, Number(opts.minChunkWords) || 3));
+  const pauseGapSec = Math.max(0.12, Number(opts.pauseGapSec) || 0.24);
+  return { maxWords, maxDurSec, minChunkWords, pauseGapSec };
+}
+
+function splitSentenceWordsByClause(words, { maxWords = 8, minChunkWords = 3 } = {}) {
+  if (!Array.isArray(words) || words.length === 0) return [];
+  if (words.length <= maxWords) return [words];
+  // Absorb a 1-word trailing orphan rather than fracturing into choppy 4-word pills
+  if (words.length === maxWords + 1 && minChunkWords >= 2) return [words];
+
+  // Prefer natural clause punctuation (comma, semicolon, colon, em-dash) near ideal split point
+  let bestPunctIdx = -1;
+  let bestPunctDist = Infinity;
+  const ideal = words.length <= maxWords * 2 ? words.length / 2 : maxWords;
+  const maxCut = Math.min(words.length - minChunkWords, maxWords + 1);
+  for (let i = minChunkWords; i <= maxCut; i++) {
+    const tok = typeof words[i - 1] === "string" ? words[i - 1] : String(words[i - 1]?.w || "");
+    if (/[,;:—–]$/.test(tok)) {
+      const dist = Math.abs(i - ideal);
+      if (dist < bestPunctDist) {
+        bestPunctDist = dist;
+        bestPunctIdx = i;
+      }
+    }
+  }
+  if (bestPunctIdx > 0) {
+    return [
+      words.slice(0, bestPunctIdx),
+      ...splitSentenceWordsByClause(words.slice(bestPunctIdx), { maxWords, minChunkWords }),
+    ];
+  }
+
+  let nChunks = Math.ceil(words.length / maxWords);
+  const trailingRem = words.length % maxWords;
+  if (
+    nChunks > 1 &&
+    trailingRem > 0 &&
+    trailingRem < minChunkWords &&
+    Math.ceil(words.length / (nChunks - 1)) <= maxWords + 1
+  ) {
+    nChunks -= 1;
+  }
+  const base = Math.floor(words.length / nChunks);
+  const extra = words.length % nChunks;
+  const out = [];
+  let pos = 0;
+  for (let c = 0; c < nChunks; c++) {
+    const len = base + (c < extra ? 1 : 0);
+    out.push(words.slice(pos, pos + len));
+    pos += len;
+  }
+  return out;
+}
+
+function hasAcousticSilenceBetween(tEnd, tStart, silences = []) {
+  if (!Array.isArray(silences) || !silences.length) return false;
+  for (const sil of silences) {
+    if (sil.e - sil.s >= 0.20 && sil.s >= tEnd - 0.03 && sil.e <= tStart + 0.03) return true;
+  }
+  return false;
+}
+
+function splitChunkByDuration(slice, { maxDurSec = 3.6, minChunkWords = 3 } = {}) {
+  if (!slice.length) return [];
+  const dur = slice[slice.length - 1].e - slice[0].s;
+  if (dur <= maxDurSec || slice.length < Math.max(4, minChunkWords * 2)) return [slice];
+
+  const midTime = slice[0].s + dur / 2;
+  let bestIdx = -1;
+  let bestScore = Infinity;
+  for (let i = minChunkWords; i <= slice.length - minChunkWords; i++) {
+    const prev = slice[i - 1];
+    const next = slice[i];
+    const gap = Math.max(0, next.s - prev.e);
+    const punctBonus = /[,;:—–]$/.test(String(prev.w || "")) ? -0.65 : 0;
+    const gapBonus = -Math.min(0.4, gap * 2.5);
+    const timeDist = Math.abs(prev.e - midTime) / Math.max(0.5, dur);
+    const score = timeDist + punctBonus + gapBonus;
+    if (score < bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx <= 0) return [slice];
+  return [
+    ...splitChunkByDuration(slice.slice(0, bestIdx), { maxDurSec, minChunkWords }),
+    ...splitChunkByDuration(slice.slice(bestIdx), { maxDurSec, minChunkWords }),
+  ];
+}
+
+function refineTimedSentenceChunks(alignedWords, silences = [], opts = {}) {
+  const { maxWords = 8, maxDurSec = 3.6, minChunkWords = 3, pauseGapSec = 0.24 } = opts;
+  if (!alignedWords || !alignedWords.length) return [];
+
+  // 1. Hard-break on acoustic pauses >= pauseGapSec or detected silences (NEVER bridge across silences!)
+  const segments = [];
+  let curSeg = [alignedWords[0]];
+  for (let i = 1; i < alignedWords.length; i++) {
+    const prev = alignedWords[i - 1];
+    const curr = alignedWords[i];
+    const gap = curr.s - prev.e;
+    if (gap >= pauseGapSec || hasAcousticSilenceBetween(prev.e, curr.s, silences)) {
+      segments.push(curSeg);
+      curSeg = [curr];
+    } else {
+      curSeg.push(curr);
+    }
+  }
+  if (curSeg.length) segments.push(curSeg);
+
+  // 2. Clause-aware word cap + calm duration cap inside each continuous speech segment
+  let chunks = [];
+  for (const seg of segments) {
+    const wordSplits = splitSentenceWordsByClause(seg, { maxWords, minChunkWords });
+    for (const ws of wordSplits) {
+      chunks.push(...splitChunkByDuration(ws, { maxDurSec, minChunkWords }));
+    }
+  }
+
+  // 3. Merge tiny 1-2 word orphan chunks ONLY when acoustic gap < 0.20s, combined words <= maxWords + 2, and combined duration <= maxDurSec + 0.6
+  const maxMergedWords = maxWords + 2;
+  const maxMergedDur = maxDurSec + 0.6;
+  let merged = true;
+  while (merged && chunks.length > 1) {
+    merged = false;
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      if (c.length >= minChunkWords) continue;
+
+      const canPrev = i > 0 ? (() => {
+        const p = chunks[i - 1];
+        const gap = c[0].s - p[p.length - 1].e;
+        const combWords = p.length + c.length;
+        const combDur = c[c.length - 1].e - p[0].s;
+        return (
+          gap < 0.20 &&
+          !hasAcousticSilenceBetween(p[p.length - 1].e, c[0].s, silences) &&
+          combWords <= maxMergedWords &&
+          combDur <= maxMergedDur
+        );
+      })() : false;
+
+      const canNext = i < chunks.length - 1 ? (() => {
+        const n = chunks[i + 1];
+        const gap = n[0].s - c[c.length - 1].e;
+        const combWords = c.length + n.length;
+        const combDur = n[n.length - 1].e - c[0].s;
+        return (
+          gap < 0.20 &&
+          !hasAcousticSilenceBetween(c[c.length - 1].e, n[0].s, silences) &&
+          combWords <= maxMergedWords &&
+          combDur <= maxMergedDur
+        );
+      })() : false;
+
+      if (!canPrev && !canNext) continue;
+      let mergeLeft = canPrev;
+      if (canPrev && canNext) {
+        const gapPrev = c[0].s - chunks[i - 1][chunks[i - 1].length - 1].e;
+        const gapNext = chunks[i + 1][0].s - c[c.length - 1].e;
+        mergeLeft = gapPrev <= gapNext;
+      }
+      if (mergeLeft) {
+        chunks[i - 1] = [...chunks[i - 1], ...c];
+        chunks.splice(i, 1);
+      } else {
+        chunks[i] = [...c, ...chunks[i + 1]];
+        chunks.splice(i + 1, 1);
+      }
+      merged = true;
+      break;
+    }
+  }
+
+  return chunks;
+}
+
+export function splitSceneIntoPhraseChunks(textOrWords, optsOrMaxWords = {}) {
+  const opts = normalizeChunkOptions(optsOrMaxWords);
+
+  // Support array of timed word objects ({ w, s, e }) or array of word strings
+  if (Array.isArray(textOrWords)) {
+    if (textOrWords.length === 0) return [];
+    const first = textOrWords[0];
+    if (typeof first === "string") {
+      return splitSceneIntoPhraseChunks(textOrWords.join(" "), opts);
+    }
+    const normalized = textOrWords
+      .map((item) => {
+        if (Array.isArray(item)) return { w: String(item[0] || ""), s: Number(item[1]), e: Number(item[2]) };
+        return {
+          w: String(item?.w ?? item?.word ?? item?.text ?? ""),
+          s: Number(item?.s ?? item?.start ?? 0),
+          e: Number(item?.e ?? item?.end ?? 0),
+          sent: item?.sent,
+        };
+      })
+      .filter((x) => x.w);
+
+    const sentences = [];
+    let curSent = [];
+    for (let i = 0; i < normalized.length; i++) {
+      const tok = normalized[i];
+      const prev = curSent.length ? curSent[curSent.length - 1] : null;
+      if (prev && tok.sent !== undefined && prev.sent !== undefined && tok.sent !== prev.sent) {
+        sentences.push(curSent);
+        curSent = [];
+      }
+      curSent.push(tok);
+      if (/[.!?。！？]["'”’)\]]*$/.test(tok.w)) {
+        sentences.push(curSent);
+        curSent = [];
+      }
+    }
+    if (curSent.length) sentences.push(curSent);
+
+    const out = [];
+    for (let si = 0; si < sentences.length; si++) {
+      const refined = refineTimedSentenceChunks(sentences[si], [], opts);
+      for (const slice of refined) {
+        out.push({
+          sentenceIdx: si,
+          s: Number(slice[0].s.toFixed(3)),
+          e: Number(slice[slice.length - 1].e.toFixed(3)),
+          words: slice.map(({ w, s, e }) => ({ w, s: Number(s.toFixed(3)), e: Number(e.toFixed(3)) })),
+        });
+      }
+    }
+    return out;
+  }
+
+  const sentences = String(textOrWords || "")
     .replace(/\s+/g, " ")
     .trim()
     .split(/(?<=[.!?。！？])\s+|\s+—\s+/)
@@ -100,22 +348,11 @@ export function splitSceneIntoPhraseChunks(text, { maxWords = 7 } = {}) {
     .filter(Boolean);
 
   const chunks = [];
-  const targetSize = Math.max(2, Math.min(7, Number(maxWords) || 7));
   for (let si = 0; si < sentences.length; si++) {
     const words = sentences[si].split(/\s+/).filter(Boolean);
-    if (words.length <= targetSize) {
-      chunks.push({ sentenceIdx: si, words });
-    } else {
-      const denom = Math.max(2, targetSize - 1);
-      const nChunks = Math.ceil(words.length / denom);
-      const base = Math.floor(words.length / nChunks);
-      const extra = words.length % nChunks;
-      let pos = 0;
-      for (let c = 0; c < nChunks; c++) {
-        const len = base + (c < extra ? 1 : 0);
-        chunks.push({ sentenceIdx: si, words: words.slice(pos, pos + len) });
-        pos += len;
-      }
+    const splits = splitSentenceWordsByClause(words, opts);
+    for (const sp of splits) {
+      chunks.push({ sentenceIdx: si, words: sp });
     }
   }
   return chunks;
@@ -155,7 +392,12 @@ export function clampWordsToAcousticSilences(words, silences) {
   }
 }
 
-export function buildSentenceLockedSubtitles(scenesMeta, rawWords, silences = [], { maxWords = 7 } = {}) {
+export function buildSentenceLockedSubtitles(scenesMeta, rawWords, silences = [], optsOrMaxWords = {}) {
+  const chunkOpts = normalizeChunkOptions(optsOrMaxWords);
+  const rawTailHold =
+    optsOrMaxWords && typeof optsOrMaxWords === "object" && optsOrMaxWords.tailHoldSec !== undefined && optsOrMaxWords.tailHoldSec !== null
+      ? (Number(optsOrMaxWords.tailHoldSec) <= 0 ? null : Math.max(0.4, Number.isFinite(Number(optsOrMaxWords.tailHoldSec)) ? Number(optsOrMaxWords.tailHoldSec) : 1.1))
+      : null;
   const clampedRaw = (rawWords || []).map((w) => ({ ...w }));
   clampWordsToAcousticSilences(clampedRaw, silences);
 
@@ -165,13 +407,27 @@ export function buildSentenceLockedSubtitles(scenesMeta, rawWords, silences = []
   for (let scIdx = 0; scIdx < scenesMeta.length; scIdx++) {
     const sc = scenesMeta[scIdx];
     const pWords = clampedRaw.filter((w) => w.s >= sc.s - 0.12 && w.s <= sc.e + 0.08);
-    const phraseDefs = splitSceneIntoPhraseChunks(sc.narration, { maxWords });
-    const flatScript = phraseDefs.flatMap((c) => c.words);
+    const sentences = String(sc.narration || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .split(/(?<=[.!?。！？])\s+|\s+—\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sentenceWordLists = sentences.map((s) => s.split(/\s+/).filter(Boolean)).filter((ws) => ws.length > 0);
+    const flatScript = sentenceWordLists.flat();
 
     const aligned = [];
     let pCursor = 0;
     const speechStart = pWords.length ? pWords[0].s : sc.s + 0.16;
-    const speechEnd = pWords.length ? pWords[pWords.length - 1].e : Math.max(sc.s + 0.5, sc.e - 0.52);
+    const trailingSil = (silences || []).find((sil) => sil.e >= sc.e - 0.16 && sil.s > sc.s + 0.35 && sil.s < sc.e - 0.25);
+    const fallbackTailReserve = rawTailHold !== null
+      ? Math.min(Math.max(0.4, (sc.e - sc.s) * 0.45), rawTailHold)
+      : 0.52;
+    const speechEnd = pWords.length
+      ? pWords[pWords.length - 1].e
+      : trailingSil
+        ? trailingSil.s
+        : Math.max(sc.s + 0.5, sc.e - fallbackTailReserve);
 
     for (let i = 0; i < flatScript.length; i++) {
       const target = normTok(flatScript[i]);
@@ -227,17 +483,22 @@ export function buildSentenceLockedSubtitles(scenesMeta, rawWords, silences = []
     }
     sceneWordMaps.push(scWordsCompact);
 
-    for (const def of phraseDefs) {
-      const slice = aligned.slice(offset, offset + def.words.length);
-      offset += def.words.length;
-      if (!slice.length) continue;
-      allChunks.push({
-        sc: scIdx,
-        sent: def.sentenceIdx,
-        s: Number(slice[0].s.toFixed(3)),
-        e: Number(slice[slice.length - 1].e.toFixed(3)),
-        words: slice.map((x) => [x.w, Number(x.s.toFixed(3)), Number(x.e.toFixed(3))]),
-      });
+    for (let si = 0; si < sentenceWordLists.length; si++) {
+      const sentLen = sentenceWordLists[si].length;
+      const sentSlice = aligned.slice(offset, offset + sentLen);
+      offset += sentLen;
+      if (!sentSlice.length) continue;
+      const refinedSlices = refineTimedSentenceChunks(sentSlice, silences, chunkOpts);
+      for (const slice of refinedSlices) {
+        if (!slice.length) continue;
+        allChunks.push({
+          sc: scIdx,
+          sent: si,
+          s: Number(slice[0].s.toFixed(3)),
+          e: Number(slice[slice.length - 1].e.toFixed(3)),
+          words: slice.map((x) => [x.w, Number(x.s.toFixed(3)), Number(x.e.toFixed(3))]),
+        });
+      }
     }
   }
 
@@ -245,8 +506,15 @@ export function buildSentenceLockedSubtitles(scenesMeta, rawWords, silences = []
     const cur = allChunks[i];
     const next = allChunks[i + 1];
     const isSentenceBreak = !next || next.sc !== cur.sc || next.sent !== cur.sent;
-    const maxEnd = next ? next.s - (isSentenceBreak ? 0.06 : 0.02) : cur.e + 0.25;
-    cur.dispEnd = Number(Math.max(cur.e, Math.min(cur.e + (isSentenceBreak ? 0.12 : 0.08), maxEnd)).toFixed(3));
+    const gapToNext = next ? next.s - cur.e : 999;
+    const isPause = gapToNext >= 0.24;
+    const maxEnd = next
+      ? next.s - (isSentenceBreak || isPause ? 0.06 : 0.02)
+      : cur.e + 0.25;
+    const hold = isPause
+      ? Math.min(0.10, Math.max(0, gapToNext * 0.35))
+      : (isSentenceBreak ? 0.12 : 0.08);
+    cur.dispEnd = Number(Math.max(cur.e, Math.min(cur.e + hold, maxEnd)).toFixed(3));
   }
 
   return { chunks: allChunks, sceneWordMaps };
@@ -476,8 +744,8 @@ function alignBatchSerialized(wavPaths) {
   return run;
 }
 
-function normalizeAudioFiles(rawAudioPath, wav44k, wav16k, mp3Path, { pauseAfterSec = 0.45 } = {}) {
-  const padDur = Math.max(0.16, Math.min(0.9, Number(pauseAfterSec) || 0.45)).toFixed(2);
+function normalizeAudioFiles(rawAudioPath, wav44k, wav16k, mp3Path, { pauseAfterSec = 0.55 } = {}) {
+  const padDur = Math.max(0.16, Math.min(2.5, Number(pauseAfterSec) || 0.55)).toFixed(2);
   execFileSync("ffmpeg", [
     "-y", "-loglevel", "error", "-i", rawAudioPath,
     "-af", `highpass=f=75,equalizer=f=2800:t=q:w=1.2:g=1.8,acompressor=threshold=-20dB:ratio=2.4:attack=10:release=120,adelay=160|160,apad=pad_dur=${padDur}`,
@@ -502,6 +770,27 @@ function normalizeAudioFiles(rawAudioPath, wav44k, wav16k, mp3Path, { pauseAfter
   return { durationSec: Number(durationSec.toFixed(3)), silences };
 }
 
+function appendSilentTailPad(wav44k, mp3Path, extraPadSec) {
+  const padStr = Math.max(0.05, Number(extraPadSec) || 0.4).toFixed(3);
+  const paddedWav = wav44k.replace(/\.wav$/i, ".tailpad.wav");
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error", "-i", wav44k,
+    "-af", `apad=pad_dur=${padStr}`,
+    "-ar", "44100", "-ac", "2", paddedWav,
+  ]);
+  fsSync.renameSync(paddedWav, wav44k);
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error", "-i", wav44k,
+    "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "libmp3lame", "-b:a", "128k", mp3Path,
+  ]);
+  const durationSec = Number(
+    execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", wav44k], {
+      encoding: "utf8",
+    }).trim()
+  );
+  return Number(durationSec.toFixed(3));
+}
+
 /**
  * Parallel TTS + SHA-256 disk cache + single batched Parakeet-MLX alignment across all scenes.
  */
@@ -519,7 +808,18 @@ export async function synthesizeAndAlignScenes({
   ttsFn = null,
   cacheDir = DEFAULT_CACHE_DIR,
   noCache = false,
+  tailHoldSec = 1.1,
 }) {
+  const rawTail = tailHoldSec !== undefined && tailHoldSec !== null && Number.isFinite(Number(tailHoldSec))
+    ? Number(tailHoldSec)
+    : 1.1;
+  const resolvedTailHoldSec = rawTail <= 0 ? 0 : Math.max(0.4, rawTail);
+  const minTailHoldSec =
+    resolvedTailHoldSec <= 0
+      ? 0
+      : resolvedTailHoldSec >= 1.0
+        ? Math.max(0.85, resolvedTailHoldSec - 0.15)
+        : Math.max(0.35, resolvedTailHoldSec - 0.10);
   const needsProviderValidation =
     typeof ttsFn !== "function" &&
     (!Array.isArray(scenes) || scenes.length === 0 || scenes.some((sc) => !sc?.audioFile));
@@ -551,7 +851,8 @@ export async function synthesizeAndAlignScenes({
       const mp3Path = path.join(workDir, `${sceneKey}.mp3`);
       const pauseAfterSec = scene.pauseAfterSec !== undefined
         ? Number(scene.pauseAfterSec)
-        : (idx === scenes.length - 1 ? 0.55 : vSpec.defaultPauseSec);
+        : (idx === scenes.length - 1 ? Math.max(0.55, vSpec.defaultPauseSec) : vSpec.defaultPauseSec);
+      const effectivePadSec = Math.max(pauseAfterSec, resolvedTailHoldSec);
 
       const cacheKey =
         !noCache && !scene.audioFile && typeof ttsFn !== "function"
@@ -563,6 +864,7 @@ export async function synthesizeAndAlignScenes({
               voiceStyle: effectiveVoiceStyle,
               voiceTone: scene.voiceTone || "",
               pauseAfterSec,
+              tailHoldSec: resolvedTailHoldSec,
               vibe: vSpec.id,
               ttsModel,
               ttsBaseUrl,
@@ -590,7 +892,7 @@ export async function synthesizeAndAlignScenes({
       }
 
       await synthesizeRawAudio({ scene, outPath: rawAudio, voice, voiceStyle: effectiveVoiceStyle, ttsProvider: validatedTtsProvider, ttsModel, ttsBaseUrl, ttsFn });
-      const { durationSec, silences } = normalizeAudioFiles(rawAudio, wav44k, wav16k, mp3Path, { pauseAfterSec });
+      const { durationSec, silences } = normalizeAudioFiles(rawAudio, wav44k, wav16k, mp3Path, { pauseAfterSec: effectivePadSec });
       return {
         scene, sceneKey, wav44k, wav16k, mp3Path,
         durationSec, silences,
@@ -615,11 +917,14 @@ export async function synthesizeAndAlignScenes({
     }
   }
 
-  // Step 3: Build sentence-locked subtitles + populate cache
+  // Step 3: Enforce visual settle tail hold + build sentence-locked subtitles + populate cache
   const results = [];
   for (const p of prepared) {
     let words = p.words || [];
     let alignerUsed = p.alignerUsed;
+    let durationSec = p.durationSec;
+    const silences = Array.isArray(p.silences) ? p.silences.map((s) => ({ ...s })) : [];
+
     if (!p.cacheHit) {
       if (batchAlignerOk && Array.isArray(batchMap[p.wav16k])) {
         words = batchMap[p.wav16k];
@@ -628,27 +933,45 @@ export async function synthesizeAndAlignScenes({
         words = [];
         alignerUsed = "acoustic-proportional";
       }
-      if (p.cacheMetaPath) {
-        try {
-          await fs.copyFile(p.wav44k, p.cacheWavPath);
-          await fs.copyFile(p.mp3Path, p.cacheMp3Path);
-          await fs.writeFile(
-            p.cacheMetaPath,
-            JSON.stringify({ durationSec: p.durationSec, silences: p.silences, words, alignerUsed }, null, 2)
-          );
-        } catch {}
+    }
+
+    // Visual settle tail hold guarantee: ensure clean silent hold at scene tail after last spoken word
+    const lastWordEnd = words.length > 0 ? words[words.length - 1].e : null;
+    if (minTailHoldSec > 0 && lastWordEnd !== null && durationSec - lastWordEnd < minTailHoldSec) {
+      const extraPad = Number((resolvedTailHoldSec - Math.max(0, durationSec - lastWordEnd)).toFixed(3));
+      if (extraPad > 0.04) {
+        const prevDur = durationSec;
+        durationSec = appendSilentTailPad(p.wav44k, p.mp3Path, extraPad);
+        const tailSilStart = Number(Math.max(lastWordEnd + 0.04, prevDur - 0.02).toFixed(3));
+        if (durationSec - tailSilStart >= 0.22) {
+          silences.push({ s: tailSilStart, e: durationSec });
+        }
       }
     }
 
-    const localScene = [{ ...p.scene, i: 0, s: 0, e: p.durationSec }];
-    const { chunks, sceneWordMaps } = buildSentenceLockedSubtitles(localScene, words, p.silences, { maxWords: vSpec.captionMaxWords });
+    if (!p.cacheHit && p.cacheMetaPath) {
+      try {
+        await fs.copyFile(p.wav44k, p.cacheWavPath);
+        await fs.copyFile(p.mp3Path, p.cacheMp3Path);
+        await fs.writeFile(
+          p.cacheMetaPath,
+          JSON.stringify({ durationSec, silences, words, alignerUsed }, null, 2)
+        );
+      } catch {}
+    }
+
+    const localScene = [{ ...p.scene, i: 0, s: 0, e: durationSec }];
+    const { chunks, sceneWordMaps } = buildSentenceLockedSubtitles(localScene, words, silences, {
+      maxWords: vSpec.captionMaxWords,
+      tailHoldSec: resolvedTailHoldSec,
+    });
     const subAudit = auditSubtitlePauseGaps(chunks);
 
     results.push({
       sceneKey: p.sceneKey,
       mp3Path: p.mp3Path,
       wav44k: p.wav44k,
-      durationSec: p.durationSec,
+      durationSec,
       chunks,
       wordMap: sceneWordMaps[0] || {},
       pauseChecks: subAudit.pauseCount,
@@ -665,6 +988,9 @@ export async function synthesizeAndAlignScene(opts) {
     scenes: [{ ...opts.scene, id: opts.sceneKey || opts.scene?.id || "s1" }],
     workDir: opts.workDir,
     voice: opts.voice,
+    voiceStyle: opts.voiceStyle,
+    vibe: opts.vibe,
+    themeId: opts.themeId,
     aligner: opts.aligner,
     ttsProvider: opts.ttsProvider,
     ttsModel: opts.ttsModel,
@@ -672,6 +998,7 @@ export async function synthesizeAndAlignScene(opts) {
     ttsFn: opts.ttsFn,
     cacheDir: opts.cacheDir,
     noCache: opts.noCache,
+    tailHoldSec: opts.tailHoldSec,
   });
   return res;
 }

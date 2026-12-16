@@ -1,14 +1,26 @@
 import type { ImpulseTtsProvider } from "./index.js";
 
+export interface PhraseChunkOptions {
+  maxWords?: number;
+  maxDurSec?: number;
+  minChunkWords?: number;
+  pauseGapSec?: number;
+}
+
 export const SUPPORTED_TTS_PROVIDERS: readonly ImpulseTtsProvider[];
 
 export function validateTtsProvider(ttsProvider?: string): ImpulseTtsProvider;
 export function normTok(w: string): string;
 export function computeAudioCacheKey(opts: Record<string, unknown>): string;
 export function splitSceneIntoPhraseChunks(
-  text: string,
-  opts?: { maxWords?: number }
-): Array<{ sentenceIdx: number; words: string[] }>;
+  textOrWords: string | string[] | Array<{ w: string; s: number; e: number; sent?: number }>,
+  optsOrMaxWords?: number | PhraseChunkOptions
+): Array<{
+  sentenceIdx: number;
+  s?: number;
+  e?: number;
+  words: string[] | Array<{ w: string; s: number; e: number }>;
+}>;
 export function parseFfmpegSilences(
   ffmpegStderr: string
 ): Array<{ s: number; e: number }>;
@@ -20,7 +32,7 @@ export function buildSentenceLockedSubtitles(
   scenesMeta: Array<Record<string, unknown>>,
   rawWords: Array<Record<string, unknown>>,
   silences?: Array<{ s: number; e: number }>,
-  opts?: { maxWords?: number }
+  optsOrMaxWords?: number | (PhraseChunkOptions & { tailHoldSec?: number })
 ): { chunks: Array<Record<string, unknown>>; sceneWordMaps: Array<Record<string, number>> };
 export function auditSubtitlePauseGaps(
   chunks: Array<Record<string, unknown>>
@@ -29,10 +41,10 @@ export function alignBatchWithParakeet(
   wavPaths: string[]
 ): Promise<Record<string, Array<{ w: string; s: number; e: number }>>>;
 export function synthesizeAndAlignScenes(
-  opts: Record<string, unknown>
+  opts: Record<string, unknown> & { tailHoldSec?: number }
 ): Promise<Array<Record<string, unknown>>>;
 export function synthesizeAndAlignScene(
-  opts: Record<string, unknown>
+  opts: Record<string, unknown> & { tailHoldSec?: number }
 ): Promise<Record<string, unknown>>;
 export function stitchMasterNarration(
   scenesAudio: Array<Record<string, unknown>>,
