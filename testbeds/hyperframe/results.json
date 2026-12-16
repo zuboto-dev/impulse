@@ -1,0 +1,282 @@
+{
+  "testbed": "hyperframe-authoring-export",
+  "generatedAt": "2026-12-16T21:40:27.850Z",
+  "nodeVersion": "v26.10.0",
+  "chromeBinary": "system-chrome",
+  "nodeMockParity": {
+    "passed": true,
+    "sampleCount": 2
+  },
+  "footprintComparison": {
+    "impulse": {
+      "license": "Apache-2.0",
+      "version": "1.0.0",
+      "runtimeNpmDependencies": 0,
+      "devNpmDependencies": 0,
+      "optionalNpmDependencies": 0,
+      "tarballBytes": 289372,
+      "tarballKB": 282.6,
+      "unpackedKB": 1055.9,
+      "packageFiles": 46,
+      "declarativeRuntimeBytes": 1983,
+      "declarativeRuntimeKB": 1.94,
+      "bridgeModuleBytes": 34069,
+      "browserEngine": "System Chrome via native Node 22+ WebSocket CDP (0 MB npm install)"
+    },
+    "hyperframesUpstream": {
+      "repo": "heygen-com/hyperframes",
+      "license": "Apache-2.0 (CLI/framework); proprietary Studio desktop/cloud",
+      "runtimeNpmDependencies": 18,
+      "notableDependencies": [
+        "puppeteer-core",
+        "@puppeteer/browsers",
+        "hono",
+        "@hono/node-server",
+        "esbuild",
+        "fontkit",
+        "css-tree",
+        "postcss",
+        "acorn",
+        "adm-zip",
+        "undici",
+        "gsap (browser runtime)"
+      ],
+      "animationRuntimeMinifiedKB": 70,
+      "browserEngine": "Managed Chromium via puppeteer-core + @puppeteer/browsers (~150-300 MB download)"
+    },
+    "deltas": {
+      "dependencyReduction": "0 vs 18 runtime npm packages (-100%)",
+      "animationRuntimeSizeRatio": "36.1x smaller than GSAP (~1.94 KB vs ~70 KB)",
+      "zeroCoreDepsPreserved": true
+    }
+  },
+  "multiRatioResponsiveness": {
+    "impulseSingleSource": {
+      "supportedAspectRatios": [
+        "16:9 Desktop (960x540)",
+        "4:3 Tablet (768x576)",
+        "9:16 Mobile (540x960)"
+      ],
+      "authoringFilesRequired": 1,
+      "declarativeReflowVerified": true,
+      "quantumBridgeReflowVerified": true
+    },
+    "hyperframesFixedCanvas": {
+      "model": "Fixed-pixel HTML composition per aspect ratio (or letterbox/crop scaling)",
+      "authoringFilesForThreeRatios": 3,
+      "notes": "HTML/CSS compositions with fixed stage pixels do not automatically reflow geometric SVG diagrams across 16:9, 4:3, and 9:16 without separate responsive scene layouts."
+    }
+  },
+  "parameterizedBatchBenchmark": {
+    "variantCount": 50,
+    "templateVariableCount": 10,
+    "templateVariables": [
+      "cohort",
+      "headline",
+      "kicker",
+      "metric.after",
+      "metric.before",
+      "metric.savings",
+      "metric.speedup",
+      "region",
+      "service.name",
+      "verdict"
+    ],
+    "totalMs": 1.367,
+    "avgMsPerVariant": 0.0273,
+    "variantsPerSec": 36586,
+    "avgOutputBytes": 12906,
+    "llmCalls": 0,
+    "estimatedCostUsd": 0,
+    "strictFailFastVerified": true,
+    "strictMissingSampleCount": 9,
+    "htmlEscapingVerified": true,
+    "unresolvedTokens": 0,
+    "externalUrlHits": 0
+  },
+  "liveDeclarativeChromeProof": {
+    "proofImagePath": "testbeds/hyperframe/declarative_proof.jpg",
+    "proofBytes": 155731,
+    "consoleErrors": 0,
+    "runtimeExceptions": 0,
+    "deterministicForwardBackwardParity": true,
+    "determinismByTimestamp": {
+      "0.5": true,
+      "2.5": true,
+      "4.5": true
+    },
+    "svgBaseTransformPreserved": true,
+    "midWipeClipPathAt2_10s": "inset(0px 19.85% 0px 0px)",
+    "motionPct": {
+      "t0_5_to_2_5": {
+        "meanDiffPct": 1.16,
+        "changedAreaPct": 6.4
+      },
+      "t2_5_to_4_5": {
+        "meanDiffPct": 0.91,
+        "changedAreaPct": 9.3
+      }
+    },
+    "snapshots": {
+      "0.5s": {
+        "visibleCount": 4,
+        "cardLegacy": "active",
+        "tagLegacyAlert": "active",
+        "cardEdge": "before",
+        "verdictBanner": "before"
+      },
+      "2.5s": {
+        "visibleCount": 6,
+        "cardLegacy": "dimmed (op=0.28)",
+        "tagLegacyAlert": "exited (op=0)",
+        "cardEdge": "active",
+        "verdictBanner": "before"
+      },
+      "4.5s": {
+        "visibleCount": 8,
+        "cardLegacy": "dimmed (op=0.28)",
+        "cardEdge": "active",
+        "svgPeakMarker": "active (translate(728, 56))",
+        "verdictBanner": "active"
+      }
+    },
+    "responsiveReflow": {
+      "desktop": {
+        "viewport": "desktop",
+        "width": 960,
+        "height": 540,
+        "gridColumns": 2,
+        "horizontalOverflowPx": 0
+      },
+      "tablet": {
+        "viewport": "tablet",
+        "width": 768,
+        "height": 576,
+        "gridColumns": 2,
+        "horizontalOverflowPx": 0
+      },
+      "mobile": {
+        "viewport": "mobile",
+        "width": 540,
+        "height": 960,
+        "gridColumns": 1,
+        "horizontalOverflowPx": 0
+      }
+    }
+  },
+  "quantumHyperframeBridgeProof": {
+    "outputHtmlPath": "testbeds/hyperframe/quantum_hyperframe.html",
+    "proofImagePath": "testbeds/hyperframe/quantum_hyperframe_proof.jpg",
+    "exportMs": 2.16,
+    "htmlBytes": 195843,
+    "htmlKB": 191.3,
+    "durationSec": 68.16,
+    "sceneCount": 4,
+    "beatCount": 12,
+    "externalUrlCount": 0,
+    "cspSafe": true,
+    "consoleErrors": 0,
+    "runtimeExceptions": 0,
+    "avgSeekMs": 60.03,
+    "backwardSeekDeterministic": true,
+    "seekStates": [
+      {
+        "t": 4,
+        "sceneId": "s1",
+        "layout": "editorial-poster",
+        "svgNodes": 59,
+        "canvases": 0,
+        "err": null
+      },
+      {
+        "t": 22,
+        "sceneId": "s2",
+        "layout": "canvas-sim",
+        "svgNodes": 139,
+        "canvases": 1,
+        "err": null
+      },
+      {
+        "t": 40,
+        "sceneId": "s3",
+        "layout": "depth-cutaway",
+        "svgNodes": 62,
+        "canvases": 0,
+        "err": null
+      },
+      {
+        "t": 60,
+        "sceneId": "s4",
+        "layout": "before-after",
+        "svgNodes": 108,
+        "canvases": 0,
+        "err": null
+      }
+    ],
+    "multiRatioReflow": {
+      "desktop": {
+        "viewport": "desktop",
+        "shellW": 960,
+        "shellH": 540,
+        "svgNodes": 139,
+        "canvases": 1,
+        "err": null
+      },
+      "tablet": {
+        "viewport": "tablet",
+        "shellW": 768,
+        "shellH": 576,
+        "svgNodes": 143,
+        "canvases": 1,
+        "err": null
+      },
+      "mobile": {
+        "viewport": "mobile",
+        "shellW": 540,
+        "shellH": 960,
+        "svgNodes": 173,
+        "canvases": 1,
+        "err": null
+      }
+    }
+  },
+  "adoptionMatrix": [
+    {
+      "capability": "Zero-Dep Declarative HTML+SVG Timing Runtime (`data-start`, `data-duration`, `data-enter`, `data-exit`)",
+      "verdict": "ADOPT (Clean-Room)",
+      "impulseV12Action": "Merge the 1.94 KB zero-dep runtime into src/motion-kit.mjs as api.applyDeclarativeTimings() for .imp-html overlays and simple cards, preserving Impulse's 0-dep & base-transform invariants.",
+      "rationale": "Gives authors and agents HyperFrames-style declarative ergonomics for hybrid HTML beats at 1.94 KB vs. ~70 KB GSAP, with bit-for-bit forward/backward seek determinism."
+    },
+    {
+      "capability": "Parameterized Data-Template Compiler (`--batch data.json --strict-variables`)",
+      "verdict": "ADOPT (High ROI)",
+      "impulseV12Action": "Add `impulse render --template ... --batch data.json --strict-variables` powered by zero-dep HTML-escaped `{{var}}` substitution.",
+      "rationale": "Empirically rendered 50 validated compositions in 1.367 ms (36,586 variants/sec) with 0 LLM calls and $0 incremental cost."
+    },
+    {
+      "capability": "Hyperframe-Compatible Seek Bridge Export (`window.__impulseSeek(t)` + `data-start` / `data-duration` sections)",
+      "verdict": "ADOPT (Opt-In Exporter)",
+      "impulseV12Action": "Offer `impulse export --format hyperframe` as a lightweight zero-dep single-file bridge alongside MP4/WebM/GIF/PPTX/PDF.",
+      "rationale": "Exported real 4-scene Quantum v1.1 build (191.3 KB, 0 external URLs, 0 errors across all 4 scenes & 3 viewports) in 2.16 ms."
+    },
+    {
+      "capability": "GSAP Animation Runtime",
+      "verdict": "SKIP",
+      "impulseV12Action": "Do NOT add GSAP to Impulse core.",
+      "rationale": "Adds ~70 KB browser runtime + licensing/dependency footprint while Impulse's stateless `S.beat()` + 1.94 KB declarative evaluator already guarantees continuous 60fps deterministic scrubbing."
+    },
+    {
+      "capability": "Puppeteer / Managed Chromium / 18-Package CLI Stack (`puppeteer-core`, `hono`, `esbuild`, `postcss`, etc.)",
+      "verdict": "SKIP",
+      "impulseV12Action": "Keep Impulse's native Node 22+ WebSocket CDP driver and 0 runtime npm dependencies.",
+      "rationale": "Avoids 18 production packages and 150-300 MB browser download overhead while keeping Impulse's 282.6 KB tarball instant to install and audit."
+    },
+    {
+      "capability": "Fixed-Canvas Single-Ratio Composition Model",
+      "verdict": "SKIP",
+      "impulseV12Action": "Keep Impulse's single-source native 16:9 / 4:3 / 9:16 responsive layouts as default.",
+      "rationale": "Single-source multi-ratio reflow adapts seamlessly from 960x540 -> 768x576 -> 540x960 with 0 overflow and 0 duplicate authoring."
+    }
+  ],
+  "overallRecommendation": "DO NOT adopt HyperFrames as a dependency (18 prod npm deps + GSAP + Puppeteer violates Impulse's 0-dep & multi-ratio strengths). DO adopt its 3 highest-leverage UX patterns clean-room in Impulse v1.2: (1) the 1.94 KB zero-dep declarative timing runtime (`data-start`/`data-duration`/`data-enter`/`data-exit`), (2) `--batch --strict-variables` parameterized variant rendering (0 LLM calls per variant), and (3) opt-in `impulse export --format hyperframe` seek-bridge interop."
+}

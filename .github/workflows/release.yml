@@ -1,0 +1,221 @@
+name: Release & Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-publish
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Tests, Preflight & Dry-Run Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      package_name: ${{ steps.meta.outputs.package_name }}
+      package_version: ${{ steps.meta.outputs.package_version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Validate package.json version and Git tag match
+        id: meta
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const name = String(pkg.name || "").trim();
+            const ver = String(pkg.version || "").trim();
+            if (!name || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(ver)) {
+              console.error(`ERROR: Invalid package.json name/version: ${name}@${ver}`);
+              process.exit(1);
+            }
+            const expectedTag = `v${ver}`;
+            const eventName = process.env.GITHUB_EVENT_NAME || "";
+            const refType = process.env.GITHUB_REF_TYPE || "";
+            const refName = process.env.GITHUB_REF_NAME || "";
+            if (eventName === "push" && refType === "tag") {
+              if (refName !== expectedTag) {
+                console.error(
+                  `ERROR: Git tag "${refName}" does not strictly match package.json version "${ver}" (expected "${expectedTag}").`
+                );
+                process.exit(1);
+              }
+              console.log(`Tag check passed: ${refName} strictly matches ${name}@${ver}`);
+            } else {
+              console.log(`Manual dispatch (always dry-run) on ref "${refName}": verified ${name}@${ver}`);
+            }
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `package_name=${name}\npackage_version=${ver}\nrelease_tag=${expectedTag}\n`
+            );
+          '
+
+      - name: Install FFmpeg, Poppler, fonts, unzip, and verify Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg poppler-utils unzip fonts-liberation fonts-dejavu-core
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_BIN" ] && [ -x /usr/bin/google-chrome ]; then
+            CHROME_BIN="/usr/bin/google-chrome"
+          fi
+          if [ -z "$CHROME_BIN" ] || ! "$CHROME_BIN" --version >/dev/null 2>&1; then
+            echo "ERROR: No working Google Chrome or native Chromium binary found on runner." >&2
+            exit 1
+          fi
+          echo "IMPULSE_CHROME_BIN=$CHROME_BIN" >> "$GITHUB_ENV"
+          "$CHROME_BIN" --version
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          pdftotext -v 2>&1 | head -n 1
+
+      - name: Check local toolchain (impulse doctor)
+        run: node bin/impulse.mjs doctor
+
+      - name: Run full test suite (Unit + 3-Viewport Chrome QA + MP4/PPTX/PDF/Slides)
+        env:
+          IMPULSE_CHROME_NO_SANDBOX: "1"
+        run: npm test
+
+      - name: Verify clean npm tarball (pack:check)
+        run: npm run pack:check
+
+      - name: Run automated zero-leak release preflight (release:check)
+        run: npm run release:check
+
+      - name: Dry-run npm publish check (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+          npm publish --dry-run --access public --registry https://registry.npmjs.org
+
+  publish:
+    name: Publish to npm (OIDC Trusted Publishing)
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: |
+          CURRENT_NPM="$(npm --version)"
+          echo "Current npm CLI version: ${CURRENT_NPM}"
+          if ! node --input-type=module -e '
+            const [maj, min, pat] = process.argv[1].split("-")[0].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            process.exit(ok ? 0 : 1);
+          ' "$CURRENT_NPM"; then
+            echo "Upgrading npm CLI to npm@11 (>= 11.5.1 required for OIDC Trusted Publishing)..."
+            npm install -g "npm@^11.5.1"
+          fi
+          FINAL_NPM="$(npm --version)"
+          echo "Verified npm CLI version: ${FINAL_NPM}"
+          node --input-type=module -e '
+            const [maj, min, pat] = process.argv[1].split("-")[0].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) {
+              console.error(`ERROR: npm ${process.argv[1]} does not satisfy required >= 11.5.1.`);
+              process.exit(1);
+            }
+          ' "$FINAL_NPM"
+
+      - name: Publish via OIDC Trusted Publishing with Sigstore Provenance
+        env:
+          PACKAGE_NAME: ${{ needs.verify.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+        run: |
+          unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+          if npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "${PACKAGE_NAME}@${PACKAGE_VERSION} is already published on npm — skipping duplicate publish."
+            exit 0
+          fi
+          if [[ "$PACKAGE_VERSION" == *-* ]]; then
+            echo "Publishing prerelease ${PACKAGE_NAME}@${PACKAGE_VERSION} under dist-tag 'next'..."
+            npm publish --registry https://registry.npmjs.org --provenance --access public --tag next
+          else
+            echo "Publishing ${PACKAGE_NAME}@${PACKAGE_VERSION} to npm via OIDC Trusted Publishing..."
+            npm publish --registry https://registry.npmjs.org --provenance --access public
+          fi
+
+      - name: Verify published package version is live on npm registry
+        env:
+          PACKAGE_NAME: ${{ needs.verify.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+        run: |
+          unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+          for attempt in 1 2 3 4 5 6; do
+            LIVE_VER="$(npm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version --registry https://registry.npmjs.org 2>/dev/null || true)"
+            if [ "$LIVE_VER" = "$PACKAGE_VERSION" ]; then
+              echo "Verified live on npm registry: ${PACKAGE_NAME}@${LIVE_VER}"
+              exit 0
+            fi
+            echo "Attempt ${attempt}/6: waiting for ${PACKAGE_NAME}@${PACKAGE_VERSION} to propagate on npm..."
+            sleep 5
+          done
+          echo "ERROR: ${PACKAGE_NAME}@${PACKAGE_VERSION} was not returned by 'npm view' after 30s." >&2
+          exit 1
+
+  github-release:
+    name: Create GitHub Release
+    needs: [verify, publish]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Create GitHub Release (idempotent)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release ${RELEASE_TAG} already exists — skipping creation (idempotent)."
+            exit 0
+          fi
+          if [[ "$PACKAGE_VERSION" == *-* ]]; then
+            gh release create "${RELEASE_TAG}" --verify-tag --prerelease --generate-notes
+          else
+            gh release create "${RELEASE_TAG}" --verify-tag --generate-notes
+          fi
