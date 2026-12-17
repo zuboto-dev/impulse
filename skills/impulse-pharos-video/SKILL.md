@@ -1,15 +1,15 @@
 ---
 name: impulse-pharos-video
-description: Generate, export (HTML5, 60fps Browser Slides, 16:9/9:16 MP4, WebM, GIF, PowerPoint .pptx, PDF), and embed responsive (Desktop 16:9 · Tablet 4:3 · Mobile 9:16) 60fps HTML5+SVG+Canvas+Media short-form explainer videos from topic specs or directly from Markdown/HTML/PDF reports using the zero-dependency Apache-2.0 Impulse v1.0 engine.
+description: Generate, export (HTML5, 60fps Browser Slides, 16:9/9:16 MP4, WebM, GIF, PowerPoint .pptx, PDF), and embed responsive (Desktop 16:9 · Tablet 4:3 · Mobile 9:16) 60fps HTML5+SVG+Canvas+Media short-form explainer videos from topic specs or directly from Markdown/HTML/PDF reports using the zero-dependency Apache-2.0 Impulse v1.1 engine.
 ---
 
-# Impulse v1.0 · Explainer Video, Multi-Format Export & Pharos Embed Skill
+# Impulse v1.1 · Explainer Video, Multi-Format Export & Pharos Embed Skill
 
 Use this skill whenever:
 1. You are publishing a substantive Pharos visual report (`>= 700` words, or `>= 4` sections and `>= 450` words) and want a concise, high-detail narrated walkthrough video embedded near the top so the owner grasps the real mechanisms and findings immediately.
 2. The owner asks you to explain any topic (molecular biology, accounting/MBA, real estate, crafts, music, software, or any Markdown/HTML/PDF report) as an engaging short-form animated video — or export it as an interactive **60fps Browser Slide Deck (`slides.html`)**, **16:9 / 9:16 MP4**, **WebM**, **GIF**, **PowerPoint (`.pptx`)** with speaker notes, or an **Executive `.pdf` deck**.
 
-## 1. Impulse v1.0 Capability Contract (Zero npm Dependencies, Apache-2.0)
+## 1. Impulse v1.1 Capability Contract (Zero npm Dependencies, Apache-2.0)
 
 - **Direct Report Ingestion (`--from md|html|pdf`):** Pass any Markdown file, Pharos HTML report, or PDF directly to `impulse ingest` or `impulse build --from` to extract quantitative KPIs, tables, domain/theme recommendations, and real local/base64/PDF images automatically.
 - **9 Cohesive Visual Worlds (`impulse themes`, `--theme`):**

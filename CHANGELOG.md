@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [1.1.0] - 2026-12-17
+
+Major quality, craft, audio, and build-speed release: native documentary endings, zero-allocation 60fps VFX & transitions, 18-instrument verb-synced Foley + phrased musical underscore, cognitive intake pacing, and 30–45% faster cold builds.
+
+### Added
+- **Four-Layer Native Video Endings & Single-Thesis Thread Lock (`--ending`, `src/story-craft.mjs`, `src/audio-align.mjs`, `src/motion-kit.mjs`):** Six researched ending archetypes (`bookend_mirror`, `systems_zoomout`, `practical_button`, `open_horizon`, `native_film_coda`, `ouroboros_loop`), split decelerated closing narration (`splitClosingNarration`), automatic final-scene un-ghosting in `api.focusLayer` (`S.endingResolve`), Chrome QA `finalFrameGhosted` gate, and mandatory `coreThesis` + `closingPayoff` Hook-to-Closer thread verification preventing competing double-endings or dangling afterthoughts. Zero modal web end-cards.
+- **Zero-Allocation 60fps VFX Primitives & Material Atmosphere Kit (`src/motion-kit.mjs`):** Five stateless VFX primitives (`api.vfxParticles` across `motes` / `spray` / `burst` / `trail` capped `<= 24`, `api.vfxRipple`, `api.vfxSweep` across `highlight` / `ink` / `scan`, `api.vfxAtmosphere` with cached world textures & vignette focus pull, and `api.vfxParallax` with CSSOM-safe live transform tracking) using a per-frame call-order cursor for zero DOM growth and `data-imp-vfx` Chrome QA isolation.
+- **5 World-Matched Cinematic Scene Transitions (`SCENE_TRANSITIONS`, `resolveSceneTransition`):** Theme-matched `ink-wipe`, `paper-slide`, `iris-push`, `curtain-split`, and `crossfade` transitions synced identically across browser playback and deterministic MP4/WebM/GIF export.
+- **18-Instrument Verb-Synced Micro-Foley & Phrased Musical Underscore (`--music`, `src/motion-kit.mjs`, `src/exporter-video.mjs`):** Four new tactile instruments (`brush`, `sparkle`, `click_soft`, `swell`), `VERB_SFX_MAP`-driven live & exported beat Foley (`playForVerb`, `resolveVerbSfx`), theme-keyed pre-climax swells, speech-ducked phrased melodic underscore in both Web Audio and pure-JS stereo WAV export, and 6 music-theory closing cadences (`authentic`, `plagal`, `deceptive`, `button`, `coda`, `turnaround`).
+- **Effortless Cognitive Intake & Progressive Spotlight (`--intake-budget`, `api.focusLayer`):** Balanced concept triage, calm 1-click CC captions, progressive beat spotlighting, and Chrome QA cognitive-overload detection (`maxActiveWords` / `maxActiveLabels`).
+- **Steady-State 60fps Render Probe & Faster Cold Builds (`src/chrome-gate.mjs`, `src/audio-align.mjs`, `src/engine.mjs`):** Single-process batched local Kokoro-MLX TTS (`ttsKokoroBatch`, `-52%` to `-63%` Stage 2 audio time), 4-way default Stage 3 authoring concurrency (`-39%` to `-47%` authoring time), `--repair-agent` fast repair routing, `--ending auto` lock fidelity, and steady-state `avgFrameMs` / `maxFrameMs` Chrome QA timing telemetry (`< 2 ms/frame` budget).
+
+---
+
 ## [1.0.0] - 2026-12-15
 
 Initial public **Apache-2.0** open-source release of **Impulse** (`impulse-video`), consolidating all internal R&D iterations into a zero-dependency multi-format explainer video and 60fps browser slide-deck engine.

@@ -8,7 +8,7 @@
  *   - `site/index.html` (self-contained HTML, <150 KB, zero external network requests/CDNs/fonts, light + dark)
  *   - `site/icon.svg` (standalone XML SVG app icon)
  *   - `site/demos/<slug>/slides.html` (60fps Interactive Browser Slide Deck via `exportImpulseSlides`, deduplicated relative assets)
- *   - `site/demos/<slug>/player.html` (freshly recompiled v1.0.0 Narrated Responsive Video Player with clean relative paths)
+ *   - `site/demos/<slug>/player.html` (freshly recompiled Narrated Responsive Video Player with clean relative paths)
  *   - `site/demos/<slug>/narration.mp3` (crisp mono 64 kbps transcoded narration)
  *   - `site/demos/<slug>/thumb_16x9.jpg` & `thumb_tab.jpg` (160x90 tab preview)
  *   - `site/demos/<slug>/assets/` (real photographs and alpha cutouts when present)
@@ -416,7 +416,7 @@ async function collectRelativeAssetMap(assetsDir) {
 
 /**
  * Freshly recompiles a standalone narrated `player.html` directly from a demo's verified
- * `scenes.cache.json` + `manifest.json`, guaranteeing clean v1.0.0 version footers,
+ * `scenes.cache.json` + `manifest.json`, guaranteeing clean version footers,
  * verified D/T/M QA counts from `manifest.json`, relative `./narration.mp3` + `./assets/...`
  * paths, and 100% CSP-safe `<script>` payloads.
  */
@@ -476,6 +476,13 @@ async function recompileDemoPlayerHtml({
       narration: stripUrlsForCsp(sc.narration || manSc.narration || ""),
       mustShowExact: (sc.mustShowExact || []).map((x) => stripUrlsForCsp(x)).filter(Boolean),
       beatStarts,
+      beatVerbs: Array.isArray(sc.beatVerbs)
+        ? sc.beatVerbs
+        : Array.isArray(manSc.beatVerbs)
+          ? manSc.beatVerbs
+          : Array.isArray(blueprint.scenes?.[i]?.beats)
+            ? blueprint.scenes[i].beats.map((b) => String(b?.motionVerb || ""))
+            : [],
       s: start,
       e: end,
       durationSec: Number(dur.toFixed(3)),
@@ -526,6 +533,8 @@ async function recompileDemoPlayerHtml({
     themeAccent: resolvedTone.accentPrimary || "#0f766e",
     themeAlert: resolvedTone.alertColor || "#fb5a6a",
     themeWin: resolvedTone.winColor || "#2dd4bf",
+    endingArchetype: manifest.endingArchetype || blueprint.endingArchetype || "systems_zoomout",
+    musicMode: manifest.musicMode ?? blueprint.musicMode ?? "subtle",
     vibe: activeVibe,
     defaultViewport: "auto",
     audioSrc: "./narration.mp3",

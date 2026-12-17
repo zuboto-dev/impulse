@@ -531,8 +531,9 @@ await test("Multi-agent spec parser handles public defaults, Claude/Codex/Gemini
 
   const verFlag = execFileSync(process.execPath, [path.resolve("bin/impulse.mjs"), "--version"], { encoding: "utf8" }).trim();
   const verShort = execFileSync(process.execPath, [path.resolve("bin/impulse.mjs"), "-v"], { encoding: "utf8" }).trim();
+  const pkgJson = JSON.parse(await fs.readFile(path.resolve("package.json"), "utf8"));
   assert.equal(verFlag, `impulse-video v${IMPULSE_VERSION}`);
-  assert.ok(verFlag.includes("1.0.0"), `Expected --version to output 1.0.0, got ${verFlag}`);
+  assert.equal(IMPULSE_VERSION, pkgJson.version, `IMPULSE_VERSION (${IMPULSE_VERSION}) must match package.json (${pkgJson.version})`);
   assert.equal(verShort, verFlag);
 });
 
@@ -1079,7 +1080,9 @@ await test("Zero-Dependency PPTX/PDF Deck Export & Deterministic Chrome-to-FFmpe
     assert.ok(coreXml.includes(`Impulse v${IMPULSE_VERSION}`), `Expected core.xml to stamp Impulse v${IMPULSE_VERSION}`);
     assert.equal(coreXml.includes("1.6"), false, "core.xml must not stamp stale 1.6 version");
     assert.ok(appXml.includes(`Impulse v${IMPULSE_VERSION} Deck Exporter`), `Expected app.xml Application to stamp Impulse v${IMPULSE_VERSION}`);
-    assert.ok(appXml.includes("<AppVersion>1.0000</AppVersion>"), `Expected app.xml AppVersion 1.0000, got: ${appXml}`);
+    const [vMaj = "1", vMin = "0", vPat = "0"] = String(IMPULSE_VERSION).split(".");
+    const expectedAppVer = `${vMaj}.${String(vMin).padStart(2, "0")}${String(vPat).padStart(2, "0")}`;
+    assert.ok(appXml.includes(`<AppVersion>${expectedAppVer}</AppVersion>`), `Expected app.xml AppVersion ${expectedAppVer}, got: ${appXml}`);
     assert.equal(appXml.includes("1.6"), false, "app.xml must not stamp stale 1.6 version");
 
     // 2. Executive PDF (.pdf) with omitted outPath (defaults to <buildDir>/exports/deck.pdf)

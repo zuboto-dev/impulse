@@ -1,6 +1,6 @@
 {
   "name": "impulse-video",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-dependency Apache-2.0 multi-format HTML5 + inline SVG + Canvas2D + real-photo/cutout short-form video and 60fps browser slide-deck engine with 9 cohesive visual worlds, 47 cross-domain vector symbols, deterministic Full HD 1080p MP4/WebM/GIF export, zero-dependency PowerPoint (.pptx) & PDF deck export, direct Markdown/HTML/PDF report ingestion, cover thumbnails, perf telemetry, and 3-viewport Hybrid Chrome QA.",
   "type": "module",
   "license": "Apache-2.0",

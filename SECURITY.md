@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `1.0.x` | Active support & security fixes |
+| `1.1.x` | Active support & security fixes |
+| `1.0.x` | Security fixes |
 | `< 1.0.0` | Pre-release / unsupported |
 
 ## Reporting a Vulnerability

@@ -325,7 +325,7 @@ Additional subpath exports include `impulse-video/themes`, `impulse-video/symbol
 
 - **Showcase Site & Docs:** The live 12-domain showcase and documentation site at [impulse.zuboto.com](https://impulse.zuboto.com) is hosted in its own dedicated static repository ([zuboto-dev/impulse-site](https://github.com/zuboto-dev/impulse-site)) and generated locally via `npm run site:build`.
 - **Contributing:** See [CONTRIBUTING.md](./CONTRIBUTING.md) for architectural invariants, local setup, and how to add new themes, formats, or symbols.
-- **Changelog:** See [CHANGELOG.md](./CHANGELOG.md) for the `v1.0.0` initial public release notes.
+- **Changelog:** See [CHANGELOG.md](./CHANGELOG.md) for the `v1.1.0` and `v1.0.0` release notes.
 - **Security:** See [SECURITY.md](./SECURITY.md) for vulnerability reporting and CSP/sandbox guidance.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
 - **License & Notices:** Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE). Both the published npm package (`impulse-video`) and all included example assets (`examples/domains/photos/`) are 100% Apache-2.0.

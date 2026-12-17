@@ -60,7 +60,7 @@ export { exportImpulsePptx, exportImpulsePdf, captureDeckSlides, buildMinimalZip
 export { exportImpulseSlides, compileSlidesDeckBundle, compileStandaloneSlidesHtml } from "./exporter-slides.mjs";
 export { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport, decodeHtmlEntities } from "./ingest.mjs";
 
-export const IMPULSE_VERSION = "1.0.0";
+export const IMPULSE_VERSION = "1.1.0";
 
 function renderSymbolInlineSvg(symbolId, { color = "#0f172a", accent = "#0f766e" } = {}) {
   const sym = IMPULSE_SYMBOLS[symbolId] || IMPULSE_SYMBOLS.sparkles;
