@@ -199,6 +199,8 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
 
     const activeBoxes = OPEN_PAN ? boxes.filter((t) => t.right > 2 && t.x < W - 2 && t.bottom > 2 && t.y < H - 2) : boxes;
     const brightBoxes = activeBoxes.filter((t) => (t.effOp ?? 1) >= 0.45);
+    const ghostedBoxes = activeBoxes.filter((t) => (t.effOp ?? 1) >= 0.08 && (t.effOp ?? 1) <= 0.42);
+    const ghostedRatio = activeBoxes.length > 0 ? +(ghostedBoxes.length / activeBoxes.length).toFixed(3) : 0;
     const activeTextCount = brightBoxes.length;
     const activeWordCount = brightBoxes.reduce((sum, t) => {
       const w = String(t.fullText || "").trim().split(/\\s+/).filter(Boolean).length;
@@ -301,6 +303,8 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       textCount: boxes.length,
       activeTextCount,
       activeWordCount,
+      ghostedTextCount: ghostedBoxes.length,
+      ghostedRatio,
       collisions,
       textShapeCollisions,
       borderCrossings,
@@ -326,7 +330,18 @@ function safeJsonForScript(obj) {
   return JSON.stringify(obj).replace(/<\/script/gi, "<\\/script");
 }
 
-function buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets = {} }) {
+function buildQaHarnessHtml({
+  fnName,
+  sceneCode,
+  durationSec,
+  chunks,
+  wordMap,
+  beatStarts,
+  assets = {},
+  isFinalScene = false,
+  endingArchetype = "systems_zoomout",
+  autoUnDim = true,
+}) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><style>
 body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;}
@@ -344,6 +359,9 @@ body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;
   const WMAP = ${safeJsonForScript(wordMap)};
   const BEAT_STARTS = ${safeJsonForScript(beatStarts || [0.16, durationSec * 0.35, durationSec * 0.68])};
   const ASSETS = ${safeJsonForScript(assets || {})};
+  const IS_FINAL_SCENE = ${Boolean(isFinalScene)};
+  const ENDING_ARCHETYPE = ${safeJsonForScript(String(endingArchetype || "systems_zoomout"))};
+  const AUTO_UN_DIM = ${autoUnDim !== false};
   const SVG_NS = document.getElementById("nsSeed").namespaceURI;
   function escH(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
   ${MOTION_KIT_BROWSER_SOURCE}
@@ -369,7 +387,10 @@ body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;
     shell.style.width = vp.w + "px";
     shell.style.height = vp.h + "px";
     const localT = DUR * frac;
-    const S = makeImpulseTimingState(api, { localT, dur: DUR, clock: 1.0 + localT, wordMap: WMAP, beatStarts: BEAT_STARTS, viewport: vp.id });
+    const S = makeImpulseTimingState(api, {
+      localT, dur: DUR, clock: 1.0 + localT, wordMap: WMAP, beatStarts: BEAT_STARTS, viewport: vp.id,
+      isFinalScene: IS_FINAL_SCENE, endingArchetype: ENDING_ARCHETYPE, autoUnDim: AUTO_UN_DIM,
+    });
     try { ctrl.update(S); } catch (e) { err = String(e.message || e); }
     const sub = getSub(localT);
     if (!sub) subBox.style.opacity = "0";
@@ -491,16 +512,19 @@ export async function createChromeAuditPool() {
     mustShowExact = [],
     assets = {},
     intakeBudget = "balanced",
+    isFinalScene = false,
+    endingArchetype = "systems_zoomout",
+    autoUnDim = true,
     qaDir,
     tag,
   }) {
     const htmlPath = path.join(qaDir, `${tag}.html`);
     await fs.writeFile(
       htmlPath,
-      buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets }),
+      buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets, isFinalScene, endingArchetype, autoUnDim }),
       "utf8"
     );
-    return auditHarnessFile({ htmlPath, chunks, layoutId, mustShowExact, intakeBudget, qaDir, tag });
+    return auditHarnessFile({ htmlPath, chunks, layoutId, mustShowExact, intakeBudget, isFinalScene, autoUnDim, qaDir, tag });
   }
 
   async function auditHarnessFile({
@@ -509,6 +533,8 @@ export async function createChromeAuditPool() {
     layoutId = "chambers",
     mustShowExact = [],
     intakeBudget = "balanced",
+    isFinalScene = false,
+    autoUnDim = true,
     qaDir,
     tag,
   }) {
@@ -542,6 +568,8 @@ export async function createChromeAuditPool() {
       let maxBrokenImages = 0;
       let maxActiveWords = 0;
       let maxActiveLabels = 0;
+      let finalFrameGhosted = false;
+      let finalFrameGhostedRatio = 0;
       const activeWordSamples = [];
 
       // 1. Desktop 16:9 across ALL 6 timestamps (captures + full hybrid DOM probe)
@@ -581,9 +609,18 @@ export async function createChromeAuditPool() {
         if (d.renderedText) renderedTexts.push(d.renderedText);
         const aw = Number(d.activeWordCount) || 0;
         const al = Number(d.activeTextCount) || 0;
-        activeWordSamples.push(aw);
-        if (aw > maxActiveWords) maxActiveWords = aw;
-        if (al > maxActiveLabels) maxActiveLabels = al;
+        const isFinalUnDimFrame = Boolean(isFinalScene && autoUnDim !== false && frac >= 0.85);
+        if (!isFinalUnDimFrame) {
+          activeWordSamples.push(aw);
+          if (aw > maxActiveWords) maxActiveWords = aw;
+          if (al > maxActiveLabels) maxActiveLabels = al;
+        }
+        if (frac === 0.96 && isFinalScene && autoUnDim !== false) {
+          finalFrameGhostedRatio = Number(d.ghostedRatio) || 0;
+          if ((d.textCount || 0) >= 4 && finalFrameGhostedRatio >= 0.45) {
+            finalFrameGhosted = true;
+          }
+        }
         if (countDomIssues(d) >= countDomIssues(domDesktop)) domDesktop = d;
 
         const cap = await send("Page.captureScreenshot", {
@@ -652,9 +689,12 @@ export async function createChromeAuditPool() {
         const d = mr.result.value;
         const aw = Number(d.activeWordCount) || 0;
         const al = Number(d.activeTextCount) || 0;
-        activeWordSamples.push(aw);
-        if (aw > maxActiveWords) maxActiveWords = aw;
-        if (al > maxActiveLabels) maxActiveLabels = al;
+        const isFinalUnDimMobFrame = Boolean(isFinalScene && autoUnDim !== false && frac >= 0.85);
+        if (!isFinalUnDimMobFrame) {
+          activeWordSamples.push(aw);
+          if (aw > maxActiveWords) maxActiveWords = aw;
+          if (al > maxActiveLabels) maxActiveLabels = al;
+        }
         if (countDomIssues(d) >= countDomIssues(domMobile)) domMobile = d;
         if (frac === 0.88) {
           const mobCap = await send("Page.captureScreenshot", {
@@ -689,6 +729,7 @@ export async function createChromeAuditPool() {
         err, exceptions, svgNodes: minNodes, visualScore: minVisualScore, brokenImages: maxBrokenImages,
         domDesktop, domTablet, domMobile, missingFacts,
         maxActiveWords, maxActiveLabels, avgActiveWords, cognitiveOverload, intakeBudget: normalizedIntakeBudget,
+        finalFrameGhosted, finalFrameGhostedRatio,
         deskImgs, threeColImgs: [deskImgs[1], deskImgs[3], deskImgs[5]],
         heroImg: deskImgs[4], mobileHeroImg,
         pacing: { earlyPct, midPct, latePct },

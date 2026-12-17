@@ -1,6 +1,40 @@
 import type { ImpulseThemeId, ImpulseVibeId, ImpulseVoiceStyle, TopicSpec } from "./index.js";
 
 export type IntakeBudgetId = "strict" | "balanced" | "off";
+export type EndingArchetypeId =
+  | "bookend_mirror"
+  | "systems_zoomout"
+  | "open_horizon"
+  | "practical_button"
+  | "native_film_coda"
+  | "ouroboros_loop";
+
+export interface EndingArchetypeSpec {
+  readonly id: EndingArchetypeId;
+  readonly name: string;
+  readonly cadence: "plagal" | "authentic" | "deceptive" | "button" | "coda" | "turnaround";
+  readonly breathSec: number;
+  readonly setupSpeed: number;
+  readonly pauseMidSec: number;
+  readonly buttonSpeed: number;
+  readonly tailHoldSec: number;
+  readonly autoUnDim: boolean;
+  readonly padStyle: "warm" | "clean" | "intimate" | "none";
+  readonly bestFor: string;
+  readonly promptGuide: string;
+  readonly slideEquivalent: string;
+}
+
+export const ENDING_ARCHETYPES: Readonly<Record<EndingArchetypeId, EndingArchetypeSpec>>;
+export const ENDING_ARCHETYPE_IDS: readonly EndingArchetypeId[];
+export function normalizeEndingArchetype(raw?: string | null): EndingArchetypeId | "auto";
+export function selectEndingArchetype(opts?: {
+  requestedEnding?: string | null;
+  narrativeArcId?: string;
+  domain?: string;
+  title?: string;
+  vibe?: string;
+}): EndingArchetypeSpec;
 
 export interface IntakeBudgetSpec {
   readonly maxActiveWords: number;
@@ -43,6 +77,7 @@ export function buildStoryArchitectPrompt(
     vibe?: ImpulseVibeId;
     themeId?: ImpulseThemeId | null;
     intakeBudget?: IntakeBudgetId | string;
+    endingArchetype?: EndingArchetypeId | "auto" | string;
   }
 ): string;
 export function buildCinematographerPrompt(
@@ -54,5 +89,6 @@ export function buildCinematographerPrompt(
     vibe?: ImpulseVibeId;
     themeId?: ImpulseThemeId | null;
     intakeBudget?: IntakeBudgetId | string;
+    endingArchetype?: EndingArchetypeId | "auto" | string;
   }
 ): string;

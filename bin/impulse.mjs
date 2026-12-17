@@ -25,6 +25,8 @@ import {
   exportImpulseSlides,
   ingestReportToTopicSpec,
   normalizeIntakeBudget,
+  normalizeEndingArchetype,
+  ENDING_ARCHETYPE_IDS,
   IMPULSE_VERSION,
 } from "../src/engine.mjs";
 
@@ -126,6 +128,8 @@ Export Options (impulse export):
   --max-sec <n>           Optional preview trim duration in seconds
   --no-subtitles          Disable burned-in kinetic captions on video export
   --no-sfx                Disable synthesized procedural SFX cues on video export (default: enabled)
+  --music <subtle|off>    Procedural background underscore bed on video export (default: subtle)
+  --no-music              Disable background underscore bed on video export (alias for --music off)
   --mode <scenes|beats>   Slide granularity for pptx/pdf decks (default: scenes)
   --no-notes              Omit speaker notes (pptx) or archival transcript footer (pdf)
   --no-cover              Omit Slide 1 / Page 1 cover thumbnail
@@ -160,7 +164,10 @@ Build Options:
   --director-mode <mode>  Directing pipeline: writers-room (default) | single-pass
   --vibe <vibe>           Retention & tone vibe: editorial (default) | punchy | doomscroll
   --intake-budget <mode>  Cognitive intake & pacing budget: strict | balanced (default) | off
-  --concurrency <n>       Parallel Stage 3 authoring & Stage 4A QA workers per video (default: 3)
+  --ending <archetype>    Native closing archetype: auto (default) | ${ENDING_ARCHETYPE_IDS.join(" | ")}
+  --music <subtle|off>    World-matched procedural background underscore: subtle (default) | off
+  --no-music              Disable background underscore (alias for --music off)
+  --concurrency <n>       Parallel Stage 3 authoring & Stage 4A QA workers per video (default: 4)
   --theme <id>            Lock a cohesive visual world (9 themes: 5 precision + 4 casual: pop_zine_brutalist | arcade_hud | sketch_doodle | editorial_collage; aliases: pop-zine, arcade, doodle, collage)
   --viewport <vp>         Initial player viewport: auto (default) | desktop | tablet | mobile
   --critic <mode>         Stage 4B Vision Critic: auto (local codex-cli/claude-cli, zero API keys) | self | off | codex-cli | claude-cli | openai-api | gemini-api
@@ -272,6 +279,8 @@ async function main() {
       repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
       vibe: argVal("--vibe", undefined),
       intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
+      ending: argVal("--ending") ? normalizeEndingArchetype(argVal("--ending")) : undefined,
+      music: hasFlag("--no-music") ? "off" : argVal("--music", undefined),
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
       critic: argVal("--critic", "self"),
       ttsProvider: validateTtsProvider(argVal("--tts", "openai")),
@@ -364,6 +373,7 @@ async function main() {
     const maxDurationSec = argVal("--max-sec") ? Number(argVal("--max-sec")) : null;
     const includeSubtitles = !hasFlag("--no-subtitles");
     const includeSfx = !hasFlag("--no-sfx");
+    const musicMode = hasFlag("--no-music") ? "off" : argVal("--music", undefined);
     const mode = String(argVal("--mode", "scenes")).toLowerCase();
     const includeNotes = !hasFlag("--no-notes");
     const includeCover = !hasFlag("--no-cover");
@@ -401,6 +411,7 @@ async function main() {
         maxDurationSec,
         includeSubtitles,
         includeSfx,
+        musicMode,
       });
       console.log(JSON.stringify(res, null, 2));
       return;
@@ -447,6 +458,7 @@ async function main() {
         maxDurationSec,
         includeSubtitles,
         includeSfx,
+        musicMode,
       });
       const pptxRes = await exportImpulsePptx({ buildDir: absDir, outPath: path.join(exportDir, "deck.pptx"), mode, includeNotes, includeCover });
       const pdfRes = await exportImpulsePdf({ buildDir: absDir, outPath: path.join(exportDir, "deck.pdf"), mode, includeNotes, includeCover });
@@ -497,6 +509,8 @@ async function main() {
       concurrency: argVal("--concurrency") ? Math.max(1, Number(argVal("--concurrency"))) : undefined,
       vibe: argVal("--vibe", undefined),
       intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
+      ending: argVal("--ending") ? normalizeEndingArchetype(argVal("--ending")) : undefined,
+      music: hasFlag("--no-music") ? "off" : argVal("--music", undefined),
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
       defaultViewport: argVal("--viewport", "auto"),
       critic: argVal("--critic", undefined),

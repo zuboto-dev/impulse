@@ -12,6 +12,8 @@ export interface CompilePlayerOptions {
   themeAlert?: string;
   themeWin?: string;
   vibe?: string;
+  endingArchetype?: string;
+  musicMode?: "subtle" | "off" | boolean;
   defaultViewport?: string;
   audioSrc?: string;
   posterDesktop?: string;

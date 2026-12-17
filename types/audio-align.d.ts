@@ -11,6 +11,11 @@ export const SUPPORTED_TTS_PROVIDERS: readonly ImpulseTtsProvider[];
 
 export function validateTtsProvider(ttsProvider?: string): ImpulseTtsProvider;
 export function normTok(w: string): string;
+export function splitClosingNarration(narration: string): { body: string; setup: string; button: string };
+export function ttsKokoroBatch(
+  jobs: Array<{ text: string; voice?: string; speed?: number; outPath: string; trimEdges?: boolean }>,
+  opts?: { model?: string }
+): Promise<void>;
 export function computeAudioCacheKey(opts: Record<string, unknown>): string;
 export function splitSceneIntoPhraseChunks(
   textOrWords: string | string[] | Array<{ w: string; s: number; e: number; sent?: number }>,

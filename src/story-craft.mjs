@@ -16,6 +16,142 @@ import {
   getThemeSpec,
 } from "./themes.mjs";
 
+export const ENDING_ARCHETYPES = Object.freeze({
+  bookend_mirror: Object.freeze({
+    id: "bookend_mirror",
+    name: "Bookend Mirror",
+    cadence: "plagal",
+    breathSec: 0.62,
+    setupSpeed: 0.89,
+    pauseMidSec: 0.36,
+    buttonSpeed: 0.85,
+    tailHoldSec: 1.15,
+    autoUnDim: true,
+    padStyle: "warm",
+    bestFor: "Art, history, origins, myth-busting, surprising cultural or scientific reveals",
+    promptGuide: "Invert or mirror Scene 1's opening image and claim so the opening frame means something completely new now. End with a warm two-part callback sentence.",
+    slideEquivalent: "Transformed Cover Callback",
+  }),
+  systems_zoomout: Object.freeze({
+    id: "systems_zoomout",
+    name: "Systems Zoom-Out (Ketsu Synthesis)",
+    cadence: "authentic",
+    breathSec: 0.60,
+    setupSpeed: 0.89,
+    pauseMidSec: 0.36,
+    buttonSpeed: 0.85,
+    tailHoldSec: 1.15,
+    autoUnDim: true,
+    padStyle: "clean",
+    bestFor: "Engineering, science, AI architecture, system anatomy, how-it-works explainers",
+    promptGuide: "Pull back from micro-mechanics to the whole unified system (Ketsu reconciliation). Unify all visual panels back to 100% clarity and ease smoothly to stillness.",
+    slideEquivalent: "Unified Architecture Map",
+  }),
+  open_horizon: Object.freeze({
+    id: "open_horizon",
+    name: "Open Horizon (Zeigarnik & Negative Space Ma)",
+    cadence: "deceptive",
+    breathSec: 0.68,
+    setupSpeed: 0.88,
+    pauseMidSec: 0.42,
+    buttonSpeed: 0.83,
+    tailHoldSec: 1.35,
+    autoUnDim: false,
+    padStyle: "intimate",
+    bestFor: "Literature, philosophy, geography, speculative worldbuilding, open human curiosity",
+    promptGuide: "Close the immediate puzzle, then widen into one quiet, lingering perspective shift or question. Clear secondary clutter into calm negative space (Ma) around the core motif.",
+    slideEquivalent: "Discussion & Q&A Horizon",
+  }),
+  practical_button: Object.freeze({
+    id: "practical_button",
+    name: "Practical Button (Peroratio Rule)",
+    cadence: "button",
+    breathSec: 0.48,
+    setupSpeed: 0.91,
+    pauseMidSec: 0.34,
+    buttonSpeed: 0.87,
+    tailHoldSec: 0.95,
+    autoUnDim: true,
+    padStyle: "none",
+    bestFor: "Finance, accounting, legal, real estate, crafts, how-to playbooks, executive checks",
+    promptGuide: "Distill the lesson into one crisp, unforgettable 6-12 word rule or rhetorical chiasmus the viewer can apply tomorrow. Snap all key figures to 100% ink clarity with a tight decisive finish.",
+    slideEquivalent: "Action Rule & Next Step",
+  }),
+  native_film_coda: Object.freeze({
+    id: "native_film_coda",
+    name: "Native Film Coda",
+    cadence: "coda",
+    breathSec: 0.62,
+    setupSpeed: 0.88,
+    pauseMidSec: 0.36,
+    buttonSpeed: 0.85,
+    tailHoldSec: 1.45,
+    autoUnDim: false,
+    padStyle: "warm",
+    bestFor: "Flagship essays, standalone showcase explainers, brand documentaries",
+    promptGuide: "Land the final thesis cleanly, then sweep the working diagram clear via a native world-matched SVG wipe into a minimal centered motif + 3-5 word closing mark inside the final 1.8s.",
+    slideEquivalent: "Minimal Closing Mark",
+  }),
+  ouroboros_loop: Object.freeze({
+    id: "ouroboros_loop",
+    name: "Ouroboros Loop",
+    cadence: "turnaround",
+    breathSec: 0.18,
+    setupSpeed: 0.97,
+    pauseMidSec: 0.12,
+    buttonSpeed: 0.95,
+    tailHoldSec: 0.55,
+    autoUnDim: true,
+    padStyle: "clean",
+    bestFor: "High-retention short-form social feeds, doomscroll clips, cyclical mechanisms",
+    promptGuide: "Write the closing line so its final phrase connects cleanly back into Scene 1's opening hook with tight rhythmic momentum and zero trailing dead air.",
+    slideEquivalent: "Summary Loop Anchor",
+  }),
+});
+
+export const ENDING_ARCHETYPE_IDS = Object.freeze(Object.keys(ENDING_ARCHETYPES));
+
+export function normalizeEndingArchetype(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s || s === "auto" || s === "default") return "auto";
+  if (ENDING_ARCHETYPES[s]) return s;
+  if (s === "bookend" || s === "mirror" || s === "callback") return "bookend_mirror";
+  if (s === "zoom_out" || s === "zoomout" || s === "resolve" || s === "ketsu") return "systems_zoomout";
+  if (s === "horizon" || s === "open" || s === "ma" || s === "wonder") return "open_horizon";
+  if (s === "button" || s === "rule" || s === "practical" || s === "chiasmus") return "practical_button";
+  if (s === "coda" || s === "slate" || s === "film_coda" || s === "outro") return "native_film_coda";
+  if (s === "loop" || s === "ouroboros" || s === "seamless_loop") return "ouroboros_loop";
+  return "auto";
+}
+
+export function selectEndingArchetype({
+  requestedEnding = "auto",
+  narrativeArcId = "",
+  domain = "",
+  title = "",
+  vibe = "editorial",
+} = {}) {
+  const norm = normalizeEndingArchetype(requestedEnding);
+  if (norm !== "auto") return ENDING_ARCHETYPES[norm];
+  const v = String(vibe || "editorial").toLowerCase();
+  if (v === "doomscroll") return ENDING_ARCHETYPES.ouroboros_loop;
+  const hay = `${domain || ""} ${title || ""}`.toLowerCase();
+  const arc = String(narrativeArcId || "").toLowerCase();
+  if (/\b(finance|accounting|mba|payroll|cash\s*flow|deposit|legal|lease|rent|real\s*estate|living|craft|knit|crochet|how[\s-]to|guide|checklist|policy|pricing)\b/.test(hay) || arc === "bottleneck_unlock" || arc === "myth_vs_reality") {
+    return ENDING_ARCHETYPES.practical_button;
+  }
+  if (/\b(literature|shakespeare|poetry|poem|fantasy|novel|fiction|philosophy|geography|wallace|music|wonder|mystery)\b/.test(hay)) {
+    return ENDING_ARCHETYPES.open_horizon;
+  }
+  if (/\b(art|paint|hokusai|wave|history|volcano|1816|origin|secret|cultural|film|cinema|story)\b/.test(hay)) {
+    return ENDING_ARCHETYPES.bookend_mirror;
+  }
+  if (arc === "failure_rootcause_fix" || arc === "system_anatomy" || arc === "paradox_reveal") {
+    return ENDING_ARCHETYPES.systems_zoomout;
+  }
+  return ENDING_ARCHETYPES.systems_zoomout;
+}
+
 export const NARRATIVE_ARCS = {
   paradox_reveal: {
     id: "paradox_reveal",
@@ -87,6 +223,11 @@ export const AI_SLOP_PHRASES = [
   "let's explore",
   "today we'll explore",
   "at the end of the day",
+  "in conclusion",
+  "to summarize",
+  "in summary",
+  "thanks for watching",
+  "don't forget to subscribe",
 ];
 
 /**
@@ -522,13 +663,20 @@ function formatThemeMenuForPrompt(ids) {
 
 export function buildStoryArchitectPrompt(
   topicSpec,
-  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced" } = {}
+  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced", endingArchetype = "auto" } = {}
 ) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
   const budgetKey = normalizeIntakeBudget(intakeBudget);
   const cap = INTAKE_BUDGETS[budgetKey];
   const lockedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId);
   const lockedTheme = lockedThemeId ? IMPULSE_THEMES[lockedThemeId] : null;
+  const normEnding = normalizeEndingArchetype(endingArchetype || topicSpec.endingArchetype || "auto");
+  const endingMenu = Object.values(ENDING_ARCHETYPES)
+    .map((e) => `- "${e.id}" (${e.name} | cadence=${e.cadence}): ${e.bestFor}. Craft: ${e.promptGuide}`)
+    .join("\n");
+  const endingDirectiveBlock = normEnding !== "auto"
+    ? `\nLOCKED NATIVE ENDING ARCHETYPE ("${normEnding}" — ${ENDING_ARCHETYPES[normEnding].name}):\n- ${ENDING_ARCHETYPES[normEnding].promptGuide}\n- ZERO NEW TECHNICAL DATA IN THE FINAL 3 SECONDS: shift from facts (logos) to synthesized meaning/rule/wonder before the final line.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", or a flat bullet recap! Write the final scene's last sentence with a natural two-part cadence (setup clause + definitive closing punch separated by a comma, colon, or em-dash) so the narrator can breathe and land it cleanly.`
+    : `\nNATIVE ENDING CRAFT (PICK THE SINGLE BEST FIT IN "endingArchetype" — NEVER END VAGUELY!):\n${endingMenu}\n- ZERO NEW TECHNICAL DATA IN THE FINAL 3 SECONDS: close the main explanation before the final sentence so the viewer's brain has a clean consolidation beat.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", or a flat bullet recap! Write the final scene's last sentence with a clean two-part rhythm (setup clause + definitive anchor phrase separated by comma, colon, or em-dash) so the narrator can decelerate and land it cleanly.`;
   const arcMenu = Object.values(NARRATIVE_ARCS)
     .map((a) => `- "${a.id}" (${a.name}): ${a.bestFor} | Scene roles: ${a.roles.join(" -> ")}`)
     .join("\n");
@@ -616,6 +764,7 @@ ${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
 
 NARRATIVE ARC MENU (pick the ONE best fit):
 ${arcMenu}
+${endingDirectiveBlock}
 ${themeWorldBlock}
 ${intakeTriageBlock}
 ${vibeRules}
@@ -636,6 +785,7 @@ Return STRICT JSON ONLY (no markdown fences):
 {
   "recommendedThemeId": "${lockedTheme ? lockedTheme.id : (vSpec.useCasualGauge ? CASUAL_THEME_IDS.join("|") : [...PRECISION_THEME_IDS, "editorial_collage"].join("|"))}",
   "narrativeArcId": "paradox_reveal|failure_rootcause_fix|myth_vs_reality|bottleneck_unlock|system_anatomy",
+  "endingArchetype": "${normEnding !== "auto" ? normEnding : ENDING_ARCHETYPE_IDS.join("|")}",
   "hookStrategy": "1 sentence explaining the tension/curiosity gap.",
   "recurringMotif": "1 concrete physical/visual thread that evolves across ALL scenes so cuts feel like one continuous film.",${vSpec.useCasualGauge ? `
   "casualGaugeSpec": {
@@ -668,13 +818,20 @@ Return STRICT JSON ONLY (no markdown fences):
 export function buildCinematographerPrompt(
   storyPlan,
   topicSpec,
-  { availableAssets = [], mode = "auto", vibe = "editorial", themeId = null, intakeBudget = "balanced" } = {}
+  { availableAssets = [], mode = "auto", vibe = "editorial", themeId = null, intakeBudget = "balanced", endingArchetype = "auto" } = {}
 ) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
   const budgetKey = normalizeIntakeBudget(intakeBudget);
   const cap = INTAKE_BUDGETS[budgetKey];
   const lockedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId || storyPlan?.recommendedThemeId);
   const lockedTheme = lockedThemeId ? IMPULSE_THEMES[lockedThemeId] : null;
+  const resolvedEnding = selectEndingArchetype({
+    requestedEnding: endingArchetype !== "auto" ? endingArchetype : (storyPlan?.endingArchetype || topicSpec?.endingArchetype || "auto"),
+    narrativeArcId: storyPlan?.narrativeArcId,
+    domain: topicSpec?.domain,
+    title: topicSpec?.title,
+    vibe: vSpec.id,
+  });
 
   const precisionMenu = formatThemeMenuForPrompt(PRECISION_THEME_IDS);
   const casualMenu = formatThemeMenuForPrompt(CASUAL_THEME_IDS);
@@ -741,8 +898,9 @@ CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
    - Hero Focal Layer (100% contrast): ONE unmistakable primary visual transformation per beat (dim prior beats smoothly to 0.18-0.22 opacity via \`api.focusLayer(el, S, beatIdx)\`).
 2. HOLISTIC STYLE-TONE CONGRUENCE & COLOR DISCIPLINE:
    - Lock the exact paper/backdrop, ink, typography, accent palette, and gauge style ("${gaugeStyleHint}") of the chosen visual world across EVERY scene (no rainbow palettes, no emoji spam, no generic card-soup, and ZERO mood mismatch!).
-3. MATCH-CUT CONTINUITY:
-   - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!${intakeCineBlock}${vibeCineRules}
+3. MATCH-CUT CONTINUITY & DECISIVE FINAL-SCENE VISUAL CLOSURE ("${resolvedEnding.id}" — ${resolvedEnding.name}):
+   - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!
+   - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS!): ${resolvedEnding.autoUnDim ? "On the final scene's closing beat, UNIFY all key visual zones back to 100% balanced clarity (never leave earlier panels stranded at 20% opacity!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "On the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "On the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}
 
 Return STRICT JSON ONLY (no markdown fences):
 {

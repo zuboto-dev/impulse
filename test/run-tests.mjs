@@ -13,11 +13,15 @@ import {
   computeSceneBeatStarts,
   IMPULSE_SFX_NAMES,
   SFX_WORLD_PROFILES,
+  BGM_WORLD_PROFILES,
+  CADENCE_SPECS,
   resolveSfxProfile,
+  resolveBgmProfile,
   synthesizeSfxSamples,
   synthesizeSfxWavBuffer,
   buildDeterministicSfxCues,
   renderSfxTrackWav,
+  renderBackgroundMusicWav,
 } from "../src/motion-kit.mjs";
 import {
   IMPULSE_THEMES,
@@ -30,11 +34,14 @@ import {
 import {
   IMPULSE_CRAFT_PLAYBOOK,
   LAYOUT_REFERENCE_SHOTS,
+  buildImpulseSceneContract,
   validateImpulseSceneJs,
   sanitizeImpulseSceneJs,
 } from "../src/playbook.mjs";
 import {
   normTok,
+  splitClosingNarration,
+  ttsKokoroBatch,
   computeAudioCacheKey,
   splitSceneIntoPhraseChunks,
   parseFfmpegSilences,
@@ -52,6 +59,10 @@ import {
   normalizeVibe,
   INTAKE_BUDGETS,
   normalizeIntakeBudget,
+  ENDING_ARCHETYPES,
+  ENDING_ARCHETYPE_IDS,
+  normalizeEndingArchetype,
+  selectEndingArchetype,
   auditScriptAntiSlop,
   auditVisualCraft,
   enforceThemeToneCongruence,
@@ -1374,9 +1385,232 @@ await test("v1.1 Latency telemetry, repair-agent resolver & CLI flags parse and 
 
   const helpRes = spawnSync("node", ["bin/impulse.mjs", "--help"], { encoding: "utf8" });
   assert.equal(helpRes.status, 0);
-  for (const flag of ["--repair-agent", "--intake-budget", "--concurrency", "--no-sfx"]) {
+  for (const flag of ["--repair-agent", "--intake-budget", "--concurrency", "--no-sfx", "--ending", "--music", "--no-music"]) {
     assert.ok(helpRes.stdout.includes(flag), `CLI --help must document ${flag}`);
   }
+});
+
+// 24. v1.1 Finale: 6 Native Ending Archetypes, Smart Routing, Anti-Slop Ban & Prompt Cleanliness
+await test("v1.1 Finale 6 ending archetypes route cleanly, ban robotic closers & stay IP-free", () => {
+  assert.equal(ENDING_ARCHETYPE_IDS.length, 6, "Expected 6 researched ending archetypes");
+  for (const id of ENDING_ARCHETYPE_IDS) {
+    const spec = ENDING_ARCHETYPES[id];
+    assert.ok(spec.cadence && CADENCE_SPECS[spec.cadence], `Archetype ${id} must map to a valid cadence`);
+    assert.ok(spec.setupSpeed > 0.75 && spec.setupSpeed <= 1.0);
+    assert.ok(spec.buttonSpeed > 0.75 && spec.buttonSpeed <= 1.0);
+    assert.ok(spec.tailHoldSec >= 0.45 && spec.tailHoldSec <= 1.6);
+  }
+  assert.equal(normalizeEndingArchetype("bookend"), "bookend_mirror");
+  assert.equal(normalizeEndingArchetype("zoom-out"), "systems_zoomout");
+  assert.equal(normalizeEndingArchetype("ma"), "open_horizon");
+  assert.equal(normalizeEndingArchetype("chiasmus"), "practical_button");
+  assert.equal(normalizeEndingArchetype("film-coda"), "native_film_coda");
+  assert.equal(normalizeEndingArchetype("loop"), "ouroboros_loop");
+  assert.equal(normalizeEndingArchetype("auto"), "auto");
+
+  assert.equal(selectEndingArchetype({ domain: "Finance", title: "Cash Flow vs Accrual" }).id, "practical_button");
+  assert.equal(selectEndingArchetype({ domain: "Literature", title: "Shakespeare's Heartbeat" }).id, "open_horizon");
+  assert.equal(selectEndingArchetype({ domain: "Art History", title: "The Great Wave Secret" }).id, "bookend_mirror");
+  assert.equal(selectEndingArchetype({ domain: "Systems Engineering", title: "KV-Cache Bottleneck", narrativeArcId: "failure_rootcause_fix" }).id, "systems_zoomout");
+  assert.equal(selectEndingArchetype({ domain: "Physics", title: "Quantum Spin", vibe: "doomscroll" }).id, "ouroboros_loop");
+  assert.equal(selectEndingArchetype({ requestedEnding: "native_film_coda", domain: "Finance" }).id, "native_film_coda");
+
+  const slopAudit = auditScriptAntiSlop(
+    {
+      scenes: [
+        { id: "s1", narration: "In conclusion, thanks for watching this video about 42% faster queues.", mustShowExact: ["42%"] },
+        { id: "s2", narration: "Don't forget to subscribe after reviewing 120ms latency.", mustShowExact: ["120ms"] },
+      ],
+    },
+    { title: "Queues", facts: ["42% faster", "120ms latency"] },
+    { vibe: "editorial", intakeBudget: "off" }
+  );
+  assert.ok(
+    slopAudit.issues.some((x) => /in conclusion|thanks for watching|don't forget to subscribe/i.test(x)),
+    "Anti-slop audit must reject robotic summary/outro phrases"
+  );
+
+  const storyPrompt = buildStoryArchitectPrompt(
+    { id: "t_end", title: "The Great Wave Secret", domain: "Art History", facts: ["1831 Prussian blue", "3 boats"] },
+    { targetSceneCount: 4, endingArchetype: "bookend_mirror" }
+  );
+  assert.ok(storyPrompt.includes("LOCKED NATIVE ENDING ARCHETYPE"), "Locked Story Architect prompt must inject locked ending archetype");
+  assertReferenceFree(storyPrompt, "test_story_ending");
+
+  const autoStoryPrompt = buildStoryArchitectPrompt(
+    { id: "t_end_auto", title: "The Great Wave Secret", domain: "Art History", facts: ["1831 Prussian blue", "3 boats"] },
+    { targetSceneCount: 4, endingArchetype: "auto" }
+  );
+  assert.ok(autoStoryPrompt.includes("NATIVE ENDING CRAFT"), "Auto Story Architect prompt must inject native ending craft menu");
+  assertReferenceFree(autoStoryPrompt, "test_story_ending_auto");
+
+  const finalContract = buildImpulseSceneContract("mount_test_s4", "t_s4_", "hero-chart", null, "editorial", null, {
+    isFinalScene: true,
+    endingArchetype: "bookend_mirror",
+  });
+  assert.ok(finalContract.includes("FINAL-SCENE NATIVE ENDING DISCIPLINE"), "Final scene contract must include ending discipline");
+  assert.ok(finalContract.includes("S.endingResolve"), "Final scene contract must document S.endingResolve");
+  assertReferenceFree(finalContract, "test_contract_ending");
+});
+
+// 25. v1.1 Finale: Closing Prosody Splitter, Cache Key Isolation & Batch Kokoro Export
+await test("v1.1 Finale splitClosingNarration handles decimals/pivots & cache key isolates closing archetype", () => {
+  assert.equal(typeof ttsKokoroBatch, "function");
+
+  const s1 = splitClosingNarration("Version 1.5 cut latency by 42.3%. Profit is opinion, cash is reality.");
+  assert.equal(s1.body, "Version 1.5 cut latency by 42.3%.");
+  assert.equal(s1.setup, "Profit is opinion,");
+  assert.equal(s1.button, "cash is reality.");
+
+  const s2 = splitClosingNarration("Three waves rise — none of them ever break.");
+  assert.equal(s2.body, "");
+  assert.equal(s2.setup, "Three waves rise");
+  assert.equal(s2.button, "none of them ever break.");
+
+  const s3 = splitClosingNarration("Revenue climbs. Cash runs dry.");
+  assert.equal(s3.body, "Revenue climbs.");
+  assert.equal(s3.setup, "");
+  assert.equal(s3.button, "Cash runs dry.");
+
+  const kBase = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Profit is opinion, cash is reality." });
+  const kBtn = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Profit is opinion, cash is reality.", closingArchetype: "practical_button" });
+  const kHor = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Profit is opinion, cash is reality.", closingArchetype: "open_horizon" });
+  assert.notEqual(kBase, kBtn, "Closing archetype must produce isolated audio cache key");
+  assert.notEqual(kBtn, kHor, "Different closing archetypes must isolate audio cache keys");
+});
+
+// 26. v1.1 Finale: World-Matched Procedural BGM & All 6 Music-Theory Cadences
+await test("v1.1 Finale procedural BGM & 6 harmonic cadences render clean non-clipping stereo WAVs across all 9 themes", () => {
+  for (const themeId of ALL_THEME_IDS) {
+    const bp = resolveBgmProfile(themeId);
+    assert.ok(bp && bp.notes && bp.notes.root > 80 && bp.lpfHz >= 400, `Invalid BGM profile for ${themeId}`);
+  }
+  assert.ok(Object.keys(BGM_WORLD_PROFILES).length >= 5);
+
+  for (const cadenceKind of Object.keys(CADENCE_SPECS)) {
+    const wav = renderBackgroundMusicWav({
+      durationSec: 4.0,
+      speechEndSec: 2.7,
+      speechChunks: [
+        { s: 0.2, e: 1.4 },
+        { s: 1.7, e: 2.7 },
+      ],
+      sceneCutTimes: [1.6],
+      themeId: "architectural_cutaway",
+      cadenceKind,
+      padStyle: cadenceKind === "button" ? "none" : "warm",
+      padEnabled: true,
+      cadenceEnabled: true,
+      sampleRate: 22050,
+    });
+    assert.equal(wav.subarray(0, 4).toString("ascii"), "RIFF", `Valid RIFF header for ${cadenceKind}`);
+    assert.equal(wav.subarray(8, 12).toString("ascii"), "WAVE", `Valid WAVE header for ${cadenceKind}`);
+    let maxAbs = 0;
+    let sumSq = 0;
+    const samples = (wav.length - 44) / 2;
+    for (let i = 0; i < samples; i++) {
+      const v = wav.readInt16LE(44 + i * 2) / 32768;
+      const a = Math.abs(v);
+      if (a > maxAbs) maxAbs = a;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, samples));
+    assert.ok(rms > 0.002, `BGM+cadence ${cadenceKind} should have audible energy (rms=${rms})`);
+    assert.ok(maxAbs < 0.99, `BGM+cadence ${cadenceKind} must not clip (peak=${maxAbs})`);
+  }
+
+  // Cadence-only mode (--no-music with SFX on) must be silent during early speech and audible at cadence tail
+  const cadenceOnly = renderBackgroundMusicWav({
+    durationSec: 3.0,
+    speechEndSec: 1.8,
+    cadenceKind: "plagal",
+    padEnabled: false,
+    cadenceEnabled: true,
+    sampleRate: 22050,
+  });
+  let earlyPeak = 0;
+  let tailPeak = 0;
+  for (let i = 0; i < 22050; i++) {
+    const v = Math.abs(cadenceOnly.readInt16LE(44 + i * 4) / 32768);
+    if (v > earlyPeak) earlyPeak = v;
+  }
+  for (let i = Math.floor(2.0 * 22050); i < Math.floor(2.8 * 22050); i++) {
+    const v = Math.abs(cadenceOnly.readInt16LE(44 + i * 4) / 32768);
+    if (v > tailPeak) tailPeak = v;
+  }
+  assert.equal(earlyPeak, 0, "Pad-disabled WAV must be 100% silent before cadence");
+  assert.ok(tailPeak > 0.02, "Pad-disabled WAV must still render closing cadence");
+});
+
+// 27. v1.1 Finale: Auto-Un-Ghosting Physics in focusLayer + Player BGM/Cadence Wiring (Zero Modal)
+await test("v1.1 Finale focusLayer auto-un-dims on final scene & player wires BGM/cadence with zero modal overlay", () => {
+  const harness = new Function(`
+    ${MOTION_KIT_BROWSER_SOURCE}
+    const api = createImpulseApi("svg");
+    const makeDummy = () => ({
+      namespaceURI: "svg",
+      attrs: {},
+      hasAttribute(k) { return k in this.attrs; },
+      getAttribute(k) { return this.attrs[k] ?? ""; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      removeAttribute(k) { delete this.attrs[k]; },
+    });
+    const beatStarts = [0.15, 4.0, 8.0];
+    // Non-final scene at end: beat 0 stays dimmed at 0.20
+    const sMid = makeImpulseTimingState(api, { localT: 11.5, dur: 12.0, clock: 12.5, wordMap: {}, beatStarts, isFinalScene: false });
+    const nMid = makeDummy();
+    const rMid = api.focusLayer(nMid, sMid, 0, { dimOpacity: 0.20 });
+
+    // Final scene with autoUnDim=true at p=0.96: beat 0 blooms cleanly back to 1.0!
+    const sFin = makeImpulseTimingState(api, { localT: 11.5, dur: 12.0, clock: 12.5, wordMap: {}, beatStarts, isFinalScene: true, autoUnDim: true });
+    const nFin = makeDummy();
+    const rFin = api.focusLayer(nFin, sFin, 0, { dimOpacity: 0.20 });
+
+    // Final scene with keepDimAtEnd=true: respects intentional dim/clear
+    const nKeep = makeDummy();
+    const rKeep = api.focusLayer(nKeep, sFin, 0, { dimOpacity: 0.20, keepDimAtEnd: true });
+
+    // Final scene with autoUnDim=false (open_horizon / native_film_coda): keeps intentional clearing
+    const sHor = makeImpulseTimingState(api, { localT: 11.5, dur: 12.0, clock: 12.5, wordMap: {}, beatStarts, isFinalScene: true, endingArchetype: "open_horizon", autoUnDim: false });
+    const nHor = makeDummy();
+    const rHor = api.focusLayer(nHor, sHor, 0, { dimOpacity: 0.20 });
+
+    return { rMid, rFin, rKeep, rHor, endingResolve: sFin.endingResolve };
+  `);
+  const res = harness();
+  assert.ok(res.rMid.opacity <= 0.22, `Non-final scene beat 0 should stay dimmed (got ${res.rMid.opacity})`);
+  assert.ok(res.endingResolve >= 0.99, `Final scene endingResolve should reach 1.0 at p=0.96 (got ${res.endingResolve})`);
+  assert.ok(res.rFin.opacity >= 0.99, `Final scene beat 0 must auto-un-dim to 1.0 (got ${res.rFin.opacity})`);
+  assert.ok(res.rKeep.opacity <= 0.22, `keepDimAtEnd:true must preserve dim (got ${res.rKeep.opacity})`);
+  assert.ok(res.rHor.opacity <= 0.22, `autoUnDim:false must preserve intentional Ma clearing (got ${res.rHor.opacity})`);
+
+  const bundle = compilePharosEmbedBundle({
+    mountId: "fin",
+    title: "Finale Craft Check",
+    themeId: "architectural_cutaway",
+    endingArchetype: "bookend_mirror",
+    musicMode: "subtle",
+    vibe: "editorial",
+    audioSrc: "./narration.mp3",
+    durationSec: 20,
+    timelineScenes: [
+      { id: "s1", layout: "chambers", fnName: "mount_f1", shortLabel: "Hook", beatStarts: [0.2, 4, 8], s: 0, e: 10 },
+      { id: "s2", layout: "hero-chart", fnName: "mount_f2", shortLabel: "Resolve", beatStarts: [0.2, 4, 8], s: 10, e: 20 },
+    ],
+    mergedChunks: [{ scIdx: 1, s: 10.5, e: 18.6, dispEnd: 18.7, words: [["Done", 10.5, 18.6]] }],
+    wordMaps: [{}, {}],
+    sceneCodes: [
+      "function mount_f1(root, api){ return { update(){} }; }",
+      "function mount_f2(root, api){ return { update(){} }; }",
+    ],
+    fnNames: ["mount_f1", "mount_f2"],
+  });
+  assert.ok(bundle.script.includes("playCadence"), "Player must wire harmonic playCadence");
+  assert.ok(bundle.script.includes("startBgm"), "Player must wire subtle Web Audio startBgm");
+  assert.ok(bundle.script.includes("stopBgm"), "Player must wire clean stopBgm");
+  assert.ok(!/https?:\/\//i.test(bundle.script), "Player script must stay 100% CSP-safe (zero http/https URLs)");
+  assert.ok(!bundle.markup.includes("fin_endCard"), "Zero modal end-card overlays allowed");
+  new Function(bundle.script);
 });
 
 console.log(`\nALL ${passed} IMPULSE v${IMPULSE_VERSION} TESTS PASSED!`);

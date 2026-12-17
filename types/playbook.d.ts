@@ -11,7 +11,7 @@ export function buildImpulseSceneContract(
   visualIdentity?: VisualIdentitySpec | null,
   vibe?: ImpulseVibeId,
   themeSpec?: Record<string, unknown> | null,
-  opts?: { intakeBudget?: IntakeBudgetId | string }
+  opts?: { intakeBudget?: IntakeBudgetId | string; isFinalScene?: boolean; endingArchetype?: string }
 ): string;
 export function sanitizeImpulseSceneJs(code: string): string;
 export function validateImpulseSceneJs(code: string, fnName: string): void;

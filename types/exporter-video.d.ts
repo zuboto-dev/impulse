@@ -15,5 +15,5 @@ export function resolveBuildAssets(
 ): Promise<Record<string, string>>;
 export function buildVideoExportHarnessHtml(opts: Record<string, unknown>): string;
 export function exportImpulseVideo(
-  opts: ExportVideoOptions & { includeSfx?: boolean }
+  opts: ExportVideoOptions & { includeSfx?: boolean; includeMusic?: boolean; musicMode?: "subtle" | "off" }
 ): Promise<Record<string, unknown>>;

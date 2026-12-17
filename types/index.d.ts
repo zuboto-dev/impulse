@@ -1,6 +1,14 @@
 export type ImpulseViewportId = "desktop" | "tablet" | "mobile";
 export type ImpulseVibeId = "editorial" | "punchy" | "doomscroll";
 export type ImpulseIntakeBudget = "strict" | "balanced" | "off";
+export type ImpulseEndingArchetypeId =
+  | "bookend_mirror"
+  | "systems_zoomout"
+  | "open_horizon"
+  | "practical_button"
+  | "native_film_coda"
+  | "ouroboros_loop";
+export type ImpulseMusicMode = "subtle" | "off";
 
 export interface ImpulseIntakeTelemetry {
   avgActiveWords: number;
@@ -143,6 +151,8 @@ export interface TopicSpec {
   sceneCount?: number;
   vibe?: ImpulseVibeId;
   intakeBudget?: ImpulseIntakeBudget;
+  endingArchetype?: ImpulseEndingArchetypeId | "auto";
+  music?: ImpulseMusicMode | boolean;
   preferredThemeId?: ImpulseThemeId;
   preferredLayouts?: ImpulseLayoutId[];
   assets?: Record<string, string>;
@@ -161,6 +171,10 @@ export interface BuildImpulseOptions {
   qaConcurrency?: number;
   vibe?: ImpulseVibeId;
   intakeBudget?: ImpulseIntakeBudget;
+  ending?: ImpulseEndingArchetypeId | "auto";
+  endingArchetype?: ImpulseEndingArchetypeId | "auto";
+  music?: ImpulseMusicMode | boolean;
+  musicMode?: ImpulseMusicMode | boolean;
   theme?: ImpulseThemeId;
   defaultViewport?: "auto" | ImpulseViewportId;
   critic?: ImpulseCriticMode;
@@ -222,6 +236,9 @@ export interface ImpulseManifest {
   directorMode?: "writers-room" | "single-pass";
   vibe: ImpulseVibeId;
   intakeBudget?: ImpulseIntakeBudget;
+  endingArchetype?: ImpulseEndingArchetypeId;
+  endingCadence?: string;
+  musicMode?: ImpulseMusicMode;
   stage4aParallelWorkers?: number;
   stage4aRepairRounds?: number;
   intakeTelemetry?: ImpulseIntakeTelemetry;
@@ -249,6 +266,7 @@ export interface ImpulseManifest {
     pacingIssues?: number;
     lowVisualScore?: number;
     cognitiveOverloadScenes?: number;
+    finalFrameGhosted?: boolean;
     criticFailures?: number;
     pauseLeaks: number;
     pauseChecks: number;
@@ -283,6 +301,8 @@ export interface BatchTopicItem {
   theme?: ImpulseThemeId;
   vibe?: ImpulseVibeId;
   intakeBudget?: ImpulseIntakeBudget;
+  ending?: ImpulseEndingArchetypeId | "auto";
+  music?: ImpulseMusicMode | boolean;
   critic?: ImpulseCriticMode;
   ttsProvider?: ImpulseTtsProvider;
   ttsFn?: BuildImpulseOptions["ttsFn"];
@@ -360,6 +380,8 @@ export interface ExportVideoOptions {
   maxDurationSec?: number | null;
   includeSubtitles?: boolean;
   includeSfx?: boolean;
+  includeMusic?: boolean;
+  musicMode?: ImpulseMusicMode;
   onProgress?: (info: { doneFrames: number; totalFrames: number; pct: number }) => void;
 }
 
@@ -368,6 +390,9 @@ export type ExportImpulseVideoOptions = ExportVideoOptions;
 export interface ExportImpulseVideoResult {
   ok?: boolean;
   includeSfx?: boolean;
+  includeMusic?: boolean;
+  endingArchetype?: ImpulseEndingArchetypeId | string;
+  cadenceKind?: string;
   sfxCueCount?: number;
   [k: string]: unknown;
 }
@@ -467,6 +492,16 @@ export const INTAKE_BUDGETS: Readonly<{
   off: null;
 }>;
 export function normalizeIntakeBudget(raw?: string | boolean | null): ImpulseIntakeBudget;
+export const ENDING_ARCHETYPES: Readonly<Record<ImpulseEndingArchetypeId, Readonly<Record<string, unknown>>>>;
+export const ENDING_ARCHETYPE_IDS: readonly ImpulseEndingArchetypeId[];
+export function normalizeEndingArchetype(raw?: string | null): ImpulseEndingArchetypeId | "auto";
+export function selectEndingArchetype(opts?: {
+  requestedEnding?: string | null;
+  narrativeArcId?: string | null;
+  domain?: string | null;
+  title?: string | null;
+  vibe?: string | null;
+}): Readonly<Record<string, unknown>> & { id: ImpulseEndingArchetypeId };
 export const VIDEO_EXPORT_PRESETS: Record<
   ImpulseViewportId,
   { width: number; height: number; logicalW: number; logicalH: number }

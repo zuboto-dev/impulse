@@ -9,7 +9,13 @@ import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { VOICE_STYLE_INSTRUCTIONS, IMPULSE_VIBES, normalizeVibe } from "./story-craft.mjs";
+import {
+  VOICE_STYLE_INSTRUCTIONS,
+  IMPULSE_VIBES,
+  normalizeVibe,
+  ENDING_ARCHETYPES,
+  normalizeEndingArchetype,
+} from "./story-craft.mjs";
 import { getThemeSpec, normalizeThemeId } from "./themes.mjs";
 
 const DEFAULT_CACHE_DIR = path.join(os.homedir(), ".cache", "impulse", "audio");
@@ -40,6 +46,87 @@ export function normTok(w) {
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+export function splitClosingNarration(narration) {
+  const raw = String(narration || "").replace(/\s+/g, " ").trim();
+  if (!raw) return { body: "", setup: "", button: "" };
+
+  // Split into sentences while preserving decimals (1.5, $3.2M), versions (v1.1), and common abbreviations
+  const sentences = [];
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+    const prev = i > 0 ? raw[i - 1] : "";
+    const next = i + 1 < raw.length ? raw[i + 1] : "";
+    const next2 = i + 2 < raw.length ? raw[i + 2] : "";
+    if (ch === "." && /\d/.test(prev) && /\d/.test(next)) continue;
+    if (ch === "." && next && !/[\s"”’)\]]/.test(next)) continue;
+    const prefix = raw.slice(Math.max(0, i - 6), i + 1);
+    if (ch === "." && /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|U\.S|U\.K)\.$/i.test(prefix)) continue;
+    let end = i + 1;
+    while (end < raw.length && /["”’)\]]/.test(raw[end])) end++;
+    if (end < raw.length && !/\s/.test(raw[end]) && next2) continue;
+    const piece = raw.slice(start, end).trim();
+    if (piece) sentences.push(piece);
+    start = end;
+  }
+  const rem = raw.slice(start).trim();
+  if (rem) sentences.push(rem);
+  if (sentences.length === 0) return { body: "", setup: "", button: raw };
+
+  const body = sentences.length >= 2 ? sentences.slice(0, -1).join(" ").trim() : "";
+  const last = sentences[sentences.length - 1];
+  const words = last.split(/\s+/).filter(Boolean);
+  if (words.length < 6) {
+    return { body, setup: "", button: last };
+  }
+
+  // Prefer natural punctuation pivot (em-dash, semicolon, colon, comma) near 35%-78% of the sentence
+  const punctMatches = [];
+  const punctRe = /(?:\s+—\s+|\s+--\s+|—|;\s+|:\s+|,\s+)/g;
+  let m;
+  while ((m = punctRe.exec(last)) !== null) {
+    const splitAt = m.index + m[0].length;
+    const left = last.slice(0, m.index + (m[0].trim() === "," || m[0].trim() === ";" || m[0].trim() === ":" ? 1 : 0)).trim();
+    const right = last.slice(splitAt).trim();
+    const lw = left.split(/\s+/).filter(Boolean).length;
+    const rw = right.split(/\s+/).filter(Boolean).length;
+    if (lw >= 2 && rw >= 2) {
+      const ratio = lw / words.length;
+      const isStrong = /[—;:]|--/.test(m[0]);
+      const score = Math.abs(ratio - 0.58) - (isStrong ? 0.14 : 0);
+      punctMatches.push({ left, right, score, ratio });
+    }
+  }
+  const viablePunct = punctMatches.filter((p) => p.ratio >= 0.25 && p.ratio <= 0.82);
+  if (viablePunct.length > 0) {
+    viablePunct.sort((a, b) => a.score - b.score);
+    return { body, setup: viablePunct[0].left, button: viablePunct[0].right };
+  }
+
+  // Fallback: split cleanly before a rhetorical pivot word in the back half, or last 3-5 words
+  const pivotSet = new Set(["not", "but", "yet", "only", "never", "always", "because", "while", "when", "until", "than", "that", "where", "which"]);
+  const minLeft = Math.max(2, Math.floor(words.length * 0.42));
+  const maxLeft = Math.min(words.length - 2, Math.ceil(words.length * 0.78));
+  let splitIdx = -1;
+  for (let i = minLeft; i <= maxLeft; i++) {
+    const clean = words[i].toLowerCase().replace(/[^a-z]/g, "");
+    if (pivotSet.has(clean)) {
+      splitIdx = i;
+      break;
+    }
+  }
+  if (splitIdx < 0) {
+    const tailLen = words.length >= 10 ? 4 : 3;
+    splitIdx = Math.max(2, words.length - tailLen);
+  }
+  return {
+    body,
+    setup: words.slice(0, splitIdx).join(" ").trim(),
+    button: words.slice(splitIdx).join(" ").trim(),
+  };
+}
+
 export function computeAudioCacheKey({
   ttsProvider = "openai",
   voice = "cedar",
@@ -52,6 +139,7 @@ export function computeAudioCacheKey({
   vibe = "",
   ttsModel = "",
   ttsBaseUrl = "",
+  closingArchetype = "",
 }) {
   const normProvider = String(ttsProvider ?? "openai").trim().toLowerCase();
   const payload = { v: "1.1", ttsProvider, voice, aligner, narration: String(narration || "").trim() };
@@ -60,9 +148,10 @@ export function computeAudioCacheKey({
     voiceTone ||
     (pauseAfterSec !== null && pauseAfterSec !== undefined) ||
     (tailHoldSec !== null && tailHoldSec !== undefined) ||
-    (vibe && vibe !== "editorial")
+    (vibe && vibe !== "editorial") ||
+    closingArchetype
   ) {
-    payload.v = "1.3";
+    payload.v = closingArchetype ? "1.4" : "1.3";
     payload.voiceStyle = voiceStyle || "documentary";
     payload.voiceTone = voiceTone || "";
     payload.pauseAfterSec = pauseAfterSec !== null && pauseAfterSec !== undefined ? Number(Number(pauseAfterSec).toFixed(2)) : 0.55;
@@ -70,6 +159,7 @@ export function computeAudioCacheKey({
       payload.tailHoldSec = Number(Number(tailHoldSec).toFixed(2));
     }
     if (vibe && vibe !== "editorial") payload.vibe = normalizeVibe(vibe);
+    if (closingArchetype) payload.closingArchetype = String(closingArchetype);
   }
   if (normProvider === "kokoro" || normProvider === "openai-compat" || normProvider === "local-api") {
     const rawBaseUrl = String(
@@ -541,37 +631,48 @@ function buildTtsInstructions(voiceStyle = "documentary", voiceTone = "") {
   return `${base}${tone}`.trim();
 }
 
-async function ttsOpenAi(text, outPath, voice = "cedar", { voiceStyle = "documentary", voiceTone = "" } = {}) {
+async function ttsOpenAi(text, outPath, voice = "cedar", { voiceStyle = "documentary", voiceTone = "", speed = 1.0 } = {}) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is required for OpenAI TTS (or pass --tts local / custom ttsFn)");
   const base = (process.env.IMPULSE_OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+  const numericSpeed = Number(speed);
+  const clampedSpeed = Number.isFinite(numericSpeed) ? Math.max(0.5, Math.min(2.0, numericSpeed)) : 1.0;
+  const baseInstructions = buildTtsInstructions(voiceStyle, voiceTone);
+  const closingCue = clampedSpeed < 0.95
+    ? " Deliver with unhurried closing poise, gently decelerating with natural downward vocal finality."
+    : "";
+  const body = {
+    model: "gpt-4o-mini-tts",
+    voice,
+    input: text,
+    instructions: `${baseInstructions}${closingCue}`.trim(),
+    response_format: "mp3",
+  };
+  if (Math.abs(clampedSpeed - 1.0) >= 0.01) body.speed = Number(clampedSpeed.toFixed(2));
   const res = await fetch(`${base}/audio/speech`, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "gpt-4o-mini-tts",
-      voice,
-      input: text,
-      instructions: buildTtsInstructions(voiceStyle, voiceTone),
-      response_format: "mp3",
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`TTS HTTP ${res.status}: ${await res.text()}`);
   await fs.writeFile(outPath, Buffer.from(await res.arrayBuffer()));
 }
 
-async function ttsOpenAiCompat(text, outPath, voice = "af_heart", { voiceStyle = "documentary", voiceTone = "", baseUrl, model } = {}) {
+async function ttsOpenAiCompat(text, outPath, voice = "af_heart", { voiceStyle = "documentary", voiceTone = "", baseUrl, model, speed = 1.0 } = {}) {
   const rawBase = (baseUrl || process.env.IMPULSE_TTS_BASE_URL || process.env.IMPULSE_KOKORO_URL || "http://127.0.0.1:8880/v1").replace(/\/$/, "");
   const base = /\/v1$/i.test(rawBase) ? rawBase : `${rawBase}/v1`;
   const headers = { "Content-Type": "application/json" };
   const apiKey = process.env.IMPULSE_TTS_API_KEY || process.env.IMPULSE_LOCAL_API_KEY || "";
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const numericSpeed = Number(speed);
+  const clampedSpeed = Number.isFinite(numericSpeed) ? Math.max(0.5, Math.min(2.0, numericSpeed)) : 1.0;
   const body = {
     model: model || process.env.IMPULSE_TTS_MODEL || "kokoro",
     voice: voice === "cedar" ? "af_heart" : voice,
     input: text,
     response_format: "mp3",
   };
+  if (Math.abs(clampedSpeed - 1.0) >= 0.01) body.speed = Number(clampedSpeed.toFixed(2));
   if (voiceStyle || voiceTone) body.instructions = buildTtsInstructions(voiceStyle, voiceTone);
   const res = await fetch(`${base}/audio/speech`, {
     method: "POST",
@@ -582,7 +683,109 @@ async function ttsOpenAiCompat(text, outPath, voice = "af_heart", { voiceStyle =
   await fs.writeFile(outPath, Buffer.from(await res.arrayBuffer()));
 }
 
-async function ttsKokoro(text, outPath, voice = "af_heart", { voiceStyle = "documentary", voiceTone = "", baseUrl = "", model = "" } = {}) {
+const KOKORO_MLX_UV_ARGS = [
+  "run",
+  "--with", "mlx-audio",
+  "--with", "soundfile",
+  "--with", "misaki[en]",
+  "--with", "num2words",
+  "--with", "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+];
+
+/**
+ * Single-process batched Kokoro-MLX synthesis: loads mlx-community/Kokoro-82M-bf16 ONCE
+ * and synthesizes all jobs (including split closing takes at distinct speeds) in a single
+ * Python invocation (~3-4x faster cold-cache Stage 2 TTS on Apple Silicon).
+ */
+export async function ttsKokoroBatch(jobs, { model = "" } = {}) {
+  if (!Array.isArray(jobs) || jobs.length === 0) return;
+  const hasUv = spawnSync("which", ["uv"], { encoding: "utf8" }).status === 0;
+  if (!hasUv) {
+    throw new Error("Kokoro TTS requires either IMPULSE_KOKORO_URL (OpenAI-compatible Kokoro server) or `uv` + Apple Silicon `mlx-audio`.");
+  }
+  const rawModel = String(model || process.env.IMPULSE_TTS_MODEL || "").trim();
+  const modelName = rawModel && (rawModel.includes("/") || rawModel.startsWith("."))
+    ? rawModel
+    : "mlx-community/Kokoro-82M-bf16";
+  const manifestPath = path.join(os.tmpdir(), `impulse_kokoro_batch_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.json`);
+  const preparedJobs = jobs.map((j, idx) => {
+    const outPath = path.resolve(j.outPath);
+    const isWav = /\.wav$/i.test(outPath);
+    const wavPath = isWav ? outPath : outPath.replace(/\.[^.]+$/, `.kokoro_${idx}.wav`);
+    const spd = Number(j.speed);
+    return {
+      text: String(j.text || ""),
+      voice: !j.voice || j.voice === "cedar" ? "af_heart" : String(j.voice),
+      speed: Number.isFinite(spd) ? Math.max(0.5, Math.min(2.0, spd)) : 1.0,
+      wavPath,
+      outPath,
+      isWav,
+      trimEdges: Boolean(j.trimEdges),
+    };
+  });
+  await fs.writeFile(manifestPath, JSON.stringify({ model: modelName, jobs: preparedJobs }), "utf8");
+  const py = `
+import json, sys, numpy as np, soundfile as sf
+from mlx_audio.tts.utils import load_model
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    spec = json.load(f)
+
+model = load_model(spec["model"])
+for job in spec["jobs"]:
+    chunks = []
+    sr = 24000
+    for res in model.generate(text=job["text"], voice=job["voice"], speed=float(job.get("speed", 1.0))):
+        chunks.append(res.audio)
+        sr = getattr(res, "sample_rate", sr)
+    audio = np.concatenate([np.asarray(c, dtype=np.float32).reshape(-1) for c in chunks]) if chunks else np.zeros(int(sr * 0.1), dtype=np.float32)
+    if job.get("trimEdges") and len(audio) > int(sr * 0.12):
+        amp = np.abs(audio)
+        active = np.where(amp > 0.008)[0]
+        if len(active) > 0:
+            guard = int(sr * 0.025)
+            s_idx = max(0, int(active[0]) - guard)
+            e_idx = min(len(audio), int(active[-1]) + guard)
+            audio = audio[s_idx:e_idx]
+    sf.write(job["wavPath"], audio, sr)
+`;
+  try {
+    await new Promise((resolve, reject) => {
+      const child = spawn("uv", [...KOKORO_MLX_UV_ARGS, "python", "-c", py, manifestPath], {
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let stderr = "";
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("Kokoro MLX batch TTS timed out after 300s"));
+      }, 300000);
+      child.stderr.on("data", (d) => { stderr += d.toString(); });
+      child.on("error", (err) => { clearTimeout(timer); reject(err); });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (code !== 0) {
+          reject(new Error(`Kokoro MLX batch TTS failed (exit ${code}): ${stderr.slice(-300)}`));
+          return;
+        }
+        resolve();
+      });
+    });
+
+    for (const j of preparedJobs) {
+      if (!fsSync.existsSync(j.wavPath)) {
+        throw new Error(`Kokoro MLX batch TTS missing output: ${j.wavPath}`);
+      }
+      if (!j.isWav) {
+        execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", j.wavPath, "-c:a", "libmp3lame", "-b:a", "128k", j.outPath]);
+        await fs.rm(j.wavPath, { force: true }).catch(() => {});
+      }
+    }
+  } finally {
+    await fs.rm(manifestPath, { force: true }).catch(() => {});
+  }
+}
+
+async function ttsKokoro(text, outPath, voice = "af_heart", { voiceStyle = "documentary", voiceTone = "", baseUrl = "", model = "", speed = 1.0 } = {}) {
   const resolvedBase = baseUrl || process.env.IMPULSE_KOKORO_URL || process.env.IMPULSE_TTS_BASE_URL;
   if (resolvedBase) {
     return ttsOpenAiCompat(text, outPath, voice, {
@@ -590,55 +793,20 @@ async function ttsKokoro(text, outPath, voice = "af_heart", { voiceStyle = "docu
       voiceTone,
       baseUrl: resolvedBase,
       model: model || process.env.IMPULSE_TTS_MODEL || "kokoro",
+      speed,
     });
   }
-  const hasUv = spawnSync("which", ["uv"], { encoding: "utf8" }).status === 0;
-  if (!hasUv) {
-    throw new Error("Kokoro TTS requires either IMPULSE_KOKORO_URL (OpenAI-compatible Kokoro server) or `uv` + Apple Silicon `mlx-audio`.");
-  }
-  const wavTmp = outPath.replace(/\.[^.]+$/, ".kokoro.wav");
-  const kokoroVoice = voice === "cedar" ? "af_heart" : voice;
-  const py = `
-import sys, soundfile as sf
-from mlx_audio.tts.utils import load_model
-model = load_model("mlx-community/Kokoro-82M-bf16")
-chunks = []
-sr = 24000
-for res in model.generate(text=sys.argv[1], voice=sys.argv[2], speed=1.0):
-    chunks.append(res.audio)
-    sr = getattr(res, "sample_rate", sr)
-import numpy as np
-audio = np.concatenate([np.asarray(c).reshape(-1) for c in chunks])
-sf.write(sys.argv[3], audio, sr)
-`;
-  const run = spawnSync(
-    "uv",
-    [
-      "run",
-      "--with", "mlx-audio",
-      "--with", "soundfile",
-      "--with", "misaki[en]",
-      "--with", "num2words",
-      "--with", "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
-      "python", "-c", py, text, kokoroVoice, wavTmp,
-    ],
-    {
-      encoding: "utf8",
-      timeout: 180000,
-    }
-  );
-  if (run.status !== 0 || !fsSync.existsSync(wavTmp)) {
-    throw new Error(`Kokoro MLX TTS failed: ${(run.stderr || "").slice(-260)}`);
-  }
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wavTmp, "-c:a", "libmp3lame", "-b:a", "128k", outPath]);
-  await fs.rm(wavTmp, { force: true }).catch(() => {});
+  await ttsKokoroBatch([{ text, voice, speed, outPath }], { model });
 }
 
-async function ttsLocalSystem(text, outPath, voice) {
+async function ttsLocalSystem(text, outPath, voice, { speed = 1.0 } = {}) {
+  const numericSpeed = Number(speed);
+  const clampedSpeed = Number.isFinite(numericSpeed) ? Math.max(0.6, Math.min(1.6, numericSpeed)) : 1.0;
   const hasSay = spawnSync("which", ["say"], { encoding: "utf8" }).status === 0;
   if (hasSay) {
     const aiff = outPath.replace(/\.[^.]+$/, ".aiff");
-    const args = ["-r", "165", "-o", aiff];
+    const rate = String(Math.round(165 * clampedSpeed));
+    const args = ["-r", rate, "-o", aiff];
     if (voice && voice !== "cedar") args.unshift("-v", voice);
     args.push(text);
     execFileSync("say", args);
@@ -649,7 +817,8 @@ async function ttsLocalSystem(text, outPath, voice) {
   const hasEspeak = spawnSync("which", ["espeak-ng"], { encoding: "utf8" }).status === 0;
   if (hasEspeak) {
     const wav = outPath.replace(/\.[^.]+$/, ".espeak.wav");
-    execFileSync("espeak-ng", ["-s", "150", "-w", wav, text]);
+    const rate = String(Math.round(150 * clampedSpeed));
+    execFileSync("espeak-ng", ["-s", rate, "-w", wav, text]);
     execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wav, "-c:a", "libmp3lame", "-b:a", "128k", outPath]);
     await fs.rm(wav, { force: true }).catch(() => {});
     return;
@@ -657,33 +826,77 @@ async function ttsLocalSystem(text, outPath, voice) {
   throw new Error("Local TTS requested but neither macOS `say` nor `espeak-ng` is installed.");
 }
 
-async function synthesizeRawAudio({ scene, outPath, voice, voiceStyle, ttsProvider, ttsModel = "", ttsBaseUrl = "", ttsFn }) {
-  if (scene.audioFile) {
+async function synthesizeRawAudio({ scene, text, outPath, voice, voiceStyle, ttsProvider, ttsModel = "", ttsBaseUrl = "", ttsFn, speed = 1.0 }) {
+  const spokenText = text !== undefined ? text : scene.narration;
+  if (scene.audioFile && text === undefined) {
     await fs.copyFile(path.resolve(scene.audioFile), outPath);
     return;
   }
   if (typeof ttsFn === "function") {
-    await ttsFn(scene.narration, outPath, { voice, voiceStyle, scene });
+    await ttsFn(spokenText, outPath, { voice, voiceStyle, scene, speed });
     return;
   }
   const p = validateTtsProvider(ttsProvider);
   if (p === "local" || p === "macos-say") {
-    await ttsLocalSystem(scene.narration, outPath, voice);
+    await ttsLocalSystem(spokenText, outPath, voice, { speed });
     return;
   }
   if (p === "kokoro") {
-    await ttsKokoro(scene.narration, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", baseUrl: ttsBaseUrl, model: ttsModel });
+    await ttsKokoro(spokenText, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", baseUrl: ttsBaseUrl, model: ttsModel, speed });
     return;
   }
   if (p === "openai-compat" || p === "local-api") {
-    await ttsOpenAiCompat(scene.narration, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", baseUrl: ttsBaseUrl, model: ttsModel });
+    await ttsOpenAiCompat(spokenText, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", baseUrl: ttsBaseUrl, model: ttsModel, speed });
     return;
   }
   if (p === "openai") {
-    await ttsOpenAi(scene.narration, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "" });
+    await ttsOpenAi(spokenText, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", speed });
     return;
   }
   throw new Error(`Unsupported TTS provider "${ttsProvider}". Supported providers: ${SUPPORTED_TTS_PROVIDERS.join(", ")}`);
+}
+
+async function stitchClosingSegments(segments, outMp3Path) {
+  const workDir = path.dirname(outMp3Path);
+  const prefix = path.basename(outMp3Path, path.extname(outMp3Path));
+  const concatEntries = [];
+  const tempFiles = [];
+  try {
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const normWav = path.join(workDir, `${prefix}_seg${i}_norm.wav`);
+      tempFiles.push(normWav);
+      // Trim raw TTS edge silence + normalize per-take loudness so decelerated takes match body volume seamlessly
+      execFileSync("ffmpeg", [
+        "-y", "-loglevel", "error", "-i", seg.path,
+        "-af", "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.025,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.035,areverse,loudnorm=I=-18:TP=-1.5:LRA=9",
+        "-ar", "44100", "-ac", "1", normWav,
+      ]);
+      concatEntries.push(normWav);
+      const pause = Number(seg.pauseAfterSec) || 0;
+      if (pause >= 0.04 && i < segments.length - 1) {
+        const silWav = path.join(workDir, `${prefix}_sil${i}.wav`);
+        tempFiles.push(silWav);
+        execFileSync("ffmpeg", [
+          "-y", "-loglevel", "error",
+          "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+          "-t", pause.toFixed(3),
+          "-ar", "44100", "-ac", "1", silWav,
+        ]);
+        concatEntries.push(silWav);
+      }
+    }
+    const listFile = path.join(workDir, `${prefix}_stitch.txt`);
+    tempFiles.push(listFile);
+    await fs.writeFile(listFile, concatEntries.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n"), "utf8");
+    execFileSync("ffmpeg", [
+      "-y", "-loglevel", "error",
+      "-f", "concat", "-safe", "0", "-i", listFile,
+      "-c:a", "libmp3lame", "-b:a", "128k", outMp3Path,
+    ]);
+  } finally {
+    await Promise.all(tempFiles.map((f) => fs.rm(f, { force: true }).catch(() => {})));
+  }
 }
 
 /**
@@ -791,8 +1004,32 @@ function appendSilentTailPad(wav44k, mp3Path, extraPadSec) {
   return Number(durationSec.toFixed(3));
 }
 
+function trimAudioTailTo(wav44k, mp3Path, targetDurSec) {
+  const clampedDur = Math.max(0.4, Number(targetDurSec)).toFixed(3);
+  const fadeStart = Math.max(0, Number(targetDurSec) - 0.05).toFixed(3);
+  const trimmedWav = wav44k.replace(/\.wav$/i, ".tailtrim.wav");
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error", "-i", wav44k,
+    "-t", clampedDur,
+    "-af", `afade=t=out:st=${fadeStart}:d=0.05`,
+    "-ar", "44100", "-ac", "2", trimmedWav,
+  ]);
+  fsSync.renameSync(trimmedWav, wav44k);
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error", "-i", wav44k,
+    "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "libmp3lame", "-b:a", "128k", mp3Path,
+  ]);
+  const durationSec = Number(
+    execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", wav44k], {
+      encoding: "utf8",
+    }).trim()
+  );
+  return Number(durationSec.toFixed(3));
+}
+
 /**
- * Parallel TTS + SHA-256 disk cache + single batched Parakeet-MLX alignment across all scenes.
+ * Parallel TTS (with single-process batched local Kokoro-MLX & split closing deceleration) +
+ * SHA-256 disk cache + single batched Parakeet-MLX alignment across all scenes.
  */
 export async function synthesizeAndAlignScenes({
   scenes,
@@ -809,6 +1046,7 @@ export async function synthesizeAndAlignScenes({
   cacheDir = DEFAULT_CACHE_DIR,
   noCache = false,
   tailHoldSec = 1.1,
+  endingArchetype = "auto",
 }) {
   const rawTail = tailHoldSec !== undefined && tailHoldSec !== null && Number.isFinite(Number(tailHoldSec))
     ? Number(tailHoldSec)
@@ -820,6 +1058,15 @@ export async function synthesizeAndAlignScenes({
       : resolvedTailHoldSec >= 1.0
         ? Math.max(0.85, resolvedTailHoldSec - 0.15)
         : Math.max(0.35, resolvedTailHoldSec - 0.10);
+  const explicitEndingNorm = endingArchetype === false || endingArchetype === "none"
+    ? null
+    : normalizeEndingArchetype(endingArchetype);
+  const activeEndingSpec = explicitEndingNorm === null
+    ? null
+    : explicitEndingNorm !== "auto"
+      ? ENDING_ARCHETYPES[explicitEndingNorm]
+      : (Array.isArray(scenes) && scenes.length > 1 ? ENDING_ARCHETYPES.systems_zoomout : null);
+
   const needsProviderValidation =
     typeof ttsFn !== "function" &&
     (!Array.isArray(scenes) || scenes.length === 0 || scenes.some((sc) => !sc?.audioFile));
@@ -841,23 +1088,67 @@ export async function synthesizeAndAlignScenes({
   await fs.mkdir(workDir, { recursive: true });
   if (!noCache && cacheDir) await fs.mkdir(cacheDir, { recursive: true });
 
-  // Step 1: Parallel TTS & normalization (or instant cache restore)
-  const prepared = await Promise.all(
+  const resolvedKokoroRemoteBase = ttsBaseUrl || process.env.IMPULSE_KOKORO_URL || process.env.IMPULSE_TTS_BASE_URL || "";
+  const useLocalKokoroBatch = validatedTtsProvider === "kokoro" && !resolvedKokoroRemoteBase && typeof ttsFn !== "function";
+
+  // Step 1A: Plan per-scene paths, cache hits, and split closing deceleration takes
+  const plans = await Promise.all(
     scenes.map(async (scene, idx) => {
+      const isFinalScene = idx === scenes.length - 1;
       const sceneKey = scene.id || `s${idx + 1}`;
       const rawAudio = path.join(workDir, `${sceneKey}_raw.mp3`);
       const wav44k = path.join(workDir, `${sceneKey}_44k.wav`);
       const wav16k = path.join(workDir, `${sceneKey}_16k.wav`);
       const mp3Path = path.join(workDir, `${sceneKey}.mp3`);
+      const closingSpec = isFinalScene && activeEndingSpec ? activeEndingSpec : null;
       const pauseAfterSec = scene.pauseAfterSec !== undefined
         ? Number(scene.pauseAfterSec)
-        : (idx === scenes.length - 1 ? Math.min(0.85, Math.max(0.55, vSpec.defaultPauseSec)) : vSpec.defaultPauseSec);
-      const sceneTailTargetSec = idx === scenes.length - 1 && resolvedTailHoldSec > 0
-        ? Math.min(resolvedTailHoldSec, 0.85)
+        : (closingSpec ? closingSpec.tailHoldSec : (isFinalScene ? Math.min(0.95, Math.max(0.55, vSpec.defaultPauseSec)) : vSpec.defaultPauseSec));
+      const sceneTailTargetSec = isFinalScene && resolvedTailHoldSec > 0
+        ? (closingSpec ? closingSpec.tailHoldSec : Math.min(resolvedTailHoldSec, 0.95))
         : resolvedTailHoldSec;
-      const effectivePadSec = idx === scenes.length - 1 && resolvedTailHoldSec > 0
-        ? Math.min(0.85, Math.max(pauseAfterSec, sceneTailTargetSec))
+      const effectivePadSec = isFinalScene && resolvedTailHoldSec > 0
+        ? sceneTailTargetSec
         : Math.max(pauseAfterSec, sceneTailTargetSec);
+
+      const useClosingSplit = Boolean(
+        closingSpec &&
+        !scene.audioFile &&
+        typeof ttsFn !== "function" &&
+        scene.narration &&
+        String(scene.narration).trim().length > 0
+      );
+      const splitParts = useClosingSplit ? splitClosingNarration(scene.narration) : null;
+      const closingSegments = [];
+      if (splitParts && (splitParts.body || (splitParts.setup && splitParts.button))) {
+        if (splitParts.body) {
+          closingSegments.push({
+            role: "body",
+            text: splitParts.body,
+            speed: 1.0,
+            pauseAfterSec: closingSpec.breathSec,
+            path: path.join(workDir, `${sceneKey}_part_body.mp3`),
+          });
+        }
+        if (splitParts.setup) {
+          closingSegments.push({
+            role: "setup",
+            text: splitParts.setup,
+            speed: closingSpec.setupSpeed,
+            pauseAfterSec: closingSpec.pauseMidSec,
+            path: path.join(workDir, `${sceneKey}_part_setup.mp3`),
+          });
+        }
+        if (splitParts.button) {
+          closingSegments.push({
+            role: "button",
+            text: splitParts.button,
+            speed: closingSpec.buttonSpeed,
+            pauseAfterSec: 0,
+            path: path.join(workDir, `${sceneKey}_part_button.mp3`),
+          });
+        }
+      }
 
       const cacheKey =
         !noCache && !scene.audioFile && typeof ttsFn !== "function"
@@ -869,10 +1160,11 @@ export async function synthesizeAndAlignScenes({
               voiceStyle: effectiveVoiceStyle,
               voiceTone: scene.voiceTone || "",
               pauseAfterSec,
-              tailHoldSec: resolvedTailHoldSec,
+              tailHoldSec: sceneTailTargetSec,
               vibe: vSpec.id,
               ttsModel,
               ttsBaseUrl,
+              closingArchetype: closingSegments.length >= 2 ? closingSpec.id : "",
             })
           : null;
       const cacheMetaPath = cacheKey && cacheDir ? path.join(cacheDir, `${cacheKey}.json`) : null;
@@ -885,7 +1177,9 @@ export async function synthesizeAndAlignScenes({
           await fs.copyFile(cacheWavPath, wav44k);
           await fs.copyFile(cacheMp3Path, mp3Path);
           return {
-            scene, sceneKey, wav44k, wav16k, mp3Path,
+            idx, isFinalScene, closingSpec, sceneTailTargetSec, effectivePadSec,
+            scene, sceneKey, rawAudio, wav44k, wav16k, mp3Path,
+            closingSegments: [],
             durationSec: cached.durationSec,
             silences: cached.silences || [],
             words: cached.words || [],
@@ -896,18 +1190,86 @@ export async function synthesizeAndAlignScenes({
         } catch {}
       }
 
-      await synthesizeRawAudio({ scene, outPath: rawAudio, voice, voiceStyle: effectiveVoiceStyle, ttsProvider: validatedTtsProvider, ttsModel, ttsBaseUrl, ttsFn });
-      const { durationSec, silences } = normalizeAudioFiles(rawAudio, wav44k, wav16k, mp3Path, { pauseAfterSec: effectivePadSec });
       return {
-        scene, sceneKey, wav44k, wav16k, mp3Path,
-        durationSec, silences,
-        words: null,
+        idx, isFinalScene, closingSpec, sceneTailTargetSec, effectivePadSec,
+        scene, sceneKey, rawAudio, wav44k, wav16k, mp3Path,
+        closingSegments: closingSegments.length >= 2 ? closingSegments : [],
+        durationSec: 0, silences: [], words: null,
         alignerUsed: "acoustic-proportional",
         cacheHit: false,
         cacheMetaPath, cacheWavPath, cacheMp3Path,
       };
     })
   );
+
+  // Step 1B: Synthesize uncached audio — single-process batched Kokoro-MLX or parallel provider requests
+  const uncachedPlans = plans.filter((p) => !p.cacheHit);
+  if (useLocalKokoroBatch) {
+    const batchJobs = [];
+    for (const p of uncachedPlans) {
+      if (p.scene.audioFile) {
+        await fs.copyFile(path.resolve(p.scene.audioFile), p.rawAudio);
+      } else if (p.closingSegments.length >= 2) {
+        for (const seg of p.closingSegments) {
+          batchJobs.push({ text: seg.text, voice, speed: seg.speed, outPath: seg.path, trimEdges: true });
+        }
+      } else {
+        batchJobs.push({ text: p.scene.narration, voice, speed: 1.0, outPath: p.rawAudio, trimEdges: false });
+      }
+    }
+    if (batchJobs.length > 0) {
+      await ttsKokoroBatch(batchJobs, { model: ttsModel });
+    }
+    for (const p of uncachedPlans) {
+      if (p.closingSegments.length >= 2) {
+        await stitchClosingSegments(p.closingSegments, p.rawAudio);
+        await Promise.all(p.closingSegments.map((s) => fs.rm(s.path, { force: true }).catch(() => {})));
+      }
+    }
+  } else {
+    await Promise.all(
+      uncachedPlans.map(async (p) => {
+        if (p.closingSegments.length >= 2) {
+          await Promise.all(
+            p.closingSegments.map((seg) =>
+              synthesizeRawAudio({
+                scene: p.scene,
+                text: seg.text,
+                outPath: seg.path,
+                voice,
+                voiceStyle: effectiveVoiceStyle,
+                ttsProvider: validatedTtsProvider,
+                ttsModel,
+                ttsBaseUrl,
+                ttsFn,
+                speed: seg.speed,
+              })
+            )
+          );
+          await stitchClosingSegments(p.closingSegments, p.rawAudio);
+          await Promise.all(p.closingSegments.map((s) => fs.rm(s.path, { force: true }).catch(() => {})));
+        } else {
+          await synthesizeRawAudio({
+            scene: p.scene,
+            outPath: p.rawAudio,
+            voice,
+            voiceStyle: effectiveVoiceStyle,
+            ttsProvider: validatedTtsProvider,
+            ttsModel,
+            ttsBaseUrl,
+            ttsFn,
+          });
+        }
+      })
+    );
+  }
+
+  // Step 1C: Normalize uncached audio files to 44.1k stereo WAV, 16k mono WAV, and 128k MP3
+  const prepared = plans.map((p) => {
+    if (p.cacheHit) return p;
+    const { durationSec, silences } = normalizeAudioFiles(p.rawAudio, p.wav44k, p.wav16k, p.mp3Path, { pauseAfterSec: p.effectivePadSec });
+    return { ...p, durationSec, silences };
+  });
 
   // Step 2: Single batched Parakeet-MLX alignment for all uncached scenes
   const needAlign = prepared.filter((p) => !p.cacheHit);
@@ -940,19 +1302,34 @@ export async function synthesizeAndAlignScenes({
       }
     }
 
-    // Visual settle tail hold guarantee: crisp 0.85s cap on final scene, full breathing tail between scenes
-    const isFinalScene = p.idx === prepared.length - 1;
-    const sceneTailCap = isFinalScene && resolvedTailHoldSec > 0 ? Math.min(resolvedTailHoldSec, 0.85) : resolvedTailHoldSec;
-    const sceneMinTail = isFinalScene && minTailHoldSec > 0 ? Math.min(minTailHoldSec, 0.70) : minTailHoldSec;
+    // Visual settle tail hold guarantee: exact archetype cadence tail on final scene, full breathing tail between scenes
+    const isFinalScene = p.isFinalScene;
+    const sceneTailCap = isFinalScene && resolvedTailHoldSec > 0
+      ? (p.closingSpec ? p.closingSpec.tailHoldSec : Math.min(resolvedTailHoldSec, 0.95))
+      : resolvedTailHoldSec;
+    const sceneMinTail = isFinalScene && minTailHoldSec > 0
+      ? Math.max(0.42, sceneTailCap - 0.12)
+      : minTailHoldSec;
     const lastWordEnd = words.length > 0 ? words[words.length - 1].e : null;
-    if (sceneMinTail > 0 && lastWordEnd !== null && durationSec - lastWordEnd < sceneMinTail) {
-      const extraPad = Number((sceneTailCap - Math.max(0, durationSec - lastWordEnd)).toFixed(3));
-      if (extraPad > 0.04) {
-        const prevDur = durationSec;
-        durationSec = appendSilentTailPad(p.wav44k, p.mp3Path, extraPad);
-        const tailSilStart = Number(Math.max(lastWordEnd + 0.04, prevDur - 0.02).toFixed(3));
-        if (durationSec - tailSilStart >= 0.22) {
-          silences.push({ s: tailSilStart, e: durationSec });
+    if (sceneMinTail > 0 && lastWordEnd !== null) {
+      const actualTail = durationSec - lastWordEnd;
+      if (actualTail < sceneMinTail) {
+        const extraPad = Number((sceneTailCap - Math.max(0, actualTail)).toFixed(3));
+        if (extraPad > 0.04) {
+          const prevDur = durationSec;
+          durationSec = appendSilentTailPad(p.wav44k, p.mp3Path, extraPad);
+          const tailSilStart = Number(Math.max(lastWordEnd + 0.04, prevDur - 0.02).toFixed(3));
+          if (durationSec - tailSilStart >= 0.22) {
+            silences.push({ s: tailSilStart, e: durationSec });
+          }
+        }
+      } else if (isFinalScene && !p.scene.audioFile && alignerUsed === "parakeet-mlx" && actualTail > sceneTailCap + 0.18) {
+        // Prevent excess dead-air silence (> target + 0.18s) on final TTS scene without cutting user audioFile or fallback alignment
+        const targetDur = Number((lastWordEnd + sceneTailCap).toFixed(3));
+        durationSec = trimAudioTailTo(p.wav44k, p.mp3Path, targetDur);
+        for (let i = silences.length - 1; i >= 0; i--) {
+          if (silences[i].s >= durationSec) silences.splice(i, 1);
+          else if (silences[i].e > durationSec) silences[i].e = durationSec;
         }
       }
     }
@@ -971,7 +1348,7 @@ export async function synthesizeAndAlignScenes({
     const localScene = [{ ...p.scene, i: 0, s: 0, e: durationSec }];
     const { chunks, sceneWordMaps } = buildSentenceLockedSubtitles(localScene, words, silences, {
       maxWords: vSpec.captionMaxWords,
-      tailHoldSec: resolvedTailHoldSec,
+      tailHoldSec: sceneTailCap,
     });
     const subAudit = auditSubtitlePauseGaps(chunks);
 
@@ -986,6 +1363,8 @@ export async function synthesizeAndAlignScenes({
       pauseLeaks: subAudit.leakCount,
       alignerUsed,
       cacheHit: p.cacheHit,
+      closingArchetype: p.closingSpec ? p.closingSpec.id : null,
+      speechEndSec: lastWordEnd !== null ? Number(lastWordEnd.toFixed(3)) : Number(Math.max(0, durationSec - sceneTailCap).toFixed(3)),
     });
   }
   return results;
@@ -1007,6 +1386,7 @@ export async function synthesizeAndAlignScene(opts) {
     cacheDir: opts.cacheDir,
     noCache: opts.noCache,
     tailHoldSec: opts.tailHoldSec,
+    endingArchetype: opts.endingArchetype ?? "none",
   });
   return res;
 }

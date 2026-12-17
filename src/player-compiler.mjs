@@ -11,7 +11,8 @@
  *      - Smooth scene crossfades & micro impact punches + X-Ray-gated HUD
  *      - Keyboard shortcuts (Space, Left/Right seek, 1-9 scenes, Escape closes settings) + Live DOM X-Ray
  */
-import { MOTION_KIT_BROWSER_SOURCE, resolveSfxProfile } from "./motion-kit.mjs";
+import { MOTION_KIT_BROWSER_SOURCE, resolveSfxProfile, resolveBgmProfile } from "./motion-kit.mjs";
+import { ENDING_ARCHETYPES, normalizeEndingArchetype } from "./story-craft.mjs";
 
 function esc(s) {
   return String(s ?? "")
@@ -75,6 +76,8 @@ export function compilePharosEmbedBundle({
   themeAlert = "#fb5a6a",
   themeWin = "#2dd4bf",
   vibe = "editorial",
+  endingArchetype = "systems_zoomout",
+  musicMode = "subtle",
   defaultViewport = "auto",
   audioSrc,
   posterDesktop = "",
@@ -91,6 +94,13 @@ export function compilePharosEmbedBundle({
   const isKinetic = vibe === "punchy" || vibe === "doomscroll";
   const capTheme = captionTheme || "precision";
   const resolvedSfxProfile = resolveSfxProfile(themeId || sfxProfile || (isKinetic ? "default" : "editorial_paper"));
+  const resolvedBgmProfile = resolveBgmProfile(themeId || sfxProfile || (isKinetic ? "default" : "editorial_paper"));
+  const normEnding = normalizeEndingArchetype(endingArchetype);
+  const endingSpec = ENDING_ARCHETYPES[normEnding !== "auto" ? normEnding : "systems_zoomout"] || ENDING_ARCHETYPES.systems_zoomout;
+  const resolvedMusicMode =
+    musicMode === false || ["off", "none", "false"].includes(String(musicMode ?? "subtle").trim().toLowerCase())
+      ? "off"
+      : "subtle";
   const effSfxLegacy = typeof sfxProfile === "string" ? sfxProfile : (isKinetic ? "pop_zine" : "editorial");
   const capAccent = capTheme === "arcade_hud" ? "#2dd4bf" : capTheme === "sketch_doodle" ? "#fde047" : "#facc15";
   const capBorder = capTheme === "arcade_hud" ? "#38bdf8" : capTheme === "pop_zine" ? "#141413" : capTheme === "sketch_doodle" ? "#1e293b" : "rgba(250, 248, 245, 0.28)";
@@ -108,7 +118,13 @@ export function compilePharosEmbedBundle({
     themeName: themeName || "",
     captionTheme: capTheme,
     sfxProfile: resolvedSfxProfile,
+    bgmProfile: resolvedBgmProfile,
     sfxLegacyProfile: effSfxLegacy,
+    endingArchetype: endingSpec.id,
+    autoUnDim: endingSpec.autoUnDim !== false,
+    cadenceKind: endingSpec.cadence,
+    padStyle: endingSpec.padStyle,
+    musicMode: resolvedMusicMode,
     themeAccent,
     themeAlert,
     themeWin,
@@ -633,7 +649,18 @@ html.dark .${mountId}-wrap {
   const initVp = initMode === "auto" ? pickAutoVp(wrapEl ? wrapEl.clientWidth || 960 : 960) : initMode;
   const st = { scIdx: -1, lastBeat: -1, lastPwrKey: "", settlePlayed: false, sfxFired: Object.create(null), vpMode: initMode, vp: initVp, xray: false, rate: 1, ctrl: { update() {} } };
   const LAST_SPEECH_END = Number.isFinite(Number(DATA.lastSpeechEnd)) ? Number(DATA.lastSpeechEnd) : Math.max(0, DATA.durationSec - 0.85);
-  const SETTLE_CUE_AT = Math.min(Math.max(0.2, DATA.durationSec - 0.14), LAST_SPEECH_END + 0.12);
+  const SETTLE_CUE_AT = Math.min(Math.max(0.2, DATA.durationSec - 0.14), LAST_SPEECH_END + 0.16);
+  const BGM_ENABLED = DATA.musicMode !== "off" && DATA.padStyle !== "off";
+  const bgmProfile = DATA.bgmProfile || resolveImpulseBgmProfile(DATA.themeId || sfxProfile);
+  function syncBgm(isPlaying) {
+    if (!BGM_ENABLED || !sfx || typeof sfx.startBgm !== "function") return;
+    if (isPlaying && sfxOn && !audioEl.muted && !st.settlePlayed) {
+      const baseG = (bgmProfile && bgmProfile.padGain) || 0.042;
+      sfx.startBgm(bgmProfile, { gain: DATA.padStyle === "none" ? baseG * 0.62 : baseG });
+    } else if (typeof sfx.stopBgm === "function") {
+      sfx.stopBgm(0.18);
+    }
+  }
   frameEl.className = "${mountId}-frame " + st.vp;
 
   function makeSfxIcon(on) {
@@ -825,6 +852,9 @@ html.dark .${mountId}-wrap {
     const S = makeImpulseTimingState(api, {
       localT, dur, clock: c + 1.0, wordMap: DATA.wordMaps[idx], beatStarts: sc.beatStarts, viewport: st.vp,
       t: localT, sfx, sfxProfile, playing: isPlaying, sfxFired: st.sfxFired,
+      isFinalScene: idx === DATA.scenes.length - 1,
+      endingArchetype: DATA.endingArchetype || "systems_zoomout",
+      autoUnDim: DATA.autoUnDim !== false,
     });
     if (st.lastBeat !== S.activeBeat) {
       if (st.lastBeat >= 0 && S.activeBeat > 0 && S.activeBeat > st.lastBeat && !switchedScene && isPlaying && sfxOn) {
@@ -834,13 +864,19 @@ html.dark .${mountId}-wrap {
     }
     try { st.ctrl.update(S); } catch {}
 
-    // Subtle closing sonic resolution once after final spoken sentence (unobstructed final video frame)
-    if (c < LAST_SPEECH_END - 0.25) {
+    // Subtle music-theory harmonic cadence once after final spoken sentence (unobstructed final video frame)
+    if (c < LAST_SPEECH_END - 0.25 && st.settlePlayed) {
       st.settlePlayed = false;
+      if (isPlaying) syncBgm(true);
     }
     if (isPlaying && sfxOn && !audioEl.muted && !st.settlePlayed && c >= SETTLE_CUE_AT) {
       st.settlePlayed = true;
-      sfx.playForWorld("settle", sfxProfile, { gain: 0.68 });
+      if (typeof sfx.stopBgm === "function") sfx.stopBgm(0.42);
+      if (typeof sfx.playCadence === "function") {
+        sfx.playCadence(DATA.cadenceKind || "authentic", bgmProfile, { gain: 0.74 });
+      } else {
+        sfx.playForWorld("settle", sfxProfile, { gain: 0.68 });
+      }
     }
 
     const fadeDur = IS_KINETIC ? 0.14 : 0.22;
@@ -941,24 +977,37 @@ html.dark .${mountId}-wrap {
     if (sfxOn && !audioEl.muted) sfx.playForWorld("beat", sfxProfile, { gain: 0.45 });
     clock.play();
     syncPlayUi(true);
+    syncBgm(true);
   }
 
   function togglePlay() {
     dismissCover();
-    if (clock.isPlaying()) { clock.pause(); syncPlayUi(false); }
+    if (clock.isPlaying()) { clock.pause(); syncPlayUi(false); syncBgm(false); }
     else if (clock.currentTime() >= Math.max(0.2, DATA.durationSec - 0.15)) {
       replayFromStart();
     } else {
       if (sfxOn && !audioEl.muted && clock.currentTime() < 0.8) sfx.playForWorld("beat", sfxProfile, { gain: 0.45 });
       clock.play();
       syncPlayUi(true);
+      syncBgm(true);
     }
   }
   playBtn.onclick = togglePlay;
+  audioEl.addEventListener("play", () => {
+    syncBgm(true);
+  });
+  audioEl.addEventListener("pause", () => {
+    if (typeof sfx.stopBgm === "function") sfx.stopBgm(0.18);
+  });
   audioEl.addEventListener("ended", () => {
+    if (typeof sfx.stopBgm === "function") sfx.stopBgm(0.22);
     if (sfxOn && !audioEl.muted && !st.settlePlayed) {
       st.settlePlayed = true;
-      sfx.playForWorld("settle", sfxProfile, { gain: 0.68 });
+      if (typeof sfx.playCadence === "function") {
+        sfx.playCadence(DATA.cadenceKind || "authentic", bgmProfile, { gain: 0.74 });
+      } else {
+        sfx.playForWorld("settle", sfxProfile, { gain: 0.68 });
+      }
     }
     clock.pause();
     syncPlayUi(false);
@@ -982,6 +1031,7 @@ html.dark .${mountId}-wrap {
   function toggleMute() {
     audioEl.muted = !audioEl.muted;
     sfx.setEnabled(sfxOn && !audioEl.muted);
+    syncBgm(clock.isPlaying());
   }
 
   function applyRate(r) {
@@ -1021,6 +1071,7 @@ html.dark .${mountId}-wrap {
       sp.textContent = "SFX";
       sfxBtn.appendChild(sp);
       if (sfxOn && !audioEl.muted) sfx.playForWorld("metric", sfxProfile, { gain: 0.48 });
+      syncBgm(clock.isPlaying());
     };
   }
 

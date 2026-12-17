@@ -5,7 +5,7 @@
  *   Stage 1A: Story Architect (Narrative Arc, Cold-Open Hook, Variable Pacing, Concrete Detail Mapping + Anti-Slop Script Audit)
  *   Stage 1B || Stage 2: Parallel Overlap of Cinematographer (11 Native Multi-Ratio Formats, Motif Continuity)
  *                        + World-Matched TTS, Editorial Silence Clamping & Batched Parakeet Alignment
- *   Stage 3 : Parallel High-Detail Multi-Format Scene Authoring (default concurrency=3) + Visual Craft Audit
+ *   Stage 3 : Parallel High-Detail Multi-Format Scene Authoring (default concurrency=4) + Visual Craft Audit
  *   Stage 4A: Parallel Single-Browser Multi-Tab 3-Viewport Hybrid Chrome QA + Fast Surgical Auto-Repair (optional --repair-agent)
  *   Stage 4B: Multimodal Vision Film Critic (Dailies Review on Rendered Frames + Safe Zero-Regression Polish)
  */
@@ -26,8 +26,12 @@ import {
 import {
   IMPULSE_VIBES,
   INTAKE_BUDGETS,
+  ENDING_ARCHETYPES,
+  ENDING_ARCHETYPE_IDS,
   normalizeVibe,
   normalizeIntakeBudget,
+  normalizeEndingArchetype,
+  selectEndingArchetype,
   auditScriptAntiSlop,
   auditVisualCraft,
   enforceThemeToneCongruence,
@@ -42,7 +46,14 @@ import { compilePharosEmbedBundle, compileStandalonePlayerHtml } from "./player-
 import { IMPULSE_SYMBOLS, suggestSymbolsForTopic } from "./symbols.mjs";
 import { generateImpulseThumbnails } from "./thumbnails.mjs";
 import { createPerfTracker } from "./perf-telemetry.mjs";
-export { INTAKE_BUDGETS, normalizeIntakeBudget } from "./story-craft.mjs";
+export {
+  INTAKE_BUDGETS,
+  normalizeIntakeBudget,
+  ENDING_ARCHETYPES,
+  ENDING_ARCHETYPE_IDS,
+  normalizeEndingArchetype,
+  selectEndingArchetype,
+} from "./story-craft.mjs";
 export { buildImpulseBatch } from "./batch-runner.mjs";
 export { exportImpulseVideo, VIDEO_EXPORT_PRESETS, VIDEO_EXPORT_PRESETS_720P, resolveBuildAssets } from "./exporter-video.mjs";
 export { exportImpulsePptx, exportImpulsePdf, captureDeckSlides, buildMinimalZip } from "./exporter-deck.mjs";
@@ -193,13 +204,22 @@ async function runStoryArchitectStage({
   vibe = "editorial",
   themeId = null,
   intakeBudget = "balanced",
+  endingArchetype = "auto",
   slug,
   perf = null,
 }) {
   // Pass 1A: Story Architect (pure storytelling, hooks, variable pacing, cohesive visual world & concrete detail mapping)
-  const storyPrompt = buildStoryArchitectPrompt(topicSpec, { targetSceneCount, availableAssets, vibe, themeId, intakeBudget });
+  const normRequestedEnding = normalizeEndingArchetype(endingArchetype);
+  const storyPrompt = buildStoryArchitectPrompt(topicSpec, {
+    targetSceneCount,
+    availableAssets,
+    vibe,
+    themeId,
+    intakeBudget,
+    endingArchetype: normRequestedEnding,
+  });
   assertReferenceFree(storyPrompt, `impulse_story_${slug}`);
-  console.log(`[Impulse:${slug}] Stage 1A/4 — Story Architect [${vibe}${themeId ? ` · ${themeId}` : ""} · intake=${intakeBudget}] (${directorSpec})...`);
+  console.log(`[Impulse:${slug}] Stage 1A/4 — Story Architect [${vibe}${themeId ? ` · ${themeId}` : ""} · intake=${intakeBudget} · ending=${normRequestedEnding}] (${directorSpec})...`);
   let { data: storyPlan, sec: storySec } = await callJsonWithRepair(storyPrompt, directorSpec, `story_${slug}`, perf, "stage1a_story");
   if (!Array.isArray(storyPlan?.scenes) || storyPlan.scenes.length < 2) {
     throw new Error("Story Architect must return at least 2 scenes");
@@ -257,11 +277,12 @@ async function runCinematographerStage({
   vibe = "editorial",
   themeId = null,
   intakeBudget = "balanced",
+  endingArchetype = "systems_zoomout",
   slug,
   perf = null,
 }) {
   // Pass 1B: Cinematographer (format mix, recurring visual motif, theme-matched gauge & 3-layer detail choreography)
-  const cinePrompt = buildCinematographerPrompt(storyPlan, topicSpec, { availableAssets, mode, vibe, themeId, intakeBudget });
+  const cinePrompt = buildCinematographerPrompt(storyPlan, topicSpec, { availableAssets, mode, vibe, themeId, intakeBudget, endingArchetype });
   assertReferenceFree(cinePrompt, `impulse_cine_${slug}`);
   console.log(`[Impulse:${slug}] Stage 1B/4 — Cinematographer & Visual Continuity [${vibe}${themeId ? ` · ${themeId}` : ""}] (${directorSpec})...`);
   const { data: cinePlan, sec: cineSec } = await callJsonWithRepair(cinePrompt, directorSpec, `cine_${slug}`, perf, "stage1b_cine");
@@ -334,6 +355,8 @@ function finalizeBlueprint({
   directorSec,
   directorSpec,
   intakeBudget,
+  endingArchetype = "systems_zoomout",
+  musicMode = "subtle",
 }) {
   const themeId = requestedThemeId || normalizeThemeId(bpRaw.chosenThemeId);
   const chosenTheme = getThemeSpec(themeId);
@@ -359,7 +382,18 @@ function finalizeBlueprint({
     alertColor: chosenTheme.toneLock?.alertColor || "#e11d48",
     recurringMotif: bpRaw.recurringMotif || "",
   };
-  const blueprint = { ...bpRaw, chosenThemeId: chosenTheme.id, visualIdentity, chosenTheme, directorMode, directorSec, directorSpec, intakeBudget };
+  const blueprint = {
+    ...bpRaw,
+    chosenThemeId: chosenTheme.id,
+    visualIdentity,
+    chosenTheme,
+    directorMode,
+    directorSec,
+    directorSpec,
+    intakeBudget,
+    endingArchetype,
+    musicMode,
+  };
   return { blueprint, chosenTheme };
 }
 
@@ -427,7 +461,22 @@ Return STRICT JSON ONLY (no markdown fences):
   return { bpRaw, directorSec };
 }
 
-function buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe = "editorial", intakeBudget = "balanced", availableAssets, fnName, prefix }) {
+function buildScenePrompt({
+  topicSpec,
+  sc,
+  i,
+  totalScenes,
+  aud,
+  chosenTheme,
+  visualIdentity,
+  casualGaugeSpec,
+  vibe = "editorial",
+  intakeBudget = "balanced",
+  endingArchetype = "systems_zoomout",
+  availableAssets,
+  fnName,
+  prefix,
+}) {
   const layoutId = sc.layout;
   const lay = IMPULSE_LAYOUTS[layoutId] || IMPULSE_LAYOUTS.chambers;
   const beatSummary = (sc.beats || [])
@@ -489,14 +538,14 @@ ${LAYOUT_REFERENCE_SHOTS[layoutId] || LAYOUT_REFERENCE_SHOTS.chambers}
 
 ${codeEfficiencyDirective}
 
-${buildImpulseSceneContract(fnName, prefix, layoutId, visualIdentity, vibe, chosenTheme, { intakeBudget })}`;
+${buildImpulseSceneContract(fnName, prefix, layoutId, visualIdentity, vibe, chosenTheme, { intakeBudget, isFinalScene: i === totalScenes - 1, endingArchetype })}`;
 }
 
-async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, intakeBudget = "balanced", availableAssets, slug, agentSpec, perf = null }) {
+async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, intakeBudget = "balanced", endingArchetype = "systems_zoomout", availableAssets, slug, agentSpec, perf = null }) {
   const fnName = `mount_${slug}_s${i + 1}`;
   const prefix = `${slug.slice(0, 4)}_s${i + 1}_`;
   const layoutId = sc.layout;
-  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, intakeBudget, availableAssets, fnName, prefix });
+  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, intakeBudget, endingArchetype, availableAssets, fnName, prefix });
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await callImpulseModel(prompt, agentSpec, `svg_${slug}_${sc.id}_try${attempt}`);
@@ -523,9 +572,10 @@ function isQaClean(qa, intakeBudget = "balanced") {
   const brokenImgs = qa.brokenImages || 0;
   const pBad = qa.pacing.earlyPct < 1.0 || qa.pacing.midPct < 1.8 || qa.pacing.latePct < 0.8;
   const cogBad = intakeBudget !== "off" && Boolean(qa.cognitiveOverload);
+  const ghostBad = Boolean(qa.finalFrameGhosted);
   return {
-    dBad, tBad, mBad, fBad, vScore, brokenImgs, pBad, cogBad,
-    failing: Boolean(qa.err || qa.exceptions.length > 0 || vScore < 30 || brokenImgs > 0 || dBad > 0 || tBad > 0 || mBad > 0 || fBad > 0 || pBad || cogBad),
+    dBad, tBad, mBad, fBad, vScore, brokenImgs, pBad, cogBad, ghostBad,
+    failing: Boolean(qa.err || qa.exceptions.length > 0 || vScore < 30 || brokenImgs > 0 || dBad > 0 || tBad > 0 || mBad > 0 || fBad > 0 || pBad || cogBad || ghostBad),
   };
 }
 
@@ -537,8 +587,13 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const directorMode = opts.directorMode || "writers-room"; // "writers-room" (default) | "single-pass"
   const vibe = normalizeVibe(opts.vibe || topicSpec.vibe || "editorial");
   const intakeBudget = normalizeIntakeBudget(opts.intakeBudget ?? topicSpec.intakeBudget ?? "balanced");
+  const hasExplicitEnding = Boolean(opts.ending || opts.endingArchetype);
+  const requestedEnding = normalizeEndingArchetype(opts.ending ?? opts.endingArchetype ?? topicSpec.endingArchetype ?? "auto");
+  const hasExplicitMusic = opts.music !== undefined || opts.musicMode !== undefined;
+  const rawMusic = opts.music ?? opts.musicMode ?? topicSpec.music ?? "subtle";
+  const musicMode = rawMusic === false || ["off", "none", "false"].includes(String(rawMusic).trim().toLowerCase()) ? "off" : "subtle";
   const tailHoldSec = intakeBudget === "off" ? 0 : (INTAKE_BUDGETS[intakeBudget]?.tailHoldSec ?? 1.1);
-  const concurrency = Math.max(1, Number(opts.concurrency) || 3);
+  const concurrency = Math.max(1, Number(opts.concurrency) || 4);
   const qaConcurrency = Math.max(1, Number(opts.qaConcurrency) || concurrency);
   const requestedThemeId = normalizeThemeId(opts.theme || topicSpec.preferredThemeId);
   const defaultViewport = opts.defaultViewport || "auto";
@@ -630,6 +685,13 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           slug,
           perf,
         });
+        const singleEndingSpec = selectEndingArchetype({
+          requestedEnding,
+          narrativeArcId: bpRaw.narrativeArcId,
+          domain: topicSpec.domain,
+          title: topicSpec.title,
+          vibe,
+        });
         ({ blueprint, chosenTheme } = finalizeBlueprint({
           bpRaw,
           topicSpec,
@@ -640,9 +702,11 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           directorSec,
           directorSpec,
           intakeBudget,
+          endingArchetype: singleEndingSpec.id,
+          musicMode,
         }));
         await fs.writeFile(blueprintPath, JSON.stringify(blueprint, null, 2));
-        console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${directorSec}s)`);
+        console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Ending="${singleEndingSpec.id}" (${singleEndingSpec.cadence}) | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${directorSec}s)`);
       } else {
         // Stage 1A (Story Architect) locks narration first, then Stage 1B (Cinematographer) || Stage 2 (TTS + Alignment) run in parallel!
         const { storyPlan, storyAudit, effectiveStoryTheme, storySec } = await runStoryArchitectStage({
@@ -653,11 +717,21 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           vibe,
           themeId: requestedThemeId,
           intakeBudget,
+          endingArchetype: requestedEnding,
           slug,
           perf,
         });
 
-        console.log(`[Impulse:${slug}] Stage 1B || Stage 2 — Running Cinematographer in parallel with World-Matched TTS & Alignment (tailHold=${tailHoldSec}s)...`);
+        const storyChosenEnding = normalizeEndingArchetype(storyPlan.endingArchetype);
+        const resolvedEndingSpec = selectEndingArchetype({
+          requestedEnding: requestedEnding !== "auto" ? requestedEnding : storyChosenEnding,
+          narrativeArcId: storyPlan.narrativeArcId,
+          domain: topicSpec.domain,
+          title: topicSpec.title,
+          vibe,
+        });
+
+        console.log(`[Impulse:${slug}] Stage 1B || Stage 2 — Running Cinematographer in parallel with World-Matched TTS & Alignment (ending=${resolvedEndingSpec.id}, tailHold=${resolvedEndingSpec.tailHoldSec}s)...`);
         const tOverlap0 = performance.now();
         let cineResult = null;
         let cineErr = null;
@@ -674,6 +748,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
             vibe,
             themeId: effectiveStoryTheme,
             intakeBudget,
+            endingArchetype: resolvedEndingSpec.id,
             slug,
             perf,
           }),
@@ -692,6 +767,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
               cacheDir: opts.cacheDir,
               noCache,
               tailHoldSec,
+              endingArchetype: resolvedEndingSpec.id,
             });
             audSec = Number(((performance.now() - tAud0) / 1000).toFixed(2));
             perf.recordStage("stage2_audio", audSec);
@@ -713,6 +789,8 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
             directorSec,
             directorSpec,
             intakeBudget,
+            endingArchetype: resolvedEndingSpec.id,
+            musicMode,
           }));
           await fs.writeFile(blueprintPath, JSON.stringify(blueprint, null, 2));
         } else {
@@ -732,13 +810,20 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         console.log(`  Stage 1B || Stage 2 parallel overlap saved ${overlapSavedSec}s (cine=${cineSec}s, audio=${audSec}s, wall=${overlapWallSec}s)`);
 
         rawAudioList = audioResult;
-        console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${blueprint.directorSec}s)`);
+        console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Ending="${resolvedEndingSpec.id}" (${resolvedEndingSpec.cadence}) | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${blueprint.directorSec}s)`);
       }
     }
 
     if (!rawAudioList) {
       // Sequential Stage 2 fallback (used by --resume from blueprint.json and --director-mode single-pass)
-      console.log(`[Impulse:${slug}] Stage 2/4 — Parallel World-Matched TTS + Batched Acoustic Silence Clamping (tailHold=${tailHoldSec}s)...`);
+      const fallbackEndingSpec = selectEndingArchetype({
+        requestedEnding: hasExplicitEnding ? requestedEnding : (blueprint.endingArchetype || requestedEnding),
+        narrativeArcId: blueprint.narrativeArcId,
+        domain: topicSpec.domain,
+        title: topicSpec.title,
+        vibe: blueprint.vibe || vibe,
+      });
+      console.log(`[Impulse:${slug}] Stage 2/4 — Parallel World-Matched TTS + Batched Acoustic Silence Clamping (ending=${fallbackEndingSpec.id}, tailHold=${fallbackEndingSpec.tailHoldSec}s)...`);
       const tAud0 = performance.now();
       rawAudioList = await synthesizeAndAlignScenes({
         scenes: blueprint.scenes,
@@ -753,6 +838,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         cacheDir: opts.cacheDir,
         noCache,
         tailHoldSec,
+        endingArchetype: fallbackEndingSpec.id,
       });
       audSec = Number(((performance.now() - tAud0) / 1000).toFixed(2));
       perf.recordStage("stage2_audio", audSec);
@@ -771,8 +857,19 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
 
   const masterMp3 = path.join(outDir, "narration.mp3");
   const totalScenes = blueprint.scenes.length;
+  const activeEndingSpec = selectEndingArchetype({
+    requestedEnding: hasExplicitEnding ? requestedEnding : (blueprint.endingArchetype || requestedEnding),
+    narrativeArcId: blueprint.narrativeArcId,
+    domain: topicSpec.domain,
+    title: topicSpec.title,
+    vibe: blueprint.vibe || vibe,
+  });
+  const activeEndingId = activeEndingSpec.id;
+  const activeMusicMode = hasExplicitMusic ? musicMode : (blueprint.musicMode || musicMode);
+  blueprint.endingArchetype = activeEndingId;
+  blueprint.musicMode = activeMusicMode;
 
-  // Stage 3: High-Detail Multi-Format Scene Authoring (default concurrency=3 -> single parallel wave for 3-scene videos)
+  // Stage 3: High-Detail Multi-Format Scene Authoring (default concurrency=4 -> single parallel wave for 4-scene videos)
   const targetIndices = onlyScene
     ? blueprint.scenes.map((sc, i) => (sc.id === onlyScene ? i : -1)).filter((i) => i >= 0)
     : blueprint.scenes.map((_, i) => i);
@@ -806,6 +903,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         casualGaugeSpec: blueprint.casualGaugeSpec || null,
         vibe: blueprint.vibe || vibe,
         intakeBudget,
+        endingArchetype: activeEndingId,
         availableAssets,
         slug,
         agentSpec,
@@ -857,6 +955,9 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         layoutId,
         mustShowExact: sc.mustShowExact || [],
         intakeBudget,
+        isFinalScene: i === totalScenes - 1,
+        endingArchetype: activeEndingId,
+        autoUnDim: activeEndingSpec.autoUnDim !== false,
         assets: qaAssets,
         qaDir,
         tag: `${sc.id}_r${round}`,
@@ -865,8 +966,9 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
       const intakeLog = qa.maxActiveWords !== undefined
         ? ` | words=${qa.maxActiveWords} (lbl=${qa.maxActiveLabels ?? "-"}${st.cogBad ? " OVERLOAD" : ""})`
         : "";
+      const ghostLog = st.ghostBad ? ` | GHOSTED(${Math.round((qa.finalFrameGhostedRatio || 0) * 100)}%)` : "";
       console.log(
-        `  [${sc.id} ${layoutId} r${round}] score=${st.vScore} (svg=${qa.svgNodes}) | pacing=${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}% | D/T/M=${st.dBad}/${st.tBad}/${st.mBad} | missingFacts=${st.fBad}${intakeLog} | err=${qa.err || "none"}`
+        `  [${sc.id} ${layoutId} r${round}] score=${st.vScore} (svg=${qa.svgNodes}) | pacing=${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}% | D/T/M=${st.dBad}/${st.tBad}/${st.mBad} | missingFacts=${st.fBad}${intakeLog}${ghostLog} | err=${qa.err || "none"}`
       );
       if (!st.failing || round === maxRepairRounds) break;
 
@@ -888,6 +990,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         st.fBad ? `- Missing Dual-Coding labels (must render visibly in SVG <text> or .imp-html): ${JSON.stringify(qa.missingFacts)}` : "",
         st.pBad ? `- Weak temporal pacing (${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}%): animate continuously across all beats.` : "",
         st.cogBad ? `- Cognitive overload (maxActiveWords=${qa.maxActiveWords}, maxActiveLabels=${qa.maxActiveLabels}): wrap non-current beats in api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20 }) so inactive beats dim below 0.45 opacity, and trim surplus non-required labels to keep active text clean and scannable while preserving every mustShowExact label.` : "",
+        st.ghostBad ? `- Final scene frame is ghosted at p=0.96 (${Math.round((qa.finalFrameGhostedRatio || 0) * 100)}% of labels stuck below 0.42 opacity): use api.focusLayer(el, S, beatIdx) or smoothly interpolate earlier panels back to opacity=1.0 using S.endingResolve so the closing frame lands in unified 100% ink clarity.` : "",
         ...craftWarnings.map((w) => `- Visual anti-slop note: ${w}`),
       ].filter(Boolean).join("\n");
 
@@ -899,7 +1002,7 @@ Fix EVERY defect cleanly while preserving verified details, schematic richness, 
 PREVIOUS CODE:
 ${code}
 
-${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme, { intakeBudget })}`;
+${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme, { intakeBudget, isFinalScene: i === totalScenes - 1, endingArchetype: activeEndingId })}`;
 
       try {
         const rep = await callImpulseModel(repPrompt, repairSpec, `rep_${slug}_${sc.id}_r${round}`);
@@ -953,7 +1056,7 @@ CRITICAL CONSTRAINT: Apply these visual craft & detail upgrades WITHOUT introduc
 PREVIOUS VERIFIED CODE:
 ${code}
 
-${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme, { intakeBudget })}`;
+${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme, { intakeBudget, isFinalScene: i === totalScenes - 1, endingArchetype: activeEndingId })}`;
 
           try {
             const pol = await callImpulseModel(polishPrompt, agentSpec, `critic_polish_${slug}_${sc.id}`);
@@ -973,6 +1076,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
               layoutId,
               mustShowExact: sc.mustShowExact || [],
               intakeBudget,
+              isFinalScene: i === totalScenes - 1,
+              endingArchetype: activeEndingId,
+              autoUnDim: activeEndingSpec.autoUnDim !== false,
               assets: qaAssets,
               qaDir,
               tag: `${sc.id}_polished`,
@@ -1138,6 +1244,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
   const totalPacingIssues = finalScenes.reduce((a, s) => a + (isQaClean(s.qa, intakeBudget).pBad ? 1 : 0), 0);
   const totalLowVisualScore = finalScenes.reduce((a, s) => a + ((s.qa.visualScore ?? s.qa.svgNodes ?? 0) < 30 ? 1 : 0), 0);
   const totalCriticFailures = finalScenes.reduce((a, s) => a + (s.critic && !s.critic.skipped && s.critic.pass === false ? 1 : 0), 0);
+  const finalFrameGhosted = Boolean(finalScenes[finalScenes.length - 1]?.qa?.finalFrameGhosted);
   const activeWordsAvgs = finalScenes
     .map((s) => Number(s.qa?.avgActiveWords))
     .filter((n) => Number.isFinite(n) && n >= 0);
@@ -1177,6 +1284,8 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     themeAlert: chosenTheme.toneLock?.alertColor || "#fb5a6a",
     themeWin: chosenTheme.toneLock?.winColor || "#2dd4bf",
     vibe: activeVibe,
+    endingArchetype: activeEndingId,
+    musicMode: activeMusicMode,
     defaultViewport,
     durationSec,
     timelineScenes,
@@ -1220,6 +1329,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     directorMode,
     vibe: activeVibe,
     intakeBudget,
+    endingArchetype: activeEndingId,
+    endingCadence: activeEndingSpec.cadence,
+    musicMode: activeMusicMode,
     stage4aParallelWorkers,
     stage4aRepairRounds,
     intakeTelemetry,
@@ -1247,6 +1359,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
       pacingIssues: totalPacingIssues,
       lowVisualScore: totalLowVisualScore,
       cognitiveOverloadScenes,
+      finalFrameGhosted,
       criticFailures: totalCriticFailures,
       pauseLeaks: totalLeaks,
       pauseChecks: totalChecks,
@@ -1262,6 +1375,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
         totalPacingIssues === 0 &&
         totalLowVisualScore === 0 &&
         cognitiveOverloadScenes === 0 &&
+        !finalFrameGhosted &&
         totalCriticFailures === 0 &&
         totalLeaks === 0,
     },

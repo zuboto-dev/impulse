@@ -30,9 +30,11 @@ import {
   MOTION_KIT_BROWSER_SOURCE,
   buildDeterministicSfxCues,
   renderSfxTrackWav,
+  renderBackgroundMusicWav,
 } from "./motion-kit.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
 import { getThemeSpec } from "./themes.mjs";
+import { ENDING_ARCHETYPES, normalizeEndingArchetype } from "./story-craft.mjs";
 
 export const VIDEO_EXPORT_PRESETS = {
   desktop: {
@@ -265,6 +267,15 @@ function loadBuildTimeline({ buildDir, manifest, cache }) {
   const themeSpec = getThemeSpec(themeId);
   const vibe = manifest?.vibe || blueprint?.vibe || "editorial";
   const toneLock = manifest?.toneLock || themeSpec.toneLock || {};
+  const rawEnding = manifest?.endingArchetype || blueprint?.endingArchetype || "systems_zoomout";
+  const normEnding = normalizeEndingArchetype(rawEnding);
+  const endingSpec = ENDING_ARCHETYPES[normEnding !== "auto" ? normEnding : "systems_zoomout"] || ENDING_ARCHETYPES.systems_zoomout;
+  const rawMusic = manifest?.musicMode ?? blueprint?.musicMode ?? "subtle";
+  const musicMode = rawMusic === false || ["off", "none", "false"].includes(String(rawMusic).toLowerCase()) ? "off" : "subtle";
+  const lastChunk = mergedChunks.length > 0 ? mergedChunks[mergedChunks.length - 1] : null;
+  const lastSpeechEnd = lastChunk && Number.isFinite(Number(lastChunk.e))
+    ? Number(lastChunk.e)
+    : Math.max(0.2, totalDurationSec - (endingSpec.tailHoldSec || 0.95));
 
   return {
     title: manifest?.title || blueprint?.title || "Impulse Video",
@@ -276,6 +287,12 @@ function loadBuildTimeline({ buildDir, manifest, cache }) {
     themeAccent: toneLock.accentPrimary || "#0f766e",
     themeAlert: toneLock.alertColor || "#fb5a6a",
     themeWin: toneLock.winColor || "#2dd4bf",
+    endingArchetype: endingSpec.id,
+    autoUnDim: endingSpec.autoUnDim !== false,
+    cadenceKind: endingSpec.cadence,
+    padStyle: endingSpec.padStyle,
+    musicMode,
+    lastSpeechEnd,
     totalDurationSec,
     timelineScenes,
     mergedChunks,
@@ -304,6 +321,8 @@ export function buildVideoExportHarnessHtml({
   themeAlert,
   themeWin,
   includeSubtitles,
+  endingArchetype = "systems_zoomout",
+  autoUnDim = true,
   totalDurationSec,
   timelineScenes,
   mergedChunks,
@@ -350,6 +369,8 @@ export function buildVideoExportHarnessHtml({
     themeAlert,
     themeWin,
     includeSubtitles: Boolean(includeSubtitles),
+    endingArchetype: String(endingArchetype || "systems_zoomout"),
+    autoUnDim: autoUnDim !== false,
     crossfadeSec: CROSSFADE_SEC,
     totalDurationSec,
     scenes: timelineScenes,
@@ -633,6 +654,9 @@ export function buildVideoExportHarnessHtml({
       viewport: DATA.viewport,
       t: localT,
       playing: false,
+      isFinalScene: idx === DATA.scenes.length - 1,
+      endingArchetype: DATA.endingArchetype || "systems_zoomout",
+      autoUnDim: DATA.autoUnDim !== false,
     });
     try {
       curCtrl.update(S);
@@ -1068,7 +1092,9 @@ async function renderSingleViewport({
   assets,
   audioPath,
   sfxWavPath = null,
+  bgmWavPath = null,
   includeSfx = true,
+  includeMusic = true,
   sfxCueCount = 0,
   vpId,
   outPath,
@@ -1115,6 +1141,8 @@ async function renderSingleViewport({
     themeAlert: timeline.themeAlert,
     themeWin: timeline.themeWin,
     includeSubtitles,
+    endingArchetype: timeline.endingArchetype,
+    autoUnDim: timeline.autoUnDim,
     totalDurationSec: timeline.totalDurationSec,
     timelineScenes: timeline.timelineScenes,
     mergedChunks: timeline.mergedChunks,
@@ -1230,30 +1258,51 @@ async function renderSingleViewport({
 
   const hasAudio = Boolean(audioPath && fsSync.existsSync(audioPath) && format !== "gif");
   const hasSfxTrack = Boolean(hasAudio && includeSfx && sfxWavPath && fsSync.existsSync(sfxWavPath));
-  const sfxMixFilter =
-    "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.14[sfx];[nar][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]";
+  const hasBgmTrack = Boolean(hasAudio && bgmWavPath && fsSync.existsSync(bgmWavPath));
+  const buildAudioMixArgs = () => {
+    if (hasAudio && hasSfxTrack && hasBgmTrack) {
+      return [
+        "-i", audioPath,
+        "-i", sfxWavPath,
+        "-i", bgmWavPath,
+        "-filter_complex",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.14[sfx];[3:a]aresample=44100,volume=0.92[bgm];[nar][sfx][bgm]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+        "-map", "0:v:0",
+        "-map", "[aout]",
+      ];
+    }
+    if (hasAudio && hasSfxTrack) {
+      return [
+        "-i", audioPath,
+        "-i", sfxWavPath,
+        "-filter_complex",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.14[sfx];[nar][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+        "-map", "0:v:0",
+        "-map", "[aout]",
+      ];
+    }
+    if (hasAudio && hasBgmTrack) {
+      return [
+        "-i", audioPath,
+        "-i", bgmWavPath,
+        "-filter_complex",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.92[bgm];[nar][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+        "-map", "0:v:0",
+        "-map", "[aout]",
+      ];
+    }
+    if (hasAudio) {
+      return ["-i", audioPath, "-map", "0:v:0", "-map", "1:a:0"];
+    }
+    return null;
+  };
+  const audioMixArgs = buildAudioMixArgs();
 
   if (format === "mp4") {
     const args = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concatTxtPath];
-    if (hasAudio && hasSfxTrack) {
+    if (audioMixArgs) {
       args.push(
-        "-i", audioPath,
-        "-i", sfxWavPath,
-        "-filter_complex", sfxMixFilter,
-        "-map", "0:v:0",
-        "-map", "[aout]",
-        "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-t", actualVideoDur.toFixed(3),
-        "-movflags", "+faststart",
-        outPath
-      );
-    } else if (hasAudio) {
-      args.push(
-        "-i", audioPath,
-        "-map", "0:v:0",
-        "-map", "1:a:0",
+        ...audioMixArgs,
         "-c:v", "copy",
         "-c:a", "aac",
         "-b:a", "192k",
@@ -1267,16 +1316,8 @@ async function renderSingleViewport({
     await runFfmpeg(args);
   } else if (format === "webm") {
     const args = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concatTxtPath];
-    if (hasAudio && hasSfxTrack) {
-      args.push(
-        "-i", audioPath,
-        "-i", sfxWavPath,
-        "-filter_complex", sfxMixFilter,
-        "-map", "0:v:0",
-        "-map", "[aout]"
-      );
-    } else if (hasAudio) {
-      args.push("-i", audioPath, "-map", "0:v:0", "-map", "1:a:0");
+    if (audioMixArgs) {
+      args.push(...audioMixArgs);
     }
     args.push(
       "-c:v", "libvpx-vp9",
@@ -1330,6 +1371,9 @@ async function renderSingleViewport({
     durationSec: Number(actualVideoDur.toFixed(3)),
     hasAudio,
     includeSfx: Boolean(includeSfx),
+    includeMusic: Boolean(includeMusic),
+    endingArchetype: timeline.endingArchetype,
+    cadenceKind: timeline.cadenceKind,
     sfxCueCount: hasSfxTrack ? sfxCueCount : 0,
     bytes: stat.size,
     renderSec,
@@ -1361,6 +1405,8 @@ export async function exportImpulseVideo(opts = {}) {
     maxDurationSec = null,
     includeSubtitles = true,
     includeSfx = true,
+    includeMusic = undefined,
+    musicMode = undefined,
     onProgress = null,
   } = opts;
 
@@ -1424,29 +1470,54 @@ export async function exportImpulseVideo(opts = {}) {
     const targetViewports = isAll ? ["desktop", "mobile"] : [viewport];
 
     let sfxWavPath = null;
+    let bgmWavPath = null;
     let sfxCueCount = 0;
-    const wantSfxMix =
-      includeSfx !== false &&
-      Boolean(audioPath && fsSync.existsSync(audioPath)) &&
-      (format === "mp4" || format === "webm");
+    const effectiveMusicMode =
+      includeMusic === false || ["off", "none", "false"].includes(String(musicMode ?? timeline.musicMode ?? "subtle").toLowerCase())
+        ? "off"
+        : "subtle";
+    const wantMusicPad = effectiveMusicMode !== "off";
+    const hasAudioSource = Boolean(audioPath && fsSync.existsSync(audioPath)) && (format === "mp4" || format === "webm");
+    const wantSfxMix = includeSfx !== false && hasAudioSource;
+    const wantCadence = (includeSfx !== false || wantMusicPad) && hasAudioSource;
+    const audioDurSec =
+      maxDurationSec !== undefined && maxDurationSec !== null && Number(maxDurationSec) > 0
+        ? Math.min(timeline.totalDurationSec, Math.max(0.2, Number(maxDurationSec)))
+        : Math.max(0.2, timeline.totalDurationSec);
+
     if (wantSfxMix) {
-      const sfxCues = buildDeterministicSfxCues({
+      const rawCues = buildDeterministicSfxCues({
         timelineScenes: timeline.timelineScenes,
         themeId: timeline.themeId,
         vibe: timeline.vibe,
       });
+      // Avoid clashing generic settle chime when the exact music-theory cadence track is rendered
+      const sfxCues = wantCadence ? rawCues.filter((c) => c.reason !== "closing_settle") : rawCues;
       sfxCueCount = sfxCues.length;
-      const sfxDurSec =
-        maxDurationSec !== undefined && maxDurationSec !== null && Number(maxDurationSec) > 0
-          ? Math.min(timeline.totalDurationSec, Math.max(0.2, Number(maxDurationSec)))
-          : Math.max(0.2, timeline.totalDurationSec);
       const sfxBuf = renderSfxTrackWav({
-        durationSec: sfxDurSec,
+        durationSec: audioDurSec,
         cues: sfxCues,
         sampleRate: 44100,
       });
       sfxWavPath = path.join(tmpDir, "sfx_track.wav");
       await fs.writeFile(sfxWavPath, sfxBuf);
+    }
+
+    if (hasAudioSource && (wantMusicPad || wantCadence)) {
+      const bgmBuf = renderBackgroundMusicWav({
+        durationSec: audioDurSec,
+        speechEndSec: timeline.lastSpeechEnd,
+        speechChunks: timeline.mergedChunks,
+        sceneCutTimes: timeline.timelineScenes.slice(1).map((s) => s.s),
+        themeId: timeline.themeId,
+        cadenceKind: timeline.cadenceKind,
+        padStyle: timeline.padStyle,
+        padEnabled: wantMusicPad,
+        cadenceEnabled: wantCadence,
+        sampleRate: 44100,
+      });
+      bgmWavPath = path.join(tmpDir, "bgm_track.wav");
+      await fs.writeFile(bgmWavPath, bgmBuf);
     }
 
     let maxWinW = 1280;
@@ -1475,7 +1546,9 @@ export async function exportImpulseVideo(opts = {}) {
         assets,
         audioPath,
         sfxWavPath,
+        bgmWavPath,
         includeSfx: includeSfx !== false,
+        includeMusic: wantMusicPad,
         sfxCueCount,
         vpId,
         outPath: vpOutPath,
@@ -1504,6 +1577,9 @@ export async function exportImpulseVideo(opts = {}) {
         resolution,
         frameFormat,
         includeSfx: Boolean(includeSfx !== false),
+        includeMusic: wantMusicPad,
+        endingArchetype: timeline.endingArchetype,
+        cadenceKind: timeline.cadenceKind,
         sfxCueCount,
         outputs,
         totalRenderSec,

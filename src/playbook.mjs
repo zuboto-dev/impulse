@@ -494,9 +494,14 @@ export function buildImpulseSceneContract(
     : patternNote
       ? `\nTHEME MATERIAL CRAFT:${patternNote}\n`
       : "";
+  const isFinalScene = Boolean(opts?.isFinalScene);
+  const endingArchetype = String(opts?.endingArchetype || "systems_zoomout");
+  const finalSceneEndingBlock = isFinalScene
+    ? `\nFINAL-SCENE NATIVE ENDING DISCIPLINE (ARCHETYPE = "${endingArchetype}" — ZERO VAGUE OR HALF-GHOSTED FINAL FRAMES!):\n- \`S.isFinalScene\` is true and \`S.endingResolve\` eases smoothly 0->1 across the closing beat of this final scene.\n- NEVER leave half the canvas stranded at 20% ghost opacity at t=96%! Either let \`api.focusLayer(el, S, beatIdx)\` automatically un-dim earlier layers back to 100% balanced clarity on the closing beat, OR intentionally clear secondary clutter completely to 0% opacity into calm negative space around one unified closing payoff.\n- Apply smooth ease-out deceleration so secondary animations settle into a composed, unmistakable visual hold ~0.5s before EOF (while keeping alive through p=96%).\n`
+    : "";
   const idBlock = visualIdentity
-    ? `\nSHARED FILM VISUAL IDENTITY (keep consistent across ALL scenes for unified documentary craft):\n- Header Style: ${visualIdentity.headerStyle || "Editorial uppercase kicker + bold display title"}\n- Chrome / Hairline Style: ${visualIdentity.chromeStyle || "Crisp 1-2px hairline dividers, <=3px corners, schematic ticks"}\n- Accent Primary: ${visualIdentity.accentPrimary || "#0f766e"} | Accent Secondary: ${visualIdentity.accentSecondary || "#d97706"}${visualIdentity.alertColor ? ` | Alert: ${visualIdentity.alertColor}` : ""}${visualIdentity.recurringMotif ? `\n- Recurring Visual Motif (carry this thread visibly in this scene!): ${visualIdentity.recurringMotif}` : ""}\n${intakeBlock}${vibeBlock}`
-    : `${intakeBlock}${vibeBlock}`;
+    ? `\nSHARED FILM VISUAL IDENTITY (keep consistent across ALL scenes for unified documentary craft):\n- Header Style: ${visualIdentity.headerStyle || "Editorial uppercase kicker + bold display title"}\n- Chrome / Hairline Style: ${visualIdentity.chromeStyle || "Crisp 1-2px hairline dividers, <=3px corners, schematic ticks"}\n- Accent Primary: ${visualIdentity.accentPrimary || "#0f766e"} | Accent Secondary: ${visualIdentity.accentSecondary || "#d97706"}${visualIdentity.alertColor ? ` | Alert: ${visualIdentity.alertColor}` : ""}${visualIdentity.recurringMotif ? `\n- Recurring Visual Motif (carry this thread visibly in this scene!): ${visualIdentity.recurringMotif}` : ""}\n${intakeBlock}${vibeBlock}${finalSceneEndingBlock}`
+    : `${intakeBlock}${vibeBlock}${finalSceneEndingBlock}`;
 
   if (lay.openCanvas) {
     return `STRICT IMPULSE OPEN-WORLD CONTRACT (LAYOUT = "open-world"):

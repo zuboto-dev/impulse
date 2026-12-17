@@ -315,13 +315,186 @@ export function resolveSfxProfile(themeIdOrFamily) {
   return { ...SFX_WORLD_PROFILES.default };
 }
 
+export const BGM_WORLD_PROFILES = Object.freeze({
+  editorial_paper: Object.freeze({
+    id: "editorial_paper",
+    keyName: "D Major",
+    timbre: "felt",
+    lpfHz: 520,
+    padGain: 0.044,
+    notes: Object.freeze({
+      root: 146.83,   // D3
+      subdom: 196.0,  // G3
+      dom: 220.0,     // A3
+      vi: 246.94,     // B3
+      fifth: 220.0,   // A3
+      third: 293.66,  // D4
+      maj3: 369.99,   // F#4
+      ninth: 329.63,  // E4
+    }),
+  }),
+  telemetry_dark: Object.freeze({
+    id: "telemetry_dark",
+    keyName: "C Major/Minor",
+    timbre: "pad",
+    lpfHz: 460,
+    padGain: 0.042,
+    notes: Object.freeze({
+      root: 130.81,   // C3
+      subdom: 174.61, // F3
+      dom: 196.0,     // G3
+      vi: 220.0,      // A3
+      fifth: 196.0,   // G3
+      third: 261.63,  // C4
+      maj3: 329.63,   // E4
+      ninth: 293.66,  // D4
+    }),
+  }),
+  architectural_draft: Object.freeze({
+    id: "architectural_draft",
+    keyName: "F Major",
+    timbre: "felt",
+    lpfHz: 560,
+    padGain: 0.04,
+    notes: Object.freeze({
+      root: 174.61,   // F3
+      subdom: 233.08, // Bb3
+      dom: 261.63,    // C4
+      vi: 293.66,     // D4
+      fifth: 261.63,  // C4
+      third: 349.23,  // F4
+      maj3: 440.0,    // A4
+      ninth: 392.0,   // G4
+    }),
+  }),
+  field_botanical: Object.freeze({
+    id: "field_botanical",
+    keyName: "G Major",
+    timbre: "bell",
+    lpfHz: 620,
+    padGain: 0.042,
+    notes: Object.freeze({
+      root: 196.0,    // G3
+      subdom: 261.63, // C4
+      dom: 293.66,    // D4
+      vi: 329.63,     // E4
+      fifth: 293.66,  // D4
+      third: 392.0,   // G4
+      maj3: 493.88,   // B4
+      ninth: 440.0,   // A4
+    }),
+  }),
+  default: Object.freeze({
+    id: "default",
+    keyName: "Bb Major",
+    timbre: "felt",
+    lpfHz: 540,
+    padGain: 0.044,
+    notes: Object.freeze({
+      root: 116.54,   // Bb2
+      subdom: 155.56, // Eb3
+      dom: 174.61,    // F3
+      vi: 196.0,      // G3
+      fifth: 174.61,  // F3
+      third: 233.08,  // Bb3
+      maj3: 293.66,   // D4
+      ninth: 261.63,  // C4
+    }),
+  }),
+});
+
+export const CADENCE_SPECS = Object.freeze({
+  authentic: Object.freeze({
+    id: "authentic",
+    name: "Authentic (V -> I)",
+    durSec: 1.15,
+    steps: Object.freeze([
+      Object.freeze({ delay: 0.0, dur: 0.28, keys: Object.freeze(["dom", "ninth"]), ratios: Object.freeze([1, 1.5]), gain: 0.42 }),
+      Object.freeze({ delay: 0.22, dur: 0.92, keys: Object.freeze(["root", "fifth", "third", "maj3"]), ratios: Object.freeze([1, 1, 1, 1]), gain: 0.72 }),
+    ]),
+  }),
+  plagal: Object.freeze({
+    id: "plagal",
+    name: "Plagal Warm (IV -> I)",
+    durSec: 1.28,
+    steps: Object.freeze([
+      Object.freeze({ delay: 0.0, dur: 0.36, keys: Object.freeze(["subdom", "third"]), ratios: Object.freeze([1, 1]), gain: 0.44 }),
+      Object.freeze({ delay: 0.28, dur: 0.98, keys: Object.freeze(["root", "fifth", "third", "maj3"]), ratios: Object.freeze([1, 1, 1, 1]), gain: 0.70 }),
+    ]),
+  }),
+  deceptive: Object.freeze({
+    id: "deceptive",
+    name: "Deceptive Horizon (V -> vi add9)",
+    durSec: 1.38,
+    steps: Object.freeze([
+      Object.freeze({ delay: 0.0, dur: 0.30, keys: Object.freeze(["dom", "third"]), ratios: Object.freeze([1, 1]), gain: 0.38 }),
+      Object.freeze({ delay: 0.26, dur: 1.10, keys: Object.freeze(["vi", "ninth", "maj3"]), ratios: Object.freeze([1, 1, 1]), gain: 0.62 }),
+    ]),
+  }),
+  button: Object.freeze({
+    id: "button",
+    name: "Practical Button (Tight V -> I + Lock)",
+    durSec: 0.84,
+    lockThump: true,
+    steps: Object.freeze([
+      Object.freeze({ delay: 0.0, dur: 0.16, keys: Object.freeze(["dom", "third"]), ratios: Object.freeze([1, 1]), gain: 0.44 }),
+      Object.freeze({ delay: 0.13, dur: 0.68, keys: Object.freeze(["root", "third", "maj3"]), ratios: Object.freeze([1, 1, 1]), gain: 0.76 }),
+    ]),
+  }),
+  coda: Object.freeze({
+    id: "coda",
+    name: "Film Coda (3-Note Sonic Logo)",
+    durSec: 1.38,
+    steps: Object.freeze([
+      Object.freeze({ delay: 0.0, dur: 0.22, keys: Object.freeze(["fifth"]), ratios: Object.freeze([1]), gain: 0.46 }),
+      Object.freeze({ delay: 0.14, dur: 0.24, keys: Object.freeze(["third"]), ratios: Object.freeze([1]), gain: 0.50 }),
+      Object.freeze({ delay: 0.28, dur: 1.08, keys: Object.freeze(["root", "fifth", "third", "maj3"]), ratios: Object.freeze([1, 1, 1, 1]), gain: 0.72 }),
+    ]),
+  }),
+  turnaround: Object.freeze({
+    id: "turnaround",
+    name: "Loop Turnaround (IV -> V)",
+    durSec: 0.52,
+    steps: Object.freeze([
+      Object.freeze({ delay: 0.0, dur: 0.15, keys: Object.freeze(["subdom", "third"]), ratios: Object.freeze([1, 1]), gain: 0.42 }),
+      Object.freeze({ delay: 0.12, dur: 0.38, keys: Object.freeze(["dom", "ninth"]), ratios: Object.freeze([1, 1.5]), gain: 0.54 }),
+    ]),
+  }),
+});
+
+export function resolveBgmProfile(themeIdOrFamily) {
+  if (themeIdOrFamily && typeof themeIdOrFamily === "object" && themeIdOrFamily.notes && themeIdOrFamily.notes.root) {
+    return {
+      ...BGM_WORLD_PROFILES.default,
+      ...themeIdOrFamily,
+      notes: { ...BGM_WORLD_PROFILES.default.notes, ...themeIdOrFamily.notes },
+    };
+  }
+  const sfxProf = resolveSfxProfile(themeIdOrFamily);
+  const found = BGM_WORLD_PROFILES[sfxProf.id] || BGM_WORLD_PROFILES.default;
+  return { ...found, notes: { ...found.notes } };
+}
+
 export const MOTION_KIT_BROWSER_SOURCE = `
 const IMP_VIEWPORTS = ${JSON.stringify(IMPULSE_VIEWPORTS)};
 const IMP_LAYOUTS = ${JSON.stringify(IMPULSE_LAYOUTS)};
 const IMP_SFX_NAMES = ${JSON.stringify(IMPULSE_SFX_NAMES)};
 const IMP_SFX_PROFILES = ${JSON.stringify(SFX_WORLD_PROFILES)};
 const IMP_SFX_ALIASES = ${JSON.stringify(SFX_PROFILE_ALIASES)};
+const IMP_BGM_PROFILES = ${JSON.stringify(BGM_WORLD_PROFILES)};
+const IMP_CADENCE_SPECS = ${JSON.stringify(CADENCE_SPECS)};
 ${SYMBOLS_BROWSER_SOURCE}
+
+function resolveImpulseBgmProfile(themeIdOrFamily) {
+  if (themeIdOrFamily && typeof themeIdOrFamily === "object" && themeIdOrFamily.notes && themeIdOrFamily.notes.root) {
+    return Object.assign({}, IMP_BGM_PROFILES.default, themeIdOrFamily, {
+      notes: Object.assign({}, IMP_BGM_PROFILES.default.notes, themeIdOrFamily.notes),
+    });
+  }
+  const p = resolveImpulseSfxProfile(themeIdOrFamily);
+  const found = IMP_BGM_PROFILES[p.id] || IMP_BGM_PROFILES.default;
+  return Object.assign({}, found, { notes: Object.assign({}, found.notes) });
+}
 
 function resolveImpulseSfxProfile(themeIdOrFamily) {
   if (themeIdOrFamily && typeof themeIdOrFamily === "object") {
@@ -575,11 +748,125 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
   }
   function markerSwish(g = 0.7) { playChalk(g); }
 
+  // Warm subtle procedural background underscore (lowpass-filtered felt drone, zero external audio)
+  let bgmNodes = null;
+  function stopBgm(fadeSec = 0.18) {
+    if (!bgmNodes) return;
+    const old = bgmNodes;
+    bgmNodes = null;
+    try {
+      const c = old.ctx;
+      const now = c.currentTime;
+      const f = Math.max(0.03, Number(fadeSec) || 0.18);
+      old.master.gain.cancelScheduledValues(now);
+      old.master.gain.setValueAtTime(Math.max(0.0001, old.master.gain.value || 0.0001), now);
+      old.master.gain.exponentialRampToValueAtTime(0.0001, now + f);
+      old.master.gain.linearRampToValueAtTime(0, now + f + 0.015);
+      for (const o of old.oscs) {
+        try { o.stop(now + f + 0.025); } catch {}
+      }
+      setTimeout(() => {
+        try {
+          for (const o of old.oscs) { try { o.disconnect(); } catch {} }
+          old.lp.disconnect();
+          old.master.disconnect();
+        } catch {}
+      }, Math.ceil((f + 0.06) * 1000));
+    } catch {}
+  }
+
+  function startBgm(bgmProfileOrTheme = null, opts = {}) {
+    if (!enabled) return false;
+    const c = getCtx();
+    if (!c) return false;
+    if (bgmNodes) return true;
+    try {
+      const bp = resolveImpulseBgmProfile(bgmProfileOrTheme || defaultWorld);
+      const targetGain = Math.max(0.002, Math.min(0.12, Number(opts.gain ?? bp.padGain ?? 0.042)));
+      const now = c.currentTime;
+      const lp = c.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(bp.lpfHz || 520, now);
+      lp.Q.setValueAtTime(0.7, now);
+      const master = c.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.exponentialRampToValueAtTime(targetGain, now + 0.65);
+      lp.connect(master);
+      master.connect(c.destination);
+
+      const n = bp.notes;
+      const layers = [
+        { freq: n.root, type: "sine", gain: 0.56 },
+        { freq: n.root * 1.0025, type: "triangle", gain: 0.14 },
+        { freq: n.fifth, type: "sine", gain: 0.24 },
+        { freq: n.third, type: "sine", gain: 0.11 },
+      ];
+      const oscs = [];
+      for (const l of layers) {
+        const osc = c.createOscillator();
+        const og = c.createGain();
+        osc.type = l.type;
+        osc.frequency.setValueAtTime(Math.max(40, l.freq), now);
+        og.gain.setValueAtTime(l.gain, now);
+        osc.connect(og);
+        og.connect(lp);
+        osc.start(now);
+        oscs.push(osc);
+      }
+      bgmNodes = { ctx: c, oscs, lp, master, baseGain: targetGain, profile: bp };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function setBgmGain(targetGain, rampSec = 0.35) {
+    if (!bgmNodes) return;
+    try {
+      const c = bgmNodes.ctx;
+      const now = c.currentTime;
+      const g = Math.max(0.0001, Math.min(0.12, Number(targetGain) || 0.0001));
+      const r = Math.max(0.04, Number(rampSec) || 0.35);
+      bgmNodes.master.gain.cancelScheduledValues(now);
+      bgmNodes.master.gain.setValueAtTime(Math.max(0.0001, bgmNodes.master.gain.value || 0.0001), now);
+      bgmNodes.master.gain.exponentialRampToValueAtTime(g, now + r);
+    } catch {}
+  }
+
+  function playCadence(cadenceKind = "authentic", bgmProfileOrTheme = null, opts = {}) {
+    if (!enabled) return;
+    const c = getCtx();
+    if (!c) return;
+    const spec = IMP_CADENCE_SPECS[String(cadenceKind || "authentic").toLowerCase()] || IMP_CADENCE_SPECS.authentic;
+    const bp = resolveImpulseBgmProfile(bgmProfileOrTheme || defaultWorld);
+    const k = clampG(opts && typeof opts.gain === "number" ? opts.gain : 0.72);
+    const lpHz = bp.timbre === "bell" ? 2600 : bp.timbre === "pad" ? 1650 : 1950;
+    for (const step of spec.steps) {
+      const keys = step.keys || [];
+      const ratios = step.ratios || [];
+      const perVoice = (0.048 * step.gain * k) / Math.max(1, Math.sqrt(keys.length));
+      for (let i = 0; i < keys.length; i++) {
+        const baseF = bp.notes[keys[i]] || bp.notes.root;
+        const freq = baseF * (ratios[i] || 1);
+        const strum = i * 0.016;
+        oscVoice(freq, freq, step.dur, perVoice, "sine", step.delay + strum, 0.014, lpHz);
+        oscVoice(freq * 2, freq * 2, step.dur * 0.58, perVoice * 0.24, "triangle", step.delay + strum, 0.012, lpHz);
+      }
+    }
+    if (spec.lockThump) {
+      oscVoice(112, 46, 0.13, 0.068 * k, "sine", 0.13, 0.004, 240);
+    }
+  }
+
   return {
     profile: prof,
     worldProfile: defaultWorld,
     play,
     playForWorld,
+    playCadence,
+    startBgm,
+    setBgmGain,
+    stopBgm,
     beat() {
       if (prof === "sketch_marker") { playChalk(0.55); return; }
       playForWorld("beat", defaultWorld, { gain: 0.48 });
@@ -603,7 +890,10 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
     slide: (g) => playSlide(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
     confirm: (g) => playConfirm(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
     markerSwish,
-    setEnabled(v) { enabled = Boolean(v); },
+    setEnabled(v) {
+      enabled = Boolean(v);
+      if (!enabled) stopBgm(0.12);
+    },
     isEnabled() { return enabled; },
   };
 }
@@ -1403,7 +1693,11 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     const bLen = (S && S.beatStarts) ? S.beatStarts.length : 0;
     const hasNext = dimAfter && (beatIdx + 1 < bLen);
     const uNext = hasNext && S && typeof S.beat === "function" ? clamp(S.beat(beatIdx + 1, dimDur), 0, 1) : 0;
-    const op = hasNext ? uEnter * (1 - (1 - dimOpacity) * uNext) : uEnter;
+    let op = hasNext ? uEnter * (1 - (1 - dimOpacity) * uNext) : uEnter;
+    // Automatic final-scene un-ghosting: earlier layers bloom smoothly back to 100% ink clarity on the closing beat
+    if (hasNext && S && S.isFinalScene && S.autoUnDim !== false && opts.keepDimAtEnd !== true && S.endingResolve > 0) {
+      op = lerp(op, uEnter, clamp(S.endingResolve, 0, 1));
+    }
     const active = clamp(uEnter * (1 - uNext), 0, 1);
     if (!node) return { opacity: op, enter: uEnter, active };
 
@@ -1757,10 +2051,20 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
   };
 }
 
-function makeImpulseTimingState(api, { localT, dur, clock, wordMap, beatStarts, viewport = "desktop", t, sfx = null, sfxProfile = null, playing = false, sfxFired = null }) {
+function makeImpulseTimingState(api, {
+  localT, dur, clock, wordMap, beatStarts, viewport = "desktop", t,
+  sfx = null, sfxProfile = null, playing = false, sfxFired = null,
+  isFinalScene = false, endingArchetype = "systems_zoomout", autoUnDim = true,
+}) {
   const bStarts = (Array.isArray(beatStarts) && beatStarts.length >= 2) ? beatStarts : [0.15, dur * 0.35, dur * 0.68];
   const nBeats = bStarts.length;
   const bEnds = bStarts.map((_, i) => (i < nBeats - 1 ? bStarts[i + 1] : dur));
+  const finalFlag = Boolean(isFinalScene);
+  const resolveStart = bStarts[nBeats - 1];
+  const resolveSpan = Math.max(0.55, (dur - resolveStart) * 0.72);
+  const endingResolve = finalFlag
+    ? api.easeInOut(api.clamp((localT - resolveStart) / resolveSpan, 0, 1))
+    : 0;
 
   function wordTime(kw, fallbackBeatIdx = null) {
     const k = String(kw || "").normalize("NFKC").toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, "");
@@ -1812,6 +2116,10 @@ function makeImpulseTimingState(api, { localT, dur, clock, wordMap, beatStarts, 
     viewport: IMP_VIEWPORTS[viewport] ? viewport : "desktop",
     beatStarts: bStarts, beatCount: nBeats, activeBeat, wordTime, cue, beat, beatSpan, beatFocus,
     sfx, sfxProfile, playing: Boolean(playing), _sfxFired: sfxFired || null,
+    isFinalScene: finalFlag,
+    endingArchetype: String(endingArchetype || "systems_zoomout"),
+    autoUnDim: autoUnDim !== false,
+    endingResolve,
   };
 }
 
@@ -2475,6 +2783,199 @@ export function renderSfxTrackWav({
   for (let i = 0; i < frames; i++) {
     left[i] = Math.tanh(left[i]);
     right[i] = Math.tanh(right[i]);
+  }
+  return encodeStereoPcmWav(left, right, sr);
+}
+
+/**
+ * Deterministic zero-dependency procedural background music & music-theory ending cadence WAV renderer.
+ * Produces a broadcast-safe speech-ducked ambient underscore (-26 dB under narration) matched to the
+ * video's visual world + the exact harmonic closing cadence right after the 0.18s vocal pocket.
+ */
+export function renderBackgroundMusicWav({
+  durationSec,
+  speechEndSec = null,
+  speechChunks = [],
+  sceneCutTimes = [],
+  themeId = "editorial_broadsheet",
+  cadenceKind = "authentic",
+  padStyle = "warm",
+  padEnabled = true,
+  cadenceEnabled = true,
+  sampleRate = 44100,
+  padGainScale = 1.0,
+  cadenceGainScale = 1.0,
+} = {}) {
+  const sr = Math.max(8000, Math.round(Number(sampleRate) || 44100));
+  const dur = Math.max(0.5, Number(durationSec) || 1);
+  const frames = Math.max(1, Math.ceil(dur * sr));
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  const bp = resolveBgmProfile(themeId);
+  const twoPi = Math.PI * 2;
+  const resolvedSpeechEnd =
+    typeof speechEndSec === "number" && Number.isFinite(speechEndSec) && speechEndSec > 0
+      ? Math.min(dur - 0.15, speechEndSec)
+      : Math.max(0.2, dur - 0.95);
+
+  // Build coarse 20ms speech-activity envelope so underscore ducks subtly during active narration
+  // and breathes softly during inter-scene pauses and the pre-closing breath.
+  const binDur = 0.02;
+  const nBins = Math.max(1, Math.ceil(dur / binDur) + 2);
+  const rawDuck = new Float32Array(nBins);
+  rawDuck.fill(1.24);
+  if (Array.isArray(speechChunks) && speechChunks.length > 0) {
+    for (const ch of speechChunks) {
+      const s = Number(ch?.s);
+      const e = Number(ch?.e ?? ch?.dispEnd);
+      if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) continue;
+      const b0 = Math.max(0, Math.floor(s / binDur));
+      const b1 = Math.min(nBins - 1, Math.ceil(e / binDur));
+      for (let b = b0; b <= b1; b++) rawDuck[b] = 0.92;
+    }
+  } else {
+    rawDuck.fill(1.0);
+  }
+  // Smooth envelope with 240ms attack/release so gain changes are completely inaudible
+  const duckEnv = new Float32Array(nBins);
+  let curEnv = rawDuck[0];
+  for (let b = 0; b < nBins; b++) {
+    const alpha = rawDuck[b] < curEnv ? 0.18 : 0.08;
+    curEnv += (rawDuck[b] - curEnv) * alpha;
+    duckEnv[b] = curEnv;
+  }
+
+  // Layer 1: World-matched lowpass-filtered ambient underscore bed
+  const usePad = Boolean(padEnabled) && padStyle !== "off";
+  if (usePad) {
+    const baseGain = (bp.padGain || 0.042) * Math.max(0, Number(padGainScale ?? 1.0)) * (padStyle === "none" ? 0.62 : padStyle === "intimate" ? 0.85 : 1.0);
+    const padStopAt = padStyle === "none"
+      ? Math.max(0.3, resolvedSpeechEnd - 0.35)
+      : Math.min(dur - 0.08, resolvedSpeechEnd + 0.55);
+    const fadeOutDur = padStyle === "none" ? 0.55 : 0.65;
+    const cuts = Array.isArray(sceneCutTimes) ? sceneCutTimes.filter((t) => Number.isFinite(t) && t > 0.5).sort((a, b) => a - b) : [];
+
+    // Gentle chord progression across scenes: I -> IV -> I -> V/I breath so underscore feels alive
+    const chords = [
+      [bp.notes.root, bp.notes.fifth, bp.notes.third],
+      [bp.notes.subdom, bp.notes.root * 2, bp.notes.third],
+      [bp.notes.root, bp.notes.fifth, bp.notes.maj3],
+      [bp.notes.root, bp.notes.fifth, bp.notes.third],
+    ];
+    let ph0 = 0, ph1 = 0, ph2 = 0, ph0R = 0, ph1R = 0;
+    let f0Cur = chords[0][0], f1Cur = chords[0][1], f2Cur = chords[0][2];
+
+    const padL = new Float32Array(frames);
+    const padR = new Float32Array(frames);
+    let cutIdx = 0;
+    for (let i = 0; i < frames; i++) {
+      const t = i / sr;
+      if (t > padStopAt + 0.05) break;
+      while (cutIdx < cuts.length && t >= cuts[cutIdx]) cutIdx++;
+      const ch = chords[cutIdx % chords.length];
+      // Smooth 400ms portamento glide on scene changes
+      const glide = 1 / (sr * 0.35);
+      f0Cur += (ch[0] - f0Cur) * glide;
+      f1Cur += (ch[1] - f1Cur) * glide;
+      f2Cur += (ch[2] - f2Cur) * glide;
+
+      ph0 += (twoPi * f0Cur) / sr;
+      ph0R += (twoPi * f0Cur * 1.0022) / sr;
+      ph1 += (twoPi * f1Cur) / sr;
+      ph1R += (twoPi * f1Cur * 0.9982) / sr;
+      ph2 += (twoPi * f2Cur) / sr;
+
+      const fadeIn = Math.min(1, t / 0.6);
+      const fadeOut = t >= padStopAt - fadeOutDur
+        ? Math.max(0, (padStopAt - t) / fadeOutDur)
+        : 1;
+      const bin = Math.min(nBins - 1, Math.floor(t / binDur));
+      const breath = 0.88 + 0.12 * Math.sin(twoPi * 0.16 * t);
+      const env = fadeIn * fadeOut * fadeOut * duckEnv[bin] * breath * baseGain;
+
+      const sL = (Math.sin(ph0) * 0.56 + Math.sin(ph1) * 0.28 + Math.sin(ph2) * 0.14) * env;
+      const sR = (Math.sin(ph0R) * 0.56 + Math.sin(ph1R) * 0.28 + Math.sin(ph2) * 0.14) * env;
+      padL[i] = sL;
+      padR[i] = sR;
+    }
+    const filtL = applyBiquad(padL, sr, "lowpass", bp.lpfHz || 520, 0.7);
+    const filtR = applyBiquad(padR, sr, "lowpass", bp.lpfHz || 520, 0.7);
+    for (let i = 0; i < frames; i++) {
+      left[i] += filtL[i];
+      right[i] += filtR[i];
+    }
+  }
+
+  // Layer 2: Exact Music-Theory Harmonic Ending Cadence right after the 0.18s vocal pocket
+  if (cadenceEnabled) {
+    const spec = CADENCE_SPECS[String(cadenceKind || "authentic").toLowerCase()] || CADENCE_SPECS.authentic;
+    const cadenceStart = Math.max(0.05, Math.min(Math.max(0.05, dur - Math.min(spec.durSec, 0.75)), resolvedSpeechEnd + 0.16));
+    const cg = 0.24 * Math.max(0, Number(cadenceGainScale ?? 1.0));
+    const cadL = new Float32Array(frames);
+    const cadR = new Float32Array(frames);
+
+    for (const step of spec.steps) {
+      const keys = step.keys || [];
+      const ratios = step.ratios || [];
+      const voiceGain = (cg * step.gain) / Math.max(1, Math.sqrt(keys.length));
+      for (let vi = 0; vi < keys.length; vi++) {
+        const baseF = bp.notes[keys[vi]] || bp.notes.root;
+        const freq = baseF * (ratios[vi] || 1);
+        const startT = cadenceStart + step.delay + vi * 0.016;
+        const startIdx = Math.round(startT * sr);
+        const len = Math.round(step.dur * sr);
+        const pan = keys.length > 1 ? ((vi / (keys.length - 1)) * 2 - 1) * 0.16 : 0;
+        const lg = voiceGain * (1 - pan);
+        const rg = voiceGain * (1 + pan);
+        const decayRate = bp.timbre === "bell" ? 3.2 : bp.timbre === "pad" ? 2.8 : 3.8;
+        for (let k = 0; k < len; k++) {
+          const idx = startIdx + k;
+          if (idx < 0 || idx >= frames) continue;
+          const lt = k / sr;
+          const atk = Math.min(1, lt / 0.014);
+          const rel = k > len - Math.round(0.04 * sr) ? Math.max(0, (len - k) / Math.round(0.04 * sr)) : 1;
+          const env = atk * rel * Math.exp(-lt * decayRate);
+          const tone =
+            Math.sin(twoPi * freq * lt) * 0.76 +
+            Math.sin(twoPi * freq * 2 * lt) * 0.18 * Math.exp(-lt * 4.5) +
+            Math.sin(twoPi * freq * 3 * lt) * 0.06 * Math.exp(-lt * 8.0);
+          cadL[idx] += tone * env * lg;
+          cadR[idx] += tone * env * rg;
+        }
+      }
+    }
+    if (spec.lockThump) {
+      const startIdx = Math.round((cadenceStart + 0.13) * sr);
+      const len = Math.round(0.13 * sr);
+      let ph = 0;
+      for (let k = 0; k < len; k++) {
+        const idx = startIdx + k;
+        if (idx < 0 || idx >= frames) continue;
+        const lt = k / sr;
+        const u = lt / 0.13;
+        const f = 112 * Math.pow(46 / 112, u);
+        ph += (twoPi * f) / sr;
+        const env = Math.min(1, lt / 0.004) * Math.exp(-lt * 24);
+        const s = Math.sin(ph) * env * 0.18 * Math.max(0, Number(cadenceGainScale ?? 1.0));
+        cadL[idx] += s;
+        cadR[idx] += s;
+      }
+    }
+    const cadLpHz = bp.timbre === "bell" ? 2600 : bp.timbre === "pad" ? 1650 : 1950;
+    const fCadL = applyBiquad(cadL, sr, "lowpass", cadLpHz, 0.7);
+    const fCadR = applyBiquad(cadR, sr, "lowpass", cadLpHz, 0.7);
+    for (let i = 0; i < frames; i++) {
+      left[i] += fCadL[i];
+      right[i] += fCadR[i];
+    }
+  }
+
+  // Soft tail fade-out on final 35ms + soft tanh limiter so output never clips
+  const tailFade = Math.min(frames, Math.round(0.035 * sr));
+  for (let i = 0; i < frames; i++) {
+    const tf = i >= frames - tailFade ? (frames - i) / Math.max(1, tailFade) : 1;
+    left[i] = Math.tanh(left[i] * tf);
+    right[i] = Math.tanh(right[i] * tf);
   }
   return encodeStereoPcmWav(left, right, sr);
 }
