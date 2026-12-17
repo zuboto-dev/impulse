@@ -60,32 +60,7 @@ function playerIconSvg(kind, cls = "imp-pl-ic") {
   if (kind === "fs-exit") {
     return `${head}<path d="M6 2.5V6H2.5M10 2.5V6h3.5M13.5 10H10v3.5M2.5 10H6v3.5"/></svg>`;
   }
-  if (kind === "replay") {
-    return `${head}<path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4L2.8 6.4"/><path d="M2.8 2.8v3.6h3.6"/></svg>`;
-  }
   return `${head}</svg>`;
-}
-
-function extractClosingTakeaway(timelineScenes = [], fallbackTitle = "") {
-  const last = Array.isArray(timelineScenes) && timelineScenes.length ? timelineScenes[timelineScenes.length - 1] : null;
-  const raw = String(last?.narration || "").replace(/\s+/g, " ").trim();
-  if (raw) {
-    const sentences = raw.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
-    const pick = sentences[sentences.length - 1] || raw;
-    if (pick.length >= 12) return pick.length > 165 ? pick.slice(0, 162).trim() + "…" : pick;
-  }
-  return String(fallbackTitle || "").trim();
-}
-
-function isDarkHexColor(hex) {
-  const m = String(hex || "").trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!m) return false;
-  let h = m[1];
-  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
-  return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
 }
 
 export function compilePharosEmbedBundle({
@@ -119,8 +94,6 @@ export function compilePharosEmbedBundle({
   const effSfxLegacy = typeof sfxProfile === "string" ? sfxProfile : (isKinetic ? "pop_zine" : "editorial");
   const capAccent = capTheme === "arcade_hud" ? "#2dd4bf" : capTheme === "sketch_doodle" ? "#fde047" : "#facc15";
   const capBorder = capTheme === "arcade_hud" ? "#38bdf8" : capTheme === "pop_zine" ? "#141413" : capTheme === "sketch_doodle" ? "#1e293b" : "rgba(250, 248, 245, 0.28)";
-  const closingTakeaway = extractClosingTakeaway(timelineScenes, title);
-  const stageIsDark = isDarkHexColor(themeBackdrop);
   const lastChunk = Array.isArray(mergedChunks) && mergedChunks.length ? mergedChunks[mergedChunks.length - 1] : null;
   const lastSpeechEnd = lastChunk && Number.isFinite(Number(lastChunk.e))
     ? Number(lastChunk.e)
@@ -130,8 +103,6 @@ export function compilePharosEmbedBundle({
     posterDesktop: posterDesktop || "",
     posterMobile: posterMobile || "",
     assets: assets || {},
-    title: title || "",
-    closingTakeaway,
     lastSpeechEnd,
     themeId: themeId || "",
     themeName: themeName || "",
@@ -234,90 +205,6 @@ html.dark .${mountId}-wrap {
 }
 .${mountId}-cover-play::before { content: ""; display: block; width: 15px; height: 18px; margin-left: 3px; background: currentColor; clip-path: polygon(10% 4%, 96% 50%, 10% 96%); }
 .${mountId}-cover:hover .${mountId}-cover-play, .${mountId}-cover:focus-visible .${mountId}-cover-play { background: var(--imp-pl-accent); border-color: var(--imp-pl-accent); color: #ffffff; transform: scale(1.04); }
-.${mountId}-endcard {
-  box-sizing: border-box;
-  position: absolute;
-  inset: 0;
-  z-index: 7;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 28px;
-  background: ${stageIsDark ? "rgba(8, 12, 20, 0.82)" : "rgba(250, 248, 244, 0.88)"};
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.${mountId}-endcard[data-open="1"] { opacity: 1; pointer-events: auto; }
-.${mountId}-endcard[hidden] { display: none; }
-.${mountId}-endbox {
-  box-sizing: border-box;
-  max-width: 560px;
-  width: 100%;
-  padding: 22px 24px 20px;
-  border-radius: 3px;
-  border: 1px solid ${stageIsDark ? "rgba(255, 255, 255, 0.14)" : "rgba(20, 20, 19, 0.14)"};
-  background: ${stageIsDark ? "rgba(15, 21, 33, 0.94)" : "rgba(255, 255, 255, 0.96)"};
-  color: ${stageIsDark ? "#f8fafc" : "#141413"};
-  box-shadow: ${stageIsDark ? "0 18px 44px rgba(0, 0, 0, 0.55)" : "0 14px 36px rgba(20, 20, 19, 0.12)"};
-  transform: translateY(8px);
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.${mountId}-endcard[data-open="1"] .${mountId}-endbox { transform: translateY(0); }
-.${mountId}-end-kicker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: ${stageIsDark ? themeWin : themeAccent};
-  margin-bottom: 10px;
-}
-.${mountId}-end-kicker::before {
-  content: "";
-  display: inline-block;
-  width: 18px;
-  height: 2px;
-  background: currentColor;
-}
-.${mountId}-end-quote {
-  margin: 0 0 10px;
-  font-size: clamp(16px, 2.4cqi, 22px);
-  font-weight: 700;
-  line-height: 1.32;
-  letter-spacing: -0.015em;
-  color: ${stageIsDark ? "#f8fafc" : "#141413"};
-}
-.${mountId}-end-sub {
-  margin: 0 0 18px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: ${stageIsDark ? "#94a3b8" : "#57534e"};
-}
-.${mountId}-end-actions { display: flex; align-items: center; gap: 10px; }
-.${mountId}-replay {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border-radius: 2px;
-  border: 1px solid ${stageIsDark ? themeWin : themeAccent};
-  background: ${stageIsDark ? themeWin : themeAccent};
-  color: ${stageIsDark ? "#061519" : "#ffffff"};
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: opacity 0.14s ease, transform 0.14s ease;
-}
-.${mountId}-replay:hover { opacity: 0.92; transform: translateY(-1px); }
-.${mountId}-replay:focus-visible { outline: 2px solid ${stageIsDark ? "#ffffff" : "#141413"}; outline-offset: 2px; }
-.${mountId}-frame.mobile .${mountId}-endcard { padding: 16px; }
-.${mountId}-frame.mobile .${mountId}-endbox { padding: 18px 16px 16px; }
-.${mountId}-frame.mobile .${mountId}-end-quote { font-size: 16.5px; }
 .${mountId}-cover:focus-visible { outline: 2px solid var(--imp-pl-accent); outline-offset: -2px; }
 .${mountId}-prog-track { position: absolute; left: 0; right: 0; top: 0; height: 3px; z-index: 6; background: rgba(15, 23, 42, 0.32); pointer-events: none; }
 .${mountId}-prog-bar { height: 100%; width: 0%; background: #fb5a6a; transition: background-color 0.22s ease; }
@@ -633,16 +520,6 @@ html.dark .${mountId}-wrap {
     <svg id="${mountId}_xray" class="${mountId}-xray" viewBox="0 0 960 540" aria-hidden="true"></svg>
     <div id="${mountId}_hud" class="${mountId}-hud" data-pharos-player-slot="hud">Impulse · Desktop 16:9 · Beat 1/3</div>
     <div id="${mountId}_sub" class="${mountId}-sub"></div>
-    <div id="${mountId}_endCard" class="${mountId}-endcard" data-pharos-player-slot="endcard" data-open="0" hidden>
-      <div class="${mountId}-endbox">
-        <div class="${mountId}-end-kicker">Key Takeaway</div>
-        <p class="${mountId}-end-quote">${esc(closingTakeaway)}</p>
-        <p class="${mountId}-end-sub">${esc(title)}${themeName ? ` · ${esc(themeName)}` : ""}</p>
-        <div class="${mountId}-end-actions">
-          <button type="button" id="${mountId}_replayBtn" class="${mountId}-replay" aria-label="Replay video" title="Replay (R)">${playerIconSvg("replay")}<span>Replay</span></button>
-        </div>
-      </div>
-    </div>
     <button type="button" id="${mountId}_cover" class="${mountId}-cover" data-pharos-player-slot="cover" aria-label="Play video" title="Play video" hidden><img id="${mountId}_coverImg" class="${mountId}-cover-img" alt="" decoding="async" /><span class="${mountId}-cover-play" aria-hidden="true"></span></button>
   </div>
   <div class="${mountId}-ctrl" id="${mountId}_ctrl" data-pharos-player-slot="controls">
@@ -719,8 +596,6 @@ html.dark .${mountId}-wrap {
   const xrayEl = document.getElementById("${mountId}_xray");
   const hudEl = document.getElementById("${mountId}_hud");
   const subEl = document.getElementById("${mountId}_sub");
-  const endCardEl = document.getElementById("${mountId}_endCard");
-  const replayBtn = document.getElementById("${mountId}_replayBtn");
   const coverBtn = document.getElementById("${mountId}_cover");
   const coverImg = document.getElementById("${mountId}_coverImg");
   const audioEl = document.getElementById("${mountId}_audio");
@@ -756,24 +631,9 @@ html.dark .${mountId}-wrap {
 
   const initMode = DATA.defaultViewport && DATA.defaultViewport !== "auto" ? DATA.defaultViewport : "auto";
   const initVp = initMode === "auto" ? pickAutoVp(wrapEl ? wrapEl.clientWidth || 960 : 960) : initMode;
-  const st = { scIdx: -1, lastBeat: -1, lastPwrKey: "", settlePlayed: false, endCardOpen: false, sfxFired: Object.create(null), vpMode: initMode, vp: initVp, xray: false, rate: 1, ctrl: { update() {} } };
+  const st = { scIdx: -1, lastBeat: -1, lastPwrKey: "", settlePlayed: false, sfxFired: Object.create(null), vpMode: initMode, vp: initVp, xray: false, rate: 1, ctrl: { update() {} } };
   const LAST_SPEECH_END = Number.isFinite(Number(DATA.lastSpeechEnd)) ? Number(DATA.lastSpeechEnd) : Math.max(0, DATA.durationSec - 0.85);
   const SETTLE_CUE_AT = Math.min(Math.max(0.2, DATA.durationSec - 0.14), LAST_SPEECH_END + 0.12);
-  const ENDCARD_SHOW_AT = Math.min(Math.max(0.4, DATA.durationSec - 0.28), LAST_SPEECH_END + 0.48);
-
-  function setEndCardVisible(open) {
-    if (!endCardEl) return;
-    const want = Boolean(open);
-    if (st.endCardOpen === want && endCardEl.hidden === !want) return;
-    st.endCardOpen = want;
-    if (want) {
-      endCardEl.hidden = false;
-      requestAnimationFrame(() => { if (st.endCardOpen) endCardEl.setAttribute("data-open", "1"); });
-    } else {
-      endCardEl.setAttribute("data-open", "0");
-      endCardEl.hidden = true;
-    }
-  }
   frameEl.className = "${mountId}-frame " + st.vp;
 
   function makeSfxIcon(on) {
@@ -974,7 +834,7 @@ html.dark .${mountId}-wrap {
     }
     try { st.ctrl.update(S); } catch {}
 
-    // Closing sonic resolution & decisive end-card transition (eliminates vague trailing silence)
+    // Subtle closing sonic resolution once after final spoken sentence (unobstructed final video frame)
     if (c < LAST_SPEECH_END - 0.25) {
       st.settlePlayed = false;
     }
@@ -982,8 +842,6 @@ html.dark .${mountId}-wrap {
       st.settlePlayed = true;
       sfx.playForWorld("settle", sfxProfile, { gain: 0.68 });
     }
-    const shouldShowEndCard = Boolean(endCardEl) && c >= ENDCARD_SHOW_AT && (c >= DATA.durationSec - 0.08 || (!isPlaying && c >= ENDCARD_SHOW_AT) || (isPlaying && c >= ENDCARD_SHOW_AT));
-    setEndCardVisible(shouldShowEndCard);
 
     const fadeDur = IS_KINETIC ? 0.14 : 0.22;
     const fadeIn = idx === 0 ? 1 : api.clamp(localT / fadeDur, 0, 1);
@@ -999,19 +857,17 @@ html.dark .${mountId}-wrap {
     hudEl.textContent = "Impulse · " + (sc.layout || "chambers") + " · " + IMP_VIEWPORTS[st.vp].label + " · Beat " + (S.activeBeat + 1) + "/" + S.beatCount;
 
     let sub = null;
-    const lastIdx = DATA.chunks.length - 1;
     for (let i = 0; i < DATA.chunks.length; i++) {
       const ch = DATA.chunks[i];
-      const holdEnd = i === lastIdx ? Math.max(ch.dispEnd, ENDCARD_SHOW_AT - 0.02) : ch.dispEnd;
-      if (c >= ch.s && c <= holdEnd) {
+      if (c >= ch.s && c <= ch.dispEnd) {
         let act = 0;
         for (let wi = 0; wi < ch.words.length; wi++) if (c >= ch.words[wi][1]) act = wi;
         sub = { chunkIdx: i, words: ch.words, active: act };
         break;
       }
     }
-    if (!captionsOn || shouldShowEndCard) {
-      subEl.classList.toggle("cc-off", !captionsOn);
+    if (!captionsOn) {
+      subEl.classList.add("cc-off");
       subEl.style.opacity = "0";
     } else if (!sub) {
       subEl.classList.remove("cc-off");
@@ -1081,7 +937,6 @@ html.dark .${mountId}-wrap {
   function replayFromStart() {
     dismissCover();
     st.settlePlayed = false;
-    setEndCardVisible(false);
     clock.seek(0);
     if (sfxOn && !audioEl.muted) sfx.playForWorld("beat", sfxProfile, { gain: 0.45 });
     clock.play();
@@ -1091,7 +946,7 @@ html.dark .${mountId}-wrap {
   function togglePlay() {
     dismissCover();
     if (clock.isPlaying()) { clock.pause(); syncPlayUi(false); }
-    else if (st.endCardOpen || clock.currentTime() >= Math.max(0.2, DATA.durationSec - 0.15)) {
+    else if (clock.currentTime() >= Math.max(0.2, DATA.durationSec - 0.15)) {
       replayFromStart();
     } else {
       if (sfxOn && !audioEl.muted && clock.currentTime() < 0.8) sfx.playForWorld("beat", sfxProfile, { gain: 0.45 });
@@ -1100,7 +955,6 @@ html.dark .${mountId}-wrap {
     }
   }
   playBtn.onclick = togglePlay;
-  if (replayBtn) replayBtn.onclick = replayFromStart;
   audioEl.addEventListener("ended", () => {
     if (sfxOn && !audioEl.muted && !st.settlePlayed) {
       st.settlePlayed = true;
@@ -1108,7 +962,6 @@ html.dark .${mountId}-wrap {
     }
     clock.pause();
     syncPlayUi(false);
-    setEndCardVisible(true);
   });
   scrubEl.oninput = () => { dismissCover(); clock.seek(Number(scrubEl.value)); };
 
