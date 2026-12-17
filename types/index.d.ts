@@ -244,7 +244,9 @@ export interface ImpulseManifest {
   intakeTelemetry?: ImpulseIntakeTelemetry;
   casualGaugeSpec: Record<string, unknown> | null;
   narrativeArcId: string | null;
+  coreThesis?: string;
   hookStrategy: string;
+  closingPayoff?: string;
   recurringMotif: string;
   storyAudit: Record<string, unknown> | null;
   theme: string;

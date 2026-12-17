@@ -29,7 +29,7 @@ export const ENDING_ARCHETYPES = Object.freeze({
     autoUnDim: true,
     padStyle: "warm",
     bestFor: "Art, history, origins, myth-busting, surprising cultural or scientific reveals",
-    promptGuide: "Invert or mirror Scene 1's opening image and claim so the opening frame means something completely new now. End with a warm two-part callback sentence.",
+    promptGuide: "Invert or mirror Scene 1 Sentence 1's exact opening image, subject, and paradox so the opening frame means something completely new now. End with ONE warm two-part callback sentence — NEVER switch to a secondary sub-topic or stack two competing endings in the final scene.",
     slideEquivalent: "Transformed Cover Callback",
   }),
   systems_zoomout: Object.freeze({
@@ -377,6 +377,61 @@ function wordCount(text) {
   return String(text || "").trim().split(/\s+/).filter(Boolean).length;
 }
 
+const THREAD_STOPWORDS = new Set([
+  "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her", "was", "one", "our", "out",
+  "has", "his", "how", "its", "may", "new", "now", "old", "see", "two", "way", "who", "did", "get", "let",
+  "put", "say", "she", "too", "use", "that", "this", "with", "from", "they", "them", "been", "were", "what",
+  "when", "where", "which", "while", "into", "about", "just", "more", "most", "some", "only", "very", "also",
+  "then", "than", "your", "every", "each", "once", "look", "make", "made", "over", "under", "through", "because",
+  "before", "after", "still", "never", "always", "could", "would", "should", "there", "these", "those", "here",
+  "same", "both", "even", "their", "other", "first", "last", "many", "much", "such", "does", "done", "will",
+  "have", "onto", "upon", "back", "down", "around", "across", "between", "within", "without", "beneath",
+  "above", "below", "behind", "beside", "until", "since", "during", "being", "becomes", "became", "become",
+  "remember", "know", "think", "feel", "seem", "seems", "really", "actually", "almost", "enough", "rather",
+]);
+
+function normalizeThreadWord(raw) {
+  let w = raw;
+  if (w.length >= 5 && w.endsWith("ies")) w = `${w.slice(0, -3)}y`;
+  else if (w.length >= 5 && /(?:ches|shes|xes|zes|sses)$/.test(w)) w = w.slice(0, -2);
+  else if (w.length >= 4 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us") && !w.endsWith("is")) w = w.slice(0, -1);
+  return w;
+}
+
+function extractThreadTokens(text) {
+  const rawTokens = String(text || "")
+    .normalize("NFKC")
+    .replace(/['’]s\b/g, "")
+    .split(/[^a-zA-Z0-9\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  const out = new Set();
+  for (const tok of rawTokens) {
+    if (/^\d+$/.test(tok)) continue;
+    // Preserve high-signal uppercase acronyms (AI, KV, UI, OS, DB, ML)
+    if (/^[A-Z]{2}$/.test(tok)) {
+      out.add(tok.toLowerCase());
+      continue;
+    }
+    const lower = tok.toLowerCase();
+    if (lower.length < 3 || THREAD_STOPWORDS.has(lower)) continue;
+    const norm = normalizeThreadWord(lower);
+    if (norm.length >= 3 && !THREAD_STOPWORDS.has(norm)) out.add(norm);
+  }
+  return out;
+}
+
+function tokenSetsOverlap(setA, setB) {
+  for (const a of setA) {
+    if (setB.has(a)) return true;
+    for (const b of setB) {
+      const minLen = Math.min(a.length, b.length);
+      if (minLen >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+      if (a.length >= 6 && b.length >= 6 && a.slice(0, 5) === b.slice(0, 5)) return true;
+    }
+  }
+  return false;
+}
+
 function isVideoLayoutTopic(topicSpec = {}) {
   const hay = `${topicSpec.title || ""} ${topicSpec.domain || ""} ${topicSpec.sourceLabel || ""}`.toLowerCase();
   return /\b(impulse|video engine|multi-ratio|aspect ratio|svg|responsive layout|short-form)\b/.test(hay);
@@ -508,7 +563,7 @@ export function auditScriptAntiSlop(
   const totalMustShow = sceneMustShowCounts.reduce((a, b) => a + b, 0);
   const maxSceneMustShow = sceneMustShowCounts.length ? Math.max(...sceneMustShowCounts) : 0;
   const factCount = Array.isArray(topicSpec.facts) ? topicSpec.facts.length : 0;
-  const minNumbers = Math.min(3, Math.max(1, factCount));
+  const minNumbers = cap ? Math.min(2, Math.max(1, factCount)) : Math.min(3, Math.max(1, factCount));
   if (distinctNumbers < minNumbers && factCount > 0) {
     issues.push(`Low concrete detail density (${distinctNumbers} numeric/quantitative anchors): weave exact measurements, thresholds, and mechanisms from Verified Facts directly into the script.`);
   }
@@ -582,6 +637,48 @@ export function auditScriptAntiSlop(
     }
   }
 
+  // 8. Narrative Unity & Hook-to-Closer Thread Lock (prevent topic drift & double-endings!)
+  const lastScene = scenes[scenes.length - 1] || {};
+  const lastSentences = splitSentences(lastScene.narration || "");
+  const closingSentence = lastSentences[lastSentences.length - 1] || "";
+  const closingWords = wordCount(closingSentence);
+  const hookTokens = extractThreadTokens(hookSentence);
+  const s1Tokens = extractThreadTokens(`${scenes[0]?.narration || ""} ${storyDraft?.coreThesis || ""}`);
+  const closingTokens = extractThreadTokens(closingSentence);
+  const lastFirstTokens = lastSentences.length >= 2 ? extractThreadTokens(lastSentences[0]) : new Set();
+
+  const hasNonLatin = /[^\p{Script=Latin}\P{L}]/u.test(`${hookSentence} ${closingSentence}`);
+  let hookCloserLinked = hasNonLatin ? null : true;
+  if (closingSentence) {
+    if (!hasNonLatin && /^(?:and|also|plus|meanwhile|additionally|furthermore|moreover)\b/i.test(closingSentence)) {
+      issues.push(
+        `Weak trailing closer ("${closingSentence.slice(0, 70)}"): do not start the final sentence like an afterthought; rewrite it as a decisive standalone payoff.`
+      );
+      hookCloserLinked = false;
+    }
+    if (!hasNonLatin && closingWords > 26) {
+      issues.push(
+        `Run-on closing sentence (${closingWords} words): tighten the final sentence to 8-16 words with a clear two-part rhythm so the narrator can decelerate and land it cleanly.`
+      );
+    }
+    if (!hasNonLatin && scenes.length >= 2 && s1Tokens.size >= 3 && closingTokens.size >= 2) {
+      const linksS1 = tokenSetsOverlap(closingTokens, s1Tokens);
+      const linksHook = hookTokens.size >= 2 ? tokenSetsOverlap(closingTokens, hookTokens) : linksS1;
+      const linksLastLead = lastFirstTokens.size >= 2 ? tokenSetsOverlap(closingTokens, lastFirstTokens) : true;
+      if (!linksS1) {
+        hookCloserLinked = false;
+        issues.push(
+          `Hook-to-closer disconnect: final sentence ("${closingSentence}") shares zero core subject terms with Scene 1 ("${hookSentence}"). Keep ONE unified thesis across all scenes and rewrite the closing sentence so it explicitly resolves Scene 1's opening premise.`
+        );
+      } else if (scenes.length >= 3 && lastSentences.length >= 2 && !linksHook && !linksLastLead) {
+        hookCloserLinked = false;
+        issues.push(
+          `Competing double-ending in final scene: Beat 1 ("${lastSentences[0]}") and the final sentence ("${closingSentence}") close two different sub-topics without paying off Scene 1's hook ("${hookSentence}"). Unify the final scene around ONE single payoff tied directly to Scene 1's opening hook.`
+        );
+      }
+    }
+  }
+
   const score = Math.max(0, 100 - issues.length * 16);
   return {
     passed: issues.length === 0,
@@ -593,6 +690,8 @@ export function auditScriptAntiSlop(
       totalWords,
       sceneWordCounts,
       hookWords,
+      closingWords,
+      hookCloserLinked,
       sentenceStdDev: Number(stdDev.toFixed(2)),
       distinctNumbers,
       totalMustShow,
@@ -674,9 +773,14 @@ export function buildStoryArchitectPrompt(
   const endingMenu = Object.values(ENDING_ARCHETYPES)
     .map((e) => `- "${e.id}" (${e.name} | cadence=${e.cadence}): ${e.bestFor}. Craft: ${e.promptGuide}`)
     .join("\n");
+  const singleThesisBlock = `
+SINGLE-THESIS & HOOK-TO-CLOSER THREAD LOCK (RULE #1 OF SHORT-FORM STORYTELLING):
+- ONE STORY, NEVER A TRIVIA LIST: Pick ONE clear central thesis ("coreThesis") that gives the whole 60-second video a single unmistakable purpose. When the Verified Facts pool lists multiple unrelated trivia angles, RUTHLESSLY DROP any fact that pulls the viewer onto a separate second story! Every scene (s1 -> s${targetSceneCount}) must advance the EXACT SAME question or mechanism.
+- STRICT HOOK <-> CLOSING-LINE CALLBACK: Scene ${targetSceneCount}'s final sentence ("closingPayoff") MUST directly echo, invert, or answer Scene 1 Sentence 1's exact opening premise — NEVER switch to a different sub-topic in Scene 3 and try to tack on a second unrelated ending in Scene ${targetSceneCount}!
+- NO DOUBLE-ENDINGS IN THE FINAL SCENE: Do NOT wrap up Story Thread A in Beat 1 of Scene ${targetSceneCount} and then jump to Story Thread B in the final sentence. Every beat in Scene ${targetSceneCount} must build toward ONE unified closing punchline (8-16 words, two-part rhythm separated by comma, colon, or em-dash).`;
   const endingDirectiveBlock = normEnding !== "auto"
-    ? `\nLOCKED NATIVE ENDING ARCHETYPE ("${normEnding}" — ${ENDING_ARCHETYPES[normEnding].name}):\n- ${ENDING_ARCHETYPES[normEnding].promptGuide}\n- ZERO NEW TECHNICAL DATA IN THE FINAL 3 SECONDS: shift from facts (logos) to synthesized meaning/rule/wonder before the final line.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", or a flat bullet recap! Write the final scene's last sentence with a natural two-part cadence (setup clause + definitive closing punch separated by a comma, colon, or em-dash) so the narrator can breathe and land it cleanly.`
-    : `\nNATIVE ENDING CRAFT (PICK THE SINGLE BEST FIT IN "endingArchetype" — NEVER END VAGUELY!):\n${endingMenu}\n- ZERO NEW TECHNICAL DATA IN THE FINAL 3 SECONDS: close the main explanation before the final sentence so the viewer's brain has a clean consolidation beat.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", or a flat bullet recap! Write the final scene's last sentence with a clean two-part rhythm (setup clause + definitive anchor phrase separated by comma, colon, or em-dash) so the narrator can decelerate and land it cleanly.`;
+    ? `${singleThesisBlock}\n\nLOCKED NATIVE ENDING ARCHETYPE ("${normEnding}" — ${ENDING_ARCHETYPES[normEnding].name}):\n- ${ENDING_ARCHETYPES[normEnding].promptGuide}\n- ZERO NEW TECHNICAL DATA OR NEW SIDE-TOPICS IN THE FINAL SCENE'S CLOSER: shift cleanly from mechanism (logos) to synthesized meaning/rule/callback before the final line.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", a dangling "And..." afterthought, or a flat bullet recap! Write the final sentence with a natural two-part cadence (setup clause + definitive closing punch separated by a comma, colon, or em-dash) so the narrator can breathe and land it cleanly.`
+    : `${singleThesisBlock}\n\nNATIVE ENDING CRAFT (PICK THE SINGLE BEST FIT IN "endingArchetype" — NEVER END VAGUELY!):\n${endingMenu}\n- ZERO NEW TECHNICAL DATA OR NEW SIDE-TOPICS IN THE FINAL SCENE'S CLOSER: close the main explanation before the final sentence so the viewer's brain has a clean consolidation beat.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", a dangling "And..." afterthought, or a flat bullet recap! Write the final sentence with a clean two-part rhythm (setup clause + definitive anchor phrase separated by comma, colon, or em-dash) so the narrator can decelerate and land it cleanly.`;
   const arcMenu = Object.values(NARRATIVE_ARCS)
     .map((a) => `- "${a.id}" (${a.name}): ${a.bestFor} | Scene roles: ${a.roles.join(" -> ")}`)
     .join("\n");
@@ -786,7 +890,9 @@ Return STRICT JSON ONLY (no markdown fences):
   "recommendedThemeId": "${lockedTheme ? lockedTheme.id : (vSpec.useCasualGauge ? CASUAL_THEME_IDS.join("|") : [...PRECISION_THEME_IDS, "editorial_collage"].join("|"))}",
   "narrativeArcId": "paradox_reveal|failure_rootcause_fix|myth_vs_reality|bottleneck_unlock|system_anatomy",
   "endingArchetype": "${normEnding !== "auto" ? normEnding : ENDING_ARCHETYPE_IDS.join("|")}",
-  "hookStrategy": "1 sentence explaining the tension/curiosity gap.",
+  "coreThesis": "1 plain sentence stating the ONE single insight the entire video proves (every scene serves this thesis; drop unrelated trivia).",
+  "hookStrategy": "1 sentence explaining the exact opening question/paradox in Scene 1 Sentence 1.",
+  "closingPayoff": "Exact final closing sentence of Scene ${targetSceneCount} (8-16 words, two-part rhythm) explicitly resolving Scene 1 Sentence 1 and coreThesis.",
   "recurringMotif": "1 concrete physical/visual thread that evolves across ALL scenes so cuts feel like one continuous film.",${vSpec.useCasualGauge ? `
   "casualGaugeSpec": {
     "label": "${sampleGaugeLabel}",
@@ -899,8 +1005,9 @@ CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
 2. HOLISTIC STYLE-TONE CONGRUENCE & COLOR DISCIPLINE:
    - Lock the exact paper/backdrop, ink, typography, accent palette, and gauge style ("${gaugeStyleHint}") of the chosen visual world across EVERY scene (no rainbow palettes, no emoji spam, no generic card-soup, and ZERO mood mismatch!).
 3. MATCH-CUT CONTINUITY & DECISIVE FINAL-SCENE VISUAL CLOSURE ("${resolvedEnding.id}" — ${resolvedEnding.name}):
+   - CORE THESIS LOCK: "${storyPlan.coreThesis || topicSpec.title}" — keep EVERY scene visually unified around this ONE thesis!
    - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!
-   - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS!): ${resolvedEnding.autoUnDim ? "On the final scene's closing beat, UNIFY all key visual zones back to 100% balanced clarity (never leave earlier panels stranded at 20% opacity!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "On the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "On the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}
+   - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS & ZERO VISUAL TOPIC DRIFT!): Visually close Scene 1's exact opening subject & "${storyPlan.closingPayoff || "closing payoff"}" — ${resolvedEnding.autoUnDim ? "on the final scene's closing beat, UNIFY all key visual zones back to 100% balanced clarity (never leave earlier panels stranded at 20% opacity!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "on the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "on the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}
 
 Return STRICT JSON ONLY (no markdown fences):
 {

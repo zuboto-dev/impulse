@@ -320,7 +320,9 @@ async function runCinematographerStage({
     bpRaw: {
       vibe,
       narrativeArcId: storyPlan.narrativeArcId || "paradox_reveal",
+      coreThesis: storyPlan.coreThesis || "",
       hookStrategy: storyPlan.hookStrategy || "",
+      closingPayoff: storyPlan.closingPayoff || "",
       recurringMotif: storyPlan.recurringMotif || cinePlan.visualIdentity?.recurringMotif || "",
       casualGaugeSpec: storyPlan.casualGaugeSpec || null,
       chosenThemeId: cinePlan.chosenThemeId || themeId,
@@ -470,6 +472,8 @@ function buildScenePrompt({
   chosenTheme,
   visualIdentity,
   casualGaugeSpec,
+  coreThesis = "",
+  openingHook = "",
   vibe = "editorial",
   intakeBudget = "balanced",
   endingArchetype = "systems_zoomout",
@@ -503,6 +507,8 @@ function buildScenePrompt({
 
   const detailDirectives = [
     sc.narrativeRole ? `NARRATIVE ROLE: ${sc.narrativeRole}` : "",
+    coreThesis ? `VIDEO CORE THESIS (ONE UNIFIED STORY): ${coreThesis}` : "",
+    i === totalScenes - 1 && openingHook ? `SCENE 1 OPENING HOOK TO PAY OFF VISUALLY: "${openingHook}"` : "",
     gaugeNote,
     symbolNote,
     sc.cameraIntent ? `CAMERA & STAGING INTENT: ${sc.cameraIntent}` : "",
@@ -541,11 +547,11 @@ ${codeEfficiencyDirective}
 ${buildImpulseSceneContract(fnName, prefix, layoutId, visualIdentity, vibe, chosenTheme, { intakeBudget, isFinalScene: i === totalScenes - 1, endingArchetype })}`;
 }
 
-async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, intakeBudget = "balanced", endingArchetype = "systems_zoomout", availableAssets, slug, agentSpec, perf = null }) {
+async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis = "", openingHook = "", vibe, intakeBudget = "balanced", endingArchetype = "systems_zoomout", availableAssets, slug, agentSpec, perf = null }) {
   const fnName = `mount_${slug}_s${i + 1}`;
   const prefix = `${slug.slice(0, 4)}_s${i + 1}_`;
   const layoutId = sc.layout;
-  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, vibe, intakeBudget, endingArchetype, availableAssets, fnName, prefix });
+  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis, openingHook, vibe, intakeBudget, endingArchetype, availableAssets, fnName, prefix });
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await callImpulseModel(prompt, agentSpec, `svg_${slug}_${sc.id}_try${attempt}`);
@@ -892,6 +898,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         authored[i] = { fnName: prev.fnName, prefix: `${slug.slice(0, 4)}_s${i + 1}_`, layoutId: prev.layout, code: prev.code, craftAudit: { passed: true, warnings: [] }, sec: 0, reused: true };
         continue;
       }
+      const openingHook = String(blueprint.scenes?.[0]?.beats?.[0]?.sentence || blueprint.scenes?.[0]?.narration || "").trim();
       authored[i] = await authorSingleScene({
         topicSpec,
         sc,
@@ -901,6 +908,8 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         chosenTheme,
         visualIdentity: blueprint.visualIdentity,
         casualGaugeSpec: blueprint.casualGaugeSpec || null,
+        coreThesis: blueprint.coreThesis || "",
+        openingHook,
         vibe: blueprint.vibe || vibe,
         intakeBudget,
         endingArchetype: activeEndingId,
@@ -1337,7 +1346,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     intakeTelemetry,
     casualGaugeSpec: blueprint.casualGaugeSpec || null,
     narrativeArcId: blueprint.narrativeArcId || null,
+    coreThesis: blueprint.coreThesis || "",
     hookStrategy: blueprint.hookStrategy || "",
+    closingPayoff: blueprint.closingPayoff || "",
     recurringMotif: blueprint.recurringMotif || "",
     storyAudit: blueprint.storyAudit || null,
     theme: chosenTheme.name,

@@ -1613,4 +1613,125 @@ await test("v1.1 Finale focusLayer auto-un-dims on final scene & player wires BG
   new Function(bundle.script);
 });
 
+// 28. v1.1 Finale: Single-Thesis & Hook-to-Closer Thread Lock Auditor
+await test("v1.1 Finale Story Architect auditor catches double-endings, disconnected closers & afterthoughts while passing unified bookends", () => {
+  const waveTopic = {
+    title: "The Hidden Secret Inside Hokusai's Great Wave (1831)",
+    facts: ["1831 print", "1706 Prussian blue in Berlin", "30 fishermen in 3 boats", "Reshaped Paris"],
+  };
+
+  // Competing double-ending (exact real-world failure mode)
+  const doubleEnding = auditScriptAntiSlop(
+    {
+      scenes: [
+        {
+          id: "s1",
+          narration: "The blue in Japan's most famous wave was invented in Berlin. Hokusai printed 5,000 copies in 1831.",
+          mustShowExact: ["1831", "Berlin"],
+        },
+        {
+          id: "s2",
+          narration: "Synthetic Prussian blue from 1706 replaced fading indigo via Dutch ships into Nagasaki.",
+          mustShowExact: ["1706", "Prussian blue"],
+        },
+        {
+          id: "s3",
+          narration: "Three 12-meter boats hide 30 crouched fishermen rushing live fish toward Edo.",
+          mustShowExact: ["30 fishermen"],
+        },
+        {
+          id: "s4",
+          narration: "The blue sailed back to Europe: the print reached Paris and reshaped Van Gogh and Monet. We remember the water; Hokusai put 30 men beneath it.",
+          mustShowExact: ["Paris", "30 men"],
+        },
+      ],
+    },
+    waveTopic,
+    { vibe: "editorial", intakeBudget: "balanced" }
+  );
+  assert.equal(doubleEnding.stats.hookCloserLinked, false, "Double-ending must fail hookCloserLinked");
+  assert.ok(
+    doubleEnding.issues.some((x) => /double-ending|disconnect/i.test(x)),
+    `Expected double-ending/disconnect issue, got: ${JSON.stringify(doubleEnding.issues)}`
+  );
+
+  // Dangling afterthought closer
+  const afterthought = auditScriptAntiSlop(
+    {
+      scenes: [
+        { id: "s1", narration: "The blue in Japan's most famous wave was invented in Berlin in 1706.", mustShowExact: ["1706", "Berlin"] },
+        { id: "s2", narration: "And that blue wave is still famous in museums today.", mustShowExact: ["Prussian blue"] },
+      ],
+    },
+    waveTopic,
+    { vibe: "editorial", intakeBudget: "balanced" }
+  );
+  assert.ok(
+    afterthought.issues.some((x) => /Weak trailing closer/i.test(x)),
+    "Dangling 'And ...' closing sentence must be flagged"
+  );
+
+  // Unified single-thesis Bookend Mirror script
+  const unified = auditScriptAntiSlop(
+    {
+      coreThesis: "A synthetic Prussian blue invented by accident in Berlin powered Hokusai's Great Wave and sailed back to reshape European art.",
+      scenes: [
+        {
+          id: "s1",
+          narration: "The blue in Japan's most famous wave was invented in Berlin. In 1831, Hokusai stamped thousands of affordable woodblock prints.",
+          mustShowExact: ["1831", "Berlin"],
+        },
+        {
+          id: "s2",
+          narration: "Traditional Japanese indigo faded fast under sunlight. In 1706, a Berlin chemist accidentally created vivid Prussian blue, which Dutch traders shipped to Nagasaki.",
+          mustShowExact: ["1706", "Prussian blue"],
+        },
+        {
+          id: "s3",
+          narration: "Because the synthetic pigment held crisp tone across 5,000 impressions, Hokusai carved the entire towering sea from one resonant blue.",
+          mustShowExact: ["5,000 copies"],
+        },
+        {
+          id: "s4",
+          narration: "Decades later, those blue prints reached Paris and reshaped Van Gogh, Monet, and Debussy. Born by accident in Berlin, Japan's iconic blue wave sailed home to transform Europe.",
+          mustShowExact: ["Paris"],
+        },
+      ],
+    },
+    waveTopic,
+    { vibe: "editorial", intakeBudget: "balanced" }
+  );
+  assert.equal(unified.stats.hookCloserLinked, true, `Unified bookend should link cleanly, got issues: ${JSON.stringify(unified.issues)}`);
+  assert.equal(unified.passed, true, `Unified bookend script should pass cleanly, got issues: ${JSON.stringify(unified.issues)}`);
+
+  // Plural closer ("waves") vs singular hook ("wave") + single-sentence final scene
+  const pluralSingle = auditScriptAntiSlop(
+    {
+      scenes: [
+        { id: "s1", narration: "One famous wave carried a pigment from Berlin in 1831, printed thousands of times.", mustShowExact: ["1831", "Berlin"] },
+        { id: "s2", narration: "Prussian blue invented in 1706 survived sunlight where older indigo faded fast.", mustShowExact: ["1706", "Prussian blue"] },
+        { id: "s3", narration: "Even today, those printed waves carry Berlin's accidental blue across the globe.", mustShowExact: ["Berlin"] },
+      ],
+    },
+    waveTopic,
+    { vibe: "editorial", intakeBudget: "balanced" }
+  );
+  assert.equal(pluralSingle.stats.hookCloserLinked, true, `Plural/single-sentence closer must link cleanly, got: ${JSON.stringify(pluralSingle.issues)}`);
+
+  // Non-Latin (Korean) script with particles skips English stem check cleanly (hookCloserLinked === null)
+  const koreanScript = auditScriptAntiSlop(
+    {
+      scenes: [
+        { id: "s1", narration: "1831년 호쿠사이의 유명한 파도는 베를린에서 발명된 안료로 태어났습니다. 당시 판화는 국수 두 그릇 값이었습니다.", mustShowExact: ["1831", "베를린"] },
+        { id: "s2", narration: "1706년 우연히 만들어진 프러시안 블루는 햇빛에도 바래지 않아 나가사키를 통해 일본으로 건너왔습니다.", mustShowExact: ["1706", "프러시안 블루"] },
+        { id: "s3", narration: "결국 베를린이 빚어낸 푸른 파도는 파리로 돌아가 반 고흐와 모네의 시선을 바꿨습니다.", mustShowExact: ["파리"] },
+      ],
+    },
+    waveTopic,
+    { vibe: "editorial", intakeBudget: "balanced" }
+  );
+  assert.equal(koreanScript.stats.hookCloserLinked, null, "Korean script must skip English lexical stem check (hookCloserLinked=null)");
+  assert.equal(koreanScript.issues.some((x) => /disconnect|double-ending/i.test(x)), false, "Korean script must never trigger English disconnect false positives");
+});
+
 console.log(`\nALL ${passed} IMPULSE v${IMPULSE_VERSION} TESTS PASSED!`);
