@@ -599,7 +599,7 @@ EDITORIAL DOCUMENTARY GAUGE POLICY:
   const pacingBullets = cap
     ? `     * Opening Hook scene: crisp & clear (2-3 beats, ~30-40 words) — hooks curiosity and frames the single stakes contrast!
      * Middle Mechanism scene(s): lucid & focused (2-3 beats, ~38-48 words) — explains the ONE core mechanism cleanly with exact numbers and visual cause-and-effect!
-     * Closing Proof / Verdict scene: decisive, calm payoff (2 beats, ~28-38 words) — lands the measured delta and memorable takeaway!`
+     * Closing Proof / Verdict scene: decisive, quotable payoff (2-3 beats, ~28-38 words) — close Scene 1's open loop explicitly and finish on ONE punchy, self-contained takeaway sentence (<= 14 words) that lands like a period, NEVER trailing off ambiguously!`
     : `     * Opening Hook scene: crisp & punchy (2-3 beats, ~20-30 words) — hooks curiosity and states the exact stakes!
      * Middle Mechanism / Deep-Dive scene(s): RICH, substantive, detailed (3-4 beats, ~40-58 words) — explains HOW and WHY with exact numbers, named components, real trade-offs, and intermediate causal steps!
      * Closing Proof / Verdict scene: decisive, concrete payoff (2-3 beats, ~22-36 words) — lands the measured delta and takeaway!`;

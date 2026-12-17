@@ -13,7 +13,7 @@ export const IMPULSE_CRAFT_PLAYBOOK = `IMPULSE FILMMAKING, HIGH-DETAIL & ANTI-SL
 1. BEAT-LOCKED CINEMATOGRAPHY & IN-PLACE TRANSFORMATION (SHOW, DON'T LIST):
    - Beat 0 (Setup / Hook): Land the central focal anchor cleanly with immediate visual tension or contrast.
    - Beat 1..N-1 (Mechanism Deep-Dive): Transform the scene IN PLACE in sync with spoken narration — draw exact curves with axis scales, step latency waterfalls into code diffs, split proportional flows, simulate real memory/queue dynamics in Canvas2D, sweep clause highlighters, or explode 2.5D strata with internal detail!
-   - Final Beat (Payoff / Verdict): Land the decisive verified outcome with spring settle while keeping continuous 60fps physical motion alive through t=96%!
+   - Final Beat (Payoff / Verdict): Land the decisive verified outcome with spring settle while keeping continuous 60fps physical motion alive through t=96%! On the final scene's last beat, deliver an unmistakable unified payoff (centered verdict lockup or \`dimAfter: false\` synthesis — NEVER leave 70% of the final frame ghosted with only a tiny floating fragment).
 2. HIGH CONCRETE DETAIL, ZERO AI SLOP (3-LAYER EDITORIAL DEPTH):
    - NEVER render sparse, empty, generic diagrams OR buzzword-stuffed bullet walls! Build EVERY scene with 3 deliberate visual layers:
      * Schematic Ground Layer (15-28% contrast): domain-authentic grid ticks, scale bars, axis indices, subtle cross-section hairlines, coordinate registers.

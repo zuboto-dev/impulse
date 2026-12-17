@@ -420,6 +420,7 @@ async function launchChromeCdp() {
     [
       "--headless=new",
       "--disable-gpu",
+      "--mute-audio",
       ...getChromeSandboxArgs(),
       "--disable-dev-shm-usage",
       "--remote-debugging-port=0",

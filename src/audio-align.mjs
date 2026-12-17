@@ -851,8 +851,13 @@ export async function synthesizeAndAlignScenes({
       const mp3Path = path.join(workDir, `${sceneKey}.mp3`);
       const pauseAfterSec = scene.pauseAfterSec !== undefined
         ? Number(scene.pauseAfterSec)
-        : (idx === scenes.length - 1 ? Math.max(0.55, vSpec.defaultPauseSec) : vSpec.defaultPauseSec);
-      const effectivePadSec = Math.max(pauseAfterSec, resolvedTailHoldSec);
+        : (idx === scenes.length - 1 ? Math.min(0.85, Math.max(0.55, vSpec.defaultPauseSec)) : vSpec.defaultPauseSec);
+      const sceneTailTargetSec = idx === scenes.length - 1 && resolvedTailHoldSec > 0
+        ? Math.min(resolvedTailHoldSec, 0.85)
+        : resolvedTailHoldSec;
+      const effectivePadSec = idx === scenes.length - 1 && resolvedTailHoldSec > 0
+        ? Math.min(0.85, Math.max(pauseAfterSec, sceneTailTargetSec))
+        : Math.max(pauseAfterSec, sceneTailTargetSec);
 
       const cacheKey =
         !noCache && !scene.audioFile && typeof ttsFn !== "function"
@@ -935,10 +940,13 @@ export async function synthesizeAndAlignScenes({
       }
     }
 
-    // Visual settle tail hold guarantee: ensure clean silent hold at scene tail after last spoken word
+    // Visual settle tail hold guarantee: crisp 0.85s cap on final scene, full breathing tail between scenes
+    const isFinalScene = p.idx === prepared.length - 1;
+    const sceneTailCap = isFinalScene && resolvedTailHoldSec > 0 ? Math.min(resolvedTailHoldSec, 0.85) : resolvedTailHoldSec;
+    const sceneMinTail = isFinalScene && minTailHoldSec > 0 ? Math.min(minTailHoldSec, 0.70) : minTailHoldSec;
     const lastWordEnd = words.length > 0 ? words[words.length - 1].e : null;
-    if (minTailHoldSec > 0 && lastWordEnd !== null && durationSec - lastWordEnd < minTailHoldSec) {
-      const extraPad = Number((resolvedTailHoldSec - Math.max(0, durationSec - lastWordEnd)).toFixed(3));
+    if (sceneMinTail > 0 && lastWordEnd !== null && durationSec - lastWordEnd < sceneMinTail) {
+      const extraPad = Number((sceneTailCap - Math.max(0, durationSec - lastWordEnd)).toFixed(3));
       if (extraPad > 0.04) {
         const prevDur = durationSec;
         durationSec = appendSilentTailPad(p.wav44k, p.mp3Path, extraPad);

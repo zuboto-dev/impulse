@@ -404,7 +404,7 @@ export async function createChromeAuditPool() {
   const chrome = spawn(
     chromeBin,
     [
-      "--headless=new", "--disable-gpu", ...getChromeSandboxArgs(), "--disable-dev-shm-usage",
+      "--headless=new", "--disable-gpu", "--mute-audio", ...getChromeSandboxArgs(), "--disable-dev-shm-usage",
       "--remote-debugging-port=0", `--user-data-dir=${tmpDir}`,
       "--window-size=1080,1120", "about:blank",
     ],

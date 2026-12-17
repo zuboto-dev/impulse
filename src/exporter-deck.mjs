@@ -616,6 +616,7 @@ async function withChromeSession(fn, { chromeBinary } = {}) {
       [
         "--headless=new",
         "--disable-gpu",
+        "--mute-audio",
         ...getChromeSandboxArgs(),
         "--disable-dev-shm-usage",
         "--hide-scrollbars",

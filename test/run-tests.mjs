@@ -1323,9 +1323,16 @@ await test("v1.1 14-instrument Procedural SFX, pure-JS WAV track synthesis, calm
   });
   assert.ok(!/https?:\/\//.test(bundle.script), "v1.1 player script must stay 100% CSP-safe");
   assert.ok(bundle.markup.includes('aria-label="Toggle captions"'), "Player HTML must include 1-click CC toggle button");
+  assert.ok(bundle.markup.includes('id="v11cc_endCard"') && bundle.markup.includes('id="v11cc_replayBtn"'), "Player HTML must include closing takeaway end card & Replay button");
+  assert.ok(bundle.script.includes('playForWorld("settle"') && bundle.script.includes("replayFromStart"), "Player runtime must trigger closing settle SFX & Replay handler");
   assert.ok(typeof bundle.css === "string" && !bundle.css.includes("scale(1.13)"), "Editorial caption CSS must not bounce with scale(1.13)");
   assert.ok(bundle.script.includes("playForWorld"), "Player runtime must wire world-matched procedural SFX");
   new Function(bundle.script);
+  // All headless Chrome launchers must pass --mute-audio so QA/exports never leak audio through host speakers
+  for (const launcher of ["src/chrome-gate.mjs", "src/exporter-video.mjs", "src/exporter-deck.mjs", "src/thumbnails.mjs"]) {
+    const srcTxt = await fs.readFile(launcher, "utf8");
+    assert.ok(srcTxt.includes("--mute-audio"), `${launcher} must pass --mute-audio to headless Chrome`);
+  }
 });
 
 // 23. v1.1 Single-Video Latency Telemetry, Repair Agent Routing & CLI Flags

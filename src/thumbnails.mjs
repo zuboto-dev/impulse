@@ -2556,6 +2556,7 @@ export async function generateImpulseThumbnails({
       [
         "--headless=new",
         "--disable-gpu",
+        "--mute-audio",
         ...getChromeSandboxArgs(),
         "--disable-dev-shm-usage",
         "--hide-scrollbars",
