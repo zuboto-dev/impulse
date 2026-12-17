@@ -523,9 +523,9 @@ function buildScenePrompt({
     ? `BUILT-IN VECTOR SYMBOLS AVAILABLE (\`api.symbol(svg, name, { x, y, size, color, accent, badgeBg? })\`): ${symSuggestion.guide}`
     : "";
 
-  const gaugeNote = (vibe === "punchy" || vibe === "doomscroll") && (casualGaugeSpec || sc.gaugeArc || sc.stampCallout)
+  const gaugeNote = vibe === "doomscroll" && (casualGaugeSpec || sc.gaugeArc || sc.stampCallout)
     ? `THEME-MATCHED LIVE GAUGE & STAMP SPEC (VIBE="${vibe}" | THEME="${chosenTheme.id}" | STYLE="${chosenTheme.toneLock?.gaugeStyle || "telemetry"}"): Gauge=${JSON.stringify(casualGaugeSpec || { label: chosenTheme.toneLock?.exampleGaugeLabel || "STATUS", states: chosenTheme.toneLock?.exampleGaugeStates || ["OPTIMAL", "ELEVATED", "CRITICAL"], style: chosenTheme.toneLock?.gaugeStyle || "telemetry", dark: chosenTheme.toneLock?.dark ?? true })} | Scene Arc=${JSON.stringify(sc.gaugeArc || { from01: 0.75, to01: 0.9, valueText: "" })} | Reaction Stamp="${sc.stampCallout || ""}"`
-    : "";
+    : (vibe === "punchy" && sc.stampCallout ? `OPTIONAL PAYOFF STAMP (clean negative space only; NO top-right gauge box): "${sc.stampCallout}"` : "");
 
   const detailDirectives = [
     sc.narrativeRole ? `NARRATIVE ROLE: ${sc.narrativeRole}` : "",
@@ -701,7 +701,7 @@ async function runUnifiedFastDirector({
     ? `Lock chosenThemeId="${effectiveTheme.id}" (${effectiveTheme.name}, ${effectiveTheme.toneLock?.dark ? "dark" : "light"}).`
     : `Choose the single best theme from: ${ALL_THEME_IDS.join(", ")}.`;
 
-  const isRetentionVibe = vibe === "punchy" || vibe === "doomscroll";
+  const isGaugeVibe = vibe === "doomscroll";
   const prompt = `You are the Impulse v${IMPULSE_VERSION} Unified Fast Director producing a single-pass documentary storyboard + bespoke editorial art-direction blueprint for a ${targetSceneCount}-scene short-form video (~55-75s total, vibe="${vibe}", intakeBudget="${intakeBudget}").
 
 TOPIC: ${topicSpec.title}
@@ -712,7 +712,7 @@ ${availableAssets.length > 0 ? `AVAILABLE REAL MEDIA ASSETS: ${JSON.stringify(av
 CRAFT, BESPOKE ILLUSTRATION & ANTI-SLOP LAWS (STRICT!):
 1. ONE UNIFIED THESIS: Define one crisp \`coreThesis\` and one resonant \`closingPayoff\` that answers Scene 1's opening hook — NEVER introduce a disconnected side-fact in the final sentence or write robotic wrap-ups ("In conclusion", "So remember", "Ultimately", "Thanks for watching").
 2. CALM COGNITIVE INTAKE: Keep total spoken script between 110 and 145 words (~28-40 words per scene) with concrete numbers, vivid spoken cadence, and 1-2 \`mustShowExact\` anchors per scene (<= 8 total).
-3. BESPOKE EDITORIAL ART DIRECTION (ZERO GENERIC BOX CARDS!): For EVERY scene, specify 2-3 vivid, concrete, domain-specific bespoke visual illustrations in \`visualDetails\` (e.g., an 18th-century glass flask, carved woodblock press, steaming noodle bowls on a brass scale, snowy volcanic horizon, physical cutaway, live physics wave) plus crisp \`cameraIntent\`, subtle 15-22% \`groundDetails\`, and \`motifBridge\` continuity!
+3. BESPOKE EDITORIAL ART DIRECTION (ZERO GENERIC BOX CARDS & ZERO CORNER METER BOXES!): For EVERY scene, specify 2-3 vivid, concrete, domain-specific bespoke visual illustrations in \`visualDetails\` (e.g., an 18th-century glass flask, carved woodblock press, steaming noodle bowls on a brass scale, snowy volcanic horizon, physical cutaway, live physics wave) plus crisp \`cameraIntent\`, subtle 15-22% \`groundDetails\`, and \`motifBridge\` continuity!${!isGaugeVibe ? " Keep the top-right corner completely clean — never add floating corner gauges or mini-map inset boxes." : ""}
 4. ${endingHint}
 5. ${themeHint}
 6. ${preferredLayoutsHint}
@@ -727,7 +727,7 @@ Return ONLY raw valid JSON (no markdown fences):
   "narrativeArcId": "myth_vs_reality|paradox_reveal|bottleneck_unlock|system_anatomy|failure_rootcause_fix",
   "chosenThemeId": "...",
   "recurringMotif": "1 concrete physical visual motif evolving across all scenes",
-  "casualGaugeSpec": ${isRetentionVibe ? `{ "label": "SHORT METRIC", "states": ["LOW", "MID", "HIGH"] }` : "null"},
+  "casualGaugeSpec": ${isGaugeVibe ? `{ "label": "SHORT METRIC", "states": ["LOW", "MID", "HIGH"] }` : "null"},
   "visualIdentity": { "headerStyle": "...", "chromeStyle": "...", "accentPrimary": "#...", "accentSecondary": "#...", "alertColor": "#...", "recurringMotif": "..." },
   "scenes": [
     {
@@ -735,7 +735,7 @@ Return ONLY raw valid JSON (no markdown fences):
       "layout": "...",
       "narrativeRole": "Cold-Open Hook | Mechanism | Proof | Verdict",
       "shortLabel": "1 · Short Title",
-      "voiceTone": "hook|mechanism|verdict",${isRetentionVibe ? `
+      "voiceTone": "hook|mechanism|verdict",${isGaugeVibe ? `
       "gaugeArc": { "from01": 0.4, "to01": 0.85, "valueText": "SHORT STAT" },
       "stampCallout": "SHORT STAMP",` : ""}
       "narration": "2-3 crisp spoken sentences",

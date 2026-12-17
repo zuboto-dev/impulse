@@ -11,7 +11,7 @@
  *     5. `media-spotlight`  — Practical Product/UI/Hardware Tour (real captured <img> + SVG mask spotlight + cursor)
  *     6. `incident-diff`    — Incident Postmortem & Code/Trace Audit (latency waterfall + HTML syntax-highlighted diff)
  *     7. `sankey-flow`      — Financial / Unit Economics (proportional SVG ribbons rotating 90° natively on 9:16)
- *     8. `spatial-atlas`    — Zoomable 2D Landscape / Decision Atlas (1600x900 plane + virtual camera + corner mini-map)
+ *     8. `spatial-atlas`    — Zoomable 2D Landscape / Decision Atlas (1600x900 plane + continuous virtual camera flight)
  *     9. `canvas-sim`       — Deterministic 60fps Canvas2D Simulation + synchronized SVG curve (1:1 hero on 9:16)
  *    10. `clause-redline`   — Policy / Legal / Domain Primer (editorial paper sheet + highlighter sweeps + IF/THEN tree)
  *    11. `depth-cutaway`    — Unboxed Exploded Architecture Cutaway (2.5D isometric slabs -> tall vertical stack on 9:16)
@@ -150,7 +150,7 @@ export const IMPULSE_LAYOUTS = {
     hybrid: true,
     nativeMultiRatio: true,
     bestFor: "Research landscapes, competitor/market quadrants, literature surveys, cluster comparisons + white-space focus",
-    reflowNote: "Continuous 1600x900 2D camera flight with unzoomed corner mini-map adapted to each viewport aspect ratio",
+    reflowNote: "Continuous 1600x900 2D camera flight adapted cleanly to each viewport aspect ratio (zero corner mini-map clutter)",
     slotBounds: [],
   },
 

@@ -293,12 +293,10 @@ function ref_sankeyFlow(root, api) {
   };
 }`,
 
-  "spatial-atlas": `APACHE-2.0 REFERENCE SHOT ("spatial-atlas" — Zoomable 2D 1600x900 quadrant plane + continuous camera glide + unzoomed corner mini-map):
+  "spatial-atlas": `APACHE-2.0 REFERENCE SHOT ("spatial-atlas" — Zoomable 2D 1600x900 quadrant plane + continuous camera glide, clean corners with zero mini-map clutter):
 function ref_spatialAtlas(root, api) {
   const st = api.createStage(root, { fill: "#f8fafc", color: "#0f172a", customViewBox: true });
   const worldSvg = st.svg;
-  const miniSvg = api.el("svg", { viewBox: "0 0 1600 900", style: "position:absolute;right:18px;top:18px;width:136px;height:76px;background:rgba(15,23,42,0.88);border:1px solid #475569;border-radius:2px;pointer-events:none;" });
-  st.el.appendChild(miniSvg);
   const pts = [
     { x: 340, y: 650, r: 22, c: "#94a3b8", n: "Static Slides" },
     { x: 640, y: 520, r: 24, c: "#64748b", n: "Fixed MP4" },
@@ -312,10 +310,7 @@ function ref_spatialAtlas(root, api) {
   pts.forEach((p) => {
     worldSvg.appendChild(api.el("circle", { cx: p.x, cy: p.y, r: p.r, fill: p.c, opacity: 0.9 }));
     worldSvg.appendChild(api.el("text", { x: p.x, y: p.y + p.r + 24, "text-anchor": "middle", "font-size": 24, "font-weight": 800, fill: "#0f172a" }, p.n));
-    miniSvg.appendChild(api.el("circle", { cx: p.x, cy: p.y, r: 44, fill: p.c }));
   });
-  const camBox = api.el("rect", { fill: "none", stroke: "#fbbf24", "stroke-width": 28 });
-  miniSvg.appendChild(camBox);
   return {
     update(S) {
       const vp = st.update(S.viewport);
@@ -325,9 +320,7 @@ function ref_spatialAtlas(root, api) {
       const cx = api.lerp(api.lerp(800, 520, b1), 1160, api.easeInOut(b2));
       const cy = api.lerp(api.lerp(450, 560, b1), 270, api.easeInOut(b2));
       const zoom = api.lerp(1.0, 1.85, api.easeInOut(api.clamp(b1 * 0.45 + b2 * 0.55, 0, 1)));
-      const vb = api.cameraFollow(worldSvg, { cx, cy, zoom, mobileZoom: zoom * 0.9, worldW: 1600, worldH: 900, viewport: vp.id });
-      camBox.setAttribute("x", vb.vx.toFixed(0)); camBox.setAttribute("y", vb.vy.toFixed(0));
-      camBox.setAttribute("width", vb.vw.toFixed(0)); camBox.setAttribute("height", vb.vh.toFixed(0));
+      api.cameraFollow(worldSvg, { cx, cy, zoom, mobileZoom: zoom * 0.9, worldW: 1600, worldH: 900, viewport: vp.id });
     }
   };
 }`,
@@ -470,7 +463,7 @@ export function buildImpulseSceneContract(
   opts = {}
 ) {
   const lay = IMPULSE_LAYOUTS[layoutId] || IMPULSE_LAYOUTS.chambers;
-  const isRetentionVibe = vibe === "punchy" || vibe === "doomscroll";
+  const isGaugeVibe = vibe === "doomscroll";
   const budgetKey = normalizeIntakeBudget(opts?.intakeBudget ?? "balanced");
   const cap = INTAKE_BUDGETS[budgetKey];
   const tl = themeSpec?.toneLock || null;
@@ -489,11 +482,9 @@ export function buildImpulseSceneContract(
 - \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20, enterDur: 0.72, dimDur: 0.55, dy: 12 })\` smoothly spotlights the active beat and dims prior beats.
 - Layer 1-2 tactile 60fps VFX in a dedicated \`fxG\` group (\`api.vfxAtmosphere(st, { themeId, vpId, dark })\`, \`api.vfxParticles(fxG, { id, x, y, mode: "motes"|"spray"|"burst"|"trail", count: 14, color, u, clock })\`, \`api.vfxRipple(fxG, { id, cx, cy, u: S.beat(1, 0.9), color })\`, \`api.vfxSweep(fxG, { id, x, y, w, h, u: S.beat(0, 0.7), mode: "highlight"|"ink"|"scan", color })\`, \`api.vfxParallax(layerG, S, { depth: 0.45 })\`) + \`api.sfxCue(S, "brush"|"sparkle"|"click_soft"|"swell"|"stamp"|"chime"|"paper"|"chalk"|"shutter", beatStartSec, { gain: 0.65 })\` — zero text collisions.
 - Keep scene code concise and idiomatic (140-240 lines).\n`;
-  const vibeBlock = isRetentionVibe
-    ? `\nSCROLL-STOPPING "${vibe.toUpperCase()}" VIBE & THEME-LOCKED GAUGE CONTRACT (ZERO OVERLAPS ON ALL 3 VIEWPORTS!):\n- ${vibe === "punchy" ? "When this scene carries a climax/verdict `gaugeArc`, render" : "Render"} the rock-steady, theme-matched gauge via \`api.casualGauge(svg, { x, y, w, h: 52, label, value01, states, valueText, style: "${gaugeStyle}", dark: ${gaugeDark}, clock: S.clock })\` in a DEDICATED clear header dock so it NEVER touches titles, charts, or borders (ZERO continuous vibration/shuttering!):\n  * Desktop 16:9 (960x540): top-right dock \`x: 700, y: 18, w: 236, h: 52\` (keep scene title left-aligned x<=670!)\n  * Tablet 4:3  (768x576): top-right dock \`x: 520, y: 16, w: 224, h: 52\` (keep scene title left-aligned x<=495!)\n  * Mobile 9:16 (540x960): dedicated top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline (start headline at y>=96!)\n- Add a theme-matched reaction stamp via \`api.stampSlam(svg, { text, x, y, color, rot: -5, u, fontSize: 14, style: "${gaugeStyle}", dark: ${gaugeDark} })\` in dedicated clean negative space (NEVER overlapping any text or panel border!), plus subtle \`api.microPunch(group, beatU, { cx, cy, punchScale: 1.045, shakePx: 1.8, clock: S.clock })\` or \`api.liveTicker(...)\` selectively on payoff beats while preserving crisp cognitive clarity!${tl?.gaugeGuidance ? `\n- World Congruence Rule: ${tl.gaugeGuidance}` : ""}${patternNote}\n`
-    : patternNote
-      ? `\nTHEME MATERIAL CRAFT:${patternNote}\n`
-      : "";
+  const vibeBlock = isGaugeVibe
+    ? `\nSCROLL-STOPPING "DOOMSCROLL" VIBE & THEME-LOCKED GAUGE CONTRACT (ZERO OVERLAPS ON ALL 3 VIEWPORTS!):\n- Render the rock-steady, theme-matched gauge via \`api.casualGauge(svg, { x, y, w, h: 52, label, value01, states, valueText, style: "${gaugeStyle}", dark: ${gaugeDark}, clock: S.clock })\` in a DEDICATED clear header dock so it NEVER touches titles, charts, or borders (ZERO continuous vibration/shuttering!):\n  * Desktop 16:9 (960x540): top-right dock \`x: 700, y: 18, w: 236, h: 52\` (keep scene title left-aligned x<=670!)\n  * Tablet 4:3  (768x576): top-right dock \`x: 520, y: 16, w: 224, h: 52\` (keep scene title left-aligned x<=495!)\n  * Mobile 9:16 (540x960): dedicated top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline (start headline at y>=96!)\n- Add a theme-matched reaction stamp via \`api.stampSlam(svg, { text, x, y, color, rot: -5, u, fontSize: 14, style: "${gaugeStyle}", dark: ${gaugeDark} })\` in dedicated clean negative space (NEVER overlapping any text or panel border!), plus subtle \`api.microPunch(group, beatU, { cx, cy, punchScale: 1.045, shakePx: 1.8, clock: S.clock })\` or \`api.liveTicker(...)\` selectively on payoff beats while preserving crisp cognitive clarity!${tl?.gaugeGuidance ? `\n- World Congruence Rule: ${tl.gaugeGuidance}` : ""}${patternNote}\n`
+    : `\nCLEAN FRAME & DISTRACTION-FREE CORNER DISCIPLINE:\n- Do NOT render a floating top-right \`api.casualGauge\` status meter box or a corner mini-map inset box — keep corners clean so the bespoke editorial illustration owns the stage!${vibe === "punchy" ? "\n- For punchy payoff beats, you may use subtle \`api.microPunch\` or one crisp inline \`api.stampSlam\` in dedicated negative space (never overlapping text or panel borders)." : ""}${patternNote}\n`;
   const isFinalScene = Boolean(opts?.isFinalScene);
   const endingArchetype = String(opts?.endingArchetype || "systems_zoomout");
   const finalSceneEndingBlock = isFinalScene

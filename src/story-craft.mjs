@@ -320,8 +320,8 @@ export const IMPULSE_VIBES = {
     captionMaxWords: 8,
     captionStyle: "kinetic",
     defaultPauseSec: 0.45,
-    useCasualGauge: true,
-    description: "High-energy YouTube Shorts cadence: <3s loss-aversion hook, calm natural-clause kinetic captions with power-word highlights, selective climax gauge, and congruent Shorts SFX while keeping 100% real technical depth.",
+    useCasualGauge: false,
+    description: "High-energy YouTube Shorts cadence: <3s loss-aversion hook, calm natural-clause kinetic captions with power-word highlights, clean distraction-free frames (zero corner meter boxes), and congruent Shorts SFX while keeping 100% real technical depth.",
   },
   doomscroll: {
     id: "doomscroll",
@@ -975,9 +975,9 @@ ${vibeSectionNum}. "DOOMSCROLL" THEME-CONGRUENT RETENTION & PATTERN-INTERRUPT CH
    - DEDICATED GAUGE DOCK (0 OVERLAPS ON 16:9, 4:3, AND 9:16!): Specify an exact, collision-free screen zone for \`api.casualGauge\` (Desktop top-right \`x: 700, y: 18, w: 236, h: 52\`; Tablet top-right \`x: 520, y: 16, w: 224, h: 52\`; Mobile top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline so it NEVER overlaps any text or chart!).`
     : vSpec.id === "punchy"
       ? `
-${vibeSectionNum}. "PUNCHY" SELECTIVE CLIMAX GAUGE & PATTERN-INTERRUPT CHOREOGRAPHY:
-   - SELECTIVE GAUGE PLACEMENT: Use \`api.casualGauge\` (\`style: "${gaugeStyleHint}"\`) ONLY on the 1-2 peak climax/verdict scenes that carry \`gaugeArc\` (keep calm setup scenes completely uncluttered!). When present, dock it cleanly in dedicated whitespace (Desktop top-right \`x: 700, y: 18, w: 236, h: 52\`; Tablet top-right \`x: 520, y: 16, w: 224, h: 52\`; Mobile top strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline).
-   - CRISP PATTERN INTERRUPTS: Use \`api.microPunch\` and \`api.stampSlam\` (like "${storyPlan.scenes?.[0]?.stampCallout || "80% WASTED"}") selectively on key payoff beats in clean negative space — NEVER cluttering active text or straddling borders!`
+${vibeSectionNum}. "PUNCHY" CLEAN-FRAME PATTERN-INTERRUPT CHOREOGRAPHY (ZERO TOP-RIGHT GAUGE BOXES!):
+   - CLEAN DISTRACTION-FREE CORNERS: Keep the top-right corner completely clear — do NOT add a floating \`api.casualGauge\` status meter box or corner mini-map inset! Let the bespoke editorial artwork own the frame cleanly.
+   - CRISP PATTERN INTERRUPTS: Use \`api.microPunch\` and selective \`api.stampSlam\` selectively on key payoff beats in clean negative space — NEVER cluttering active text or straddling borders!`
       : "";
 
   return `You are a Principal Film Cinematographer & Visual Art Director (Pass 1B of Impulse's Writers' Room · Vibe = "${vSpec.id}").

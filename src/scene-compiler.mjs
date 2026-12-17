@@ -517,8 +517,8 @@ export function normalizeSceneSpec(rawSpec, {
       color: resolveColorToken(ch?.color, palette, idx === 0 ? "primary" : idx === 1 ? "secondary" : "win"),
     }));
 
-  // Optional gauge & stamp (only rendered when specified & vibe/scene supports it)
-  const gauge = spec.gauge && typeof spec.gauge === "object" && spec.gauge.label
+  // Optional gauge & stamp (only rendered when vibe === "doomscroll" or explicitly requested on spec)
+  const gauge = vibe === "doomscroll" && spec.gauge && typeof spec.gauge === "object" && spec.gauge.label
     ? {
         label: clampStr(spec.gauge.label, 18),
         states: Array.isArray(spec.gauge.states) && spec.gauge.states.length >= 2
@@ -844,9 +844,9 @@ export function buildDeclarativeScenePrompt({
     chambers: `{ "chambers": [/* exactly 3 progressive visual stages */ { "title": "...", "metric": "...", "detail": "...", "symbol": "optional symbol name", "color": "primary|secondary|win" }] }`,
   }[layout] || `{ "heroMetric": "...", "heroArt": [], "beats": [] }`;
 
-  const gaugeLine = casualGaugeSpec && (vibe !== "editorial" || sc.gaugeArc)
+  const gaugeLine = vibe === "doomscroll" && casualGaugeSpec
     ? `Include optional "gauge": { "label": "${casualGaugeSpec.label}", "states": ${JSON.stringify(casualGaugeSpec.states)}, "from01": 0.85, "to01": 0.12, "valueText": "concise stat" } when it fits this beat.`
-    : `Omit "gauge" unless this scene tracks a clear live metric.`;
+    : `Do NOT include a "gauge" object — keep corners clean.`;
 
   const finalLine = isFinal
     ? `FINAL SCENE (archetype="${endingArchetype}"): Land ONE unforgettable unified closing payoff echoing "${coreThesis || topicSpec.title}". Include a crisp "verdict": { "left": "2-3 words", "right": "2-3 words" }. Keep TOTAL visible labels <= 8 and words <= 22! For before-after, ALWAYS supply bespoke "art" (3-5 topic-authentic vector primitives in 0..400x0..240 — e.g. wave/path/symbol/circle/scale!) rather than extra text bars so both panels look visually lush and balanced.`

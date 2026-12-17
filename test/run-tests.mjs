@@ -417,7 +417,10 @@ await test("Impulse vibe modes (editorial | punchy | doomscroll), Casual Gauge, 
   assert.equal(normalizeVibe("brainrot"), "doomscroll");
   assert.equal(normalizeVibe("punchy"), "punchy");
   assert.equal(normalizeVibe("unknown"), "editorial");
+  assert.equal(IMPULSE_VIBES.editorial.useCasualGauge, false);
+  assert.equal(IMPULSE_VIBES.punchy.useCasualGauge, false, "punchy vibe must keep top-right corner clean without floating gauge boxes");
   assert.equal(IMPULSE_VIBES.doomscroll.useCasualGauge, true);
+  assert.equal(LAYOUT_REFERENCE_SHOTS["spatial-atlas"].includes("miniSvg"), false, "spatial-atlas must omit distracting top-right corner mini-map inset");
   assert.equal(IMPULSE_VIBES.doomscroll.captionMaxWords, 6);
   assert.equal(MOTION_KIT_BROWSER_SOURCE.includes("jitterX"), false, "casualGauge must stay rock-steady without distracting continuous jitter");
 
