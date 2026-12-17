@@ -11,7 +11,7 @@
  *      - Smooth scene crossfades & micro impact punches + X-Ray-gated HUD
  *      - Keyboard shortcuts (Space, Left/Right seek, 1-9 scenes, Escape closes settings) + Live DOM X-Ray
  */
-import { MOTION_KIT_BROWSER_SOURCE, resolveSfxProfile, resolveBgmProfile } from "./motion-kit.mjs";
+import { MOTION_KIT_BROWSER_SOURCE, resolveSfxProfile, resolveBgmProfile, resolveSceneTransition } from "./motion-kit.mjs";
 import { ENDING_ARCHETYPES, normalizeEndingArchetype } from "./story-craft.mjs";
 
 function esc(s) {
@@ -119,6 +119,7 @@ export function compilePharosEmbedBundle({
     captionTheme: capTheme,
     sfxProfile: resolvedSfxProfile,
     bgmProfile: resolvedBgmProfile,
+    transition: resolveSceneTransition(themeId, vibe),
     sfxLegacyProfile: effSfxLegacy,
     endingArchetype: endingSpec.id,
     autoUnDim: endingSpec.autoUnDim !== false,
@@ -858,7 +859,12 @@ html.dark .${mountId}-wrap {
     });
     if (st.lastBeat !== S.activeBeat) {
       if (st.lastBeat >= 0 && S.activeBeat > 0 && S.activeBeat > st.lastBeat && !switchedScene && isPlaying && sfxOn) {
-        sfx.playForWorld("beat", sfxProfile, { gain: 0.48 });
+        const verb = Array.isArray(sc.beatVerbs) ? sc.beatVerbs[S.activeBeat] : "";
+        if (verb && typeof sfx.playForVerb === "function") {
+          sfx.playForVerb(verb, sfxProfile, { gain: 0.56 });
+        } else {
+          sfx.playForWorld("beat", sfxProfile, { gain: 0.48 });
+        }
       }
       st.lastBeat = S.activeBeat;
     }
@@ -879,10 +885,15 @@ html.dark .${mountId}-wrap {
       }
     }
 
-    const fadeDur = IS_KINETIC ? 0.14 : 0.22;
-    const fadeIn = idx === 0 ? 1 : api.clamp(localT / fadeDur, 0, 1);
-    const fadeOut = idx === DATA.scenes.length - 1 ? 1 : api.clamp((dur - localT) / fadeDur, 0, 1);
-    stageEl.style.opacity = Math.min(fadeIn, fadeOut).toFixed(3);
+    const tr = DATA.transition || resolveImpulseTransition(DATA.themeId, DATA.vibe);
+    applyImpulseTransition(stageEl, {
+      kind: tr.id || "crossfade",
+      localT,
+      dur,
+      isFirst: idx === 0,
+      isLast: idx === DATA.scenes.length - 1,
+      fadeDur: tr.durSec || (IS_KINETIC ? 0.16 : 0.24),
+    });
 
     if (progEl) {
       const pct = api.clamp((c / Math.max(0.1, DATA.durationSec)) * 100, 0, 100);

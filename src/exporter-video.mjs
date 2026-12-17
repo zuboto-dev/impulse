@@ -31,6 +31,7 @@ import {
   buildDeterministicSfxCues,
   renderSfxTrackWav,
   renderBackgroundMusicWav,
+  resolveSceneTransition,
 } from "./motion-kit.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
 import { getThemeSpec } from "./themes.mjs";
@@ -235,6 +236,11 @@ function loadBuildTimeline({ buildDir, manifest, cache }) {
       shortLabel: sc.shortLabel || `Scene ${i + 1}`,
       stampCallout: sc.stampCallout || bpScene?.stampCallout || "",
       beatStarts,
+      beatVerbs: Array.isArray(sc.beatVerbs)
+        ? sc.beatVerbs
+        : Array.isArray(bpScene?.beats)
+          ? bpScene.beats.map((b) => String(b?.motionVerb || ""))
+          : [],
       s: start,
       e: end,
       durationSec: dur,
@@ -291,6 +297,7 @@ function loadBuildTimeline({ buildDir, manifest, cache }) {
     autoUnDim: endingSpec.autoUnDim !== false,
     cadenceKind: endingSpec.cadence,
     padStyle: endingSpec.padStyle,
+    transition: resolveSceneTransition(themeSpec.id, vibe),
     musicMode,
     lastSpeechEnd,
     totalDurationSec,
@@ -323,6 +330,7 @@ export function buildVideoExportHarnessHtml({
   includeSubtitles,
   endingArchetype = "systems_zoomout",
   autoUnDim = true,
+  transition = null,
   totalDurationSec,
   timelineScenes,
   mergedChunks,
@@ -371,6 +379,7 @@ export function buildVideoExportHarnessHtml({
     includeSubtitles: Boolean(includeSubtitles),
     endingArchetype: String(endingArchetype || "systems_zoomout"),
     autoUnDim: autoUnDim !== false,
+    transition: transition || { id: "crossfade", durSec: CROSSFADE_SEC },
     crossfadeSec: CROSSFADE_SEC,
     totalDurationSec,
     scenes: timelineScenes,
@@ -664,10 +673,15 @@ export function buildVideoExportHarnessHtml({
       lastErr = String((e && e.message) || e);
     }
 
-    const fadeDur = DATA.crossfadeSec || 0.22;
-    const fadeIn = idx === 0 ? 1 : api.clamp(localT / fadeDur, 0, 1);
-    const fadeOut = idx === DATA.scenes.length - 1 ? 1 : api.clamp((dur - localT) / fadeDur, 0, 1);
-    stageRoot.style.opacity = Math.min(fadeIn, fadeOut).toFixed(3);
+    const tr = DATA.transition || { id: "crossfade", durSec: DATA.crossfadeSec || 0.22 };
+    applyImpulseTransition(stageRoot, {
+      kind: tr.id || "crossfade",
+      localT,
+      dur,
+      isFirst: idx === 0,
+      isLast: idx === DATA.scenes.length - 1,
+      fadeDur: tr.durSec || DATA.crossfadeSec || 0.22,
+    });
 
     if (progEl) {
       const pct = api.clamp((c / Math.max(0.1, DATA.totalDurationSec)) * 100, 0, 100);
@@ -1143,6 +1157,7 @@ async function renderSingleViewport({
     includeSubtitles,
     endingArchetype: timeline.endingArchetype,
     autoUnDim: timeline.autoUnDim,
+    transition: timeline.transition,
     totalDurationSec: timeline.totalDurationSec,
     timelineScenes: timeline.timelineScenes,
     mergedChunks: timeline.mergedChunks,
@@ -1266,7 +1281,7 @@ async function renderSingleViewport({
         "-i", sfxWavPath,
         "-i", bgmWavPath,
         "-filter_complex",
-        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.14[sfx];[3:a]aresample=44100,volume=0.92[bgm];[nar][sfx][bgm]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.22[sfx];[3:a]aresample=44100,volume=0.92[bgm];[nar][sfx][bgm]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
         "-map", "0:v:0",
         "-map", "[aout]",
       ];
@@ -1276,7 +1291,7 @@ async function renderSingleViewport({
         "-i", audioPath,
         "-i", sfxWavPath,
         "-filter_complex",
-        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.14[sfx];[nar][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo[nar];[2:a]aresample=44100,volume=0.22[sfx];[nar][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
         "-map", "0:v:0",
         "-map", "[aout]",
       ];
@@ -1512,6 +1527,7 @@ export async function exportImpulseVideo(opts = {}) {
         themeId: timeline.themeId,
         cadenceKind: timeline.cadenceKind,
         padStyle: timeline.padStyle,
+        vibe: timeline.vibe,
         padEnabled: wantMusicPad,
         cadenceEnabled: wantCadence,
         sampleRate: 44100,

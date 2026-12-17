@@ -218,7 +218,60 @@ export const IMPULSE_SFX_NAMES = Object.freeze([
   "glitch",
   "slide",
   "confirm",
+  "brush",
+  "sparkle",
+  "click_soft",
+  "swell",
 ]);
+
+export const SCENE_TRANSITIONS = Object.freeze({
+  "ink-wipe": Object.freeze({ id: "ink-wipe", label: "Ink Brush Wipe", durSec: 0.28 }),
+  "paper-slide": Object.freeze({ id: "paper-slide", label: "Tactile Paper Slide", durSec: 0.26 }),
+  "iris-push": Object.freeze({ id: "iris-push", label: "Optical Lens Push", durSec: 0.24 }),
+  "curtain-split": Object.freeze({ id: "curtain-split", label: "Architectural Split", durSec: 0.26 }),
+  crossfade: Object.freeze({ id: "crossfade", label: "Clean Crossfade", durSec: 0.22 }),
+});
+
+const THEME_TRANSITION_MAP = Object.freeze({
+  illustrated_field_manual: "ink-wipe",
+  editorial_collage: "ink-wipe",
+  editorial_broadsheet: "ink-wipe",
+  sketch_doodle: "paper-slide",
+  pop_zine_brutalist: "paper-slide",
+  annotated_workbench: "paper-slide",
+  optical_light_table: "iris-push",
+  arcade_hud: "iris-push",
+  architectural_cutaway: "curtain-split",
+  kinetic_transit_atlas: "curtain-split",
+});
+
+export function resolveSceneTransition(themeId, vibe = "editorial") {
+  const key = String(themeId || "").trim().toLowerCase().replace(/-/g, "_");
+  const id = THEME_TRANSITION_MAP[key] || (vibe === "doomscroll" ? "paper-slide" : "crossfade");
+  const spec = SCENE_TRANSITIONS[id] || SCENE_TRANSITIONS.crossfade;
+  const durScale = vibe === "doomscroll" ? 0.72 : vibe === "punchy" ? 0.85 : 1.0;
+  return { ...spec, durSec: Number((spec.durSec * durScale).toFixed(3)) };
+}
+
+const VERB_SFX_MAP = Object.freeze({
+  draw: "brush",
+  morph: "brush",
+  flow: "slide",
+  zoom: "slide",
+  explode: "sparkle",
+  highlight: "sparkle",
+  simulate: "click_soft",
+  settle: "settle",
+});
+
+export function resolveVerbSfx(motionVerb, themeIdOrProfile = null) {
+  const prof = resolveSfxProfile(themeIdOrProfile);
+  const v = String(motionVerb || "").trim().toLowerCase();
+  const mapped = VERB_SFX_MAP[v];
+  if (mapped === "brush") return prof.id === "architectural_draft" ? "chalk" : "brush";
+  if (mapped === "settle") return prof.settle || "confirm";
+  return mapped || prof.beat || "tick";
+}
 
 export const SFX_WORLD_PROFILES = Object.freeze({
   editorial_paper: Object.freeze({
@@ -483,7 +536,65 @@ const IMP_SFX_PROFILES = ${JSON.stringify(SFX_WORLD_PROFILES)};
 const IMP_SFX_ALIASES = ${JSON.stringify(SFX_PROFILE_ALIASES)};
 const IMP_BGM_PROFILES = ${JSON.stringify(BGM_WORLD_PROFILES)};
 const IMP_CADENCE_SPECS = ${JSON.stringify(CADENCE_SPECS)};
+const IMP_TRANSITIONS = ${JSON.stringify(SCENE_TRANSITIONS)};
+const IMP_THEME_TRANSITIONS = ${JSON.stringify(THEME_TRANSITION_MAP)};
+const IMP_VERB_SFX_MAP = ${JSON.stringify(VERB_SFX_MAP)};
 ${SYMBOLS_BROWSER_SOURCE}
+
+function resolveImpulseTransition(themeId, vibe = "editorial") {
+  const key = String(themeId || "").trim().toLowerCase().replace(/-/g, "_");
+  const id = IMP_THEME_TRANSITIONS[key] || (vibe === "doomscroll" ? "paper-slide" : "crossfade");
+  const spec = IMP_TRANSITIONS[id] || IMP_TRANSITIONS.crossfade;
+  const durScale = vibe === "doomscroll" ? 0.72 : vibe === "punchy" ? 0.85 : 1.0;
+  return { id: spec.id, label: spec.label, durSec: Number((spec.durSec * durScale).toFixed(3)) };
+}
+
+function applyImpulseTransition(el, { kind = "crossfade", localT = 0, dur = 5, isFirst = false, isLast = false, fadeDur = 0.24 } = {}) {
+  if (!el || !el.style) return;
+  const fd = Math.max(0.1, Number(fadeDur) || 0.24);
+  const uIn = isFirst ? 1 : Math.max(0, Math.min(1, localT / fd));
+  const uOut = isLast ? 1 : Math.max(0, Math.min(1, (dur - localT) / Math.min(fd, 0.2)));
+  const easeIn = 1 - Math.pow(1 - uIn, 3);
+  if (uIn >= 0.999 && uOut >= 0.999) {
+    el.style.opacity = "1";
+    el.style.clipPath = "";
+    el.style.transform = "";
+    return;
+  }
+  if (uIn < 0.999) {
+    if (kind === "ink-wipe") {
+      const rightPct = ((1 - easeIn) * 100).toFixed(2);
+      el.style.clipPath = "inset(0 " + rightPct + "% 0 0)";
+      el.style.transform = "";
+      el.style.opacity = Math.min(1, 0.45 + 0.55 * easeIn).toFixed(3);
+      return;
+    }
+    if (kind === "paper-slide") {
+      const dx = ((1 - easeIn) * 26).toFixed(2);
+      el.style.clipPath = "";
+      el.style.transform = "translate3d(" + dx + "px,0,0)";
+      el.style.opacity = easeIn.toFixed(3);
+      return;
+    }
+    if (kind === "iris-push") {
+      const sc = (1.032 - 0.032 * easeIn).toFixed(4);
+      el.style.clipPath = "";
+      el.style.transform = "scale(" + sc + ")";
+      el.style.opacity = easeIn.toFixed(3);
+      return;
+    }
+    if (kind === "curtain-split") {
+      const vPct = ((1 - easeIn) * 44).toFixed(2);
+      el.style.clipPath = "inset(" + vPct + "% 0 " + vPct + "% 0)";
+      el.style.transform = "";
+      el.style.opacity = Math.min(1, 0.5 + 0.5 * easeIn).toFixed(3);
+      return;
+    }
+  }
+  el.style.clipPath = "";
+  el.style.transform = "";
+  el.style.opacity = Math.min(uIn, uOut).toFixed(3);
+}
 
 function resolveImpulseBgmProfile(themeIdOrFamily) {
   if (themeIdOrFamily && typeof themeIdOrFamily === "object" && themeIdOrFamily.notes && themeIdOrFamily.notes.root) {
@@ -693,6 +804,30 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
     oscVoice(880, 880, 0.15, 0.036 * k, "sine", 0.09, 0.005);
     oscVoice(1760, 1760, 0.09, 0.008 * k, "sine", 0.092, 0.004);
   }
+  function playBrush(g = 0.7) {
+    const k = clampG(g);
+    noiseVoice({ dur: 0.18, gain: 0.044 * k, filterType: "bandpass", f0: 950, fMid: 1850, f1: 720, q: 2.1, delay: 0, attack: 0.036, pink: true });
+    oscVoice(240, 180, 0.12, 0.016 * k, "sine", 0.01, 0.02, 420);
+  }
+  function playSparkle(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(1318.5, 1318.5, 0.22, 0.020 * k, "sine", 0, 0.006);
+    oscVoice(1975.5, 1975.5, 0.20, 0.016 * k, "sine", 0.024, 0.006);
+    oscVoice(2637.0, 2637.0, 0.18, 0.011 * k, "sine", 0.048, 0.006);
+  }
+  function playClickSoft(g = 0.7) {
+    const k = clampG(g);
+    oscVoice(1650, 920, 0.016, 0.028 * k, "triangle", 0, 0.0015, 2200);
+    oscVoice(1850, 1040, 0.014, 0.020 * k, "triangle", 0.065, 0.0015, 2200);
+  }
+  function playSwell(g = 0.7) {
+    const k = clampG(g);
+    const bp = (bgmNodes && bgmNodes.profile) || resolveImpulseBgmProfile(defaultWorld);
+    const f0 = (bp && bp.notes && bp.notes.root) || 196;
+    const f1 = (bp && bp.notes && bp.notes.fifth) || 293.66;
+    oscVoice(f0, f0 * 1.005, 0.36, 0.024 * k, "sine", 0, 0.24, 900);
+    oscVoice(f1, f1 * 1.005, 0.36, 0.018 * k, "triangle", 0.02, 0.24, 1050);
+  }
 
   const INSTRUMENTS = {
     thump: playThump,
@@ -709,7 +844,25 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
     glitch: playGlitch,
     slide: playSlide,
     confirm: playConfirm,
+    brush: playBrush,
+    sparkle: playSparkle,
+    click_soft: playClickSoft,
+    swell: playSwell,
   };
+
+  function playForVerb(motionVerb = "", profile = null, opts = {}) {
+    if (!enabled) return;
+    const p = profile ? resolveImpulseSfxProfile(profile) : defaultWorld;
+    const v = String(motionVerb || "").trim().toLowerCase();
+    const mapped = IMP_VERB_SFX_MAP[v];
+    const inst = mapped === "brush"
+      ? (p.id === "architectural_draft" ? "chalk" : "brush")
+      : mapped === "settle"
+        ? (p.settle || "confirm")
+        : (mapped || p.beat || "tick");
+    const baseG = opts && typeof opts.gain === "number" ? opts.gain : 0.56;
+    play(inst, { gain: baseG * (p.gainScale ?? 0.85), profile: p });
+  }
 
   function play(name, opts = {}) {
     if (!enabled) return;
@@ -748,12 +901,13 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
   }
   function markerSwish(g = 0.7) { playChalk(g); }
 
-  // Warm subtle procedural background underscore (lowpass-filtered felt drone, zero external audio)
+  // Warm subtle procedural background underscore (lowpass foundation pad + phrased world-matched felt pulse, zero external audio)
   let bgmNodes = null;
   function stopBgm(fadeSec = 0.18) {
     if (!bgmNodes) return;
     const old = bgmNodes;
     bgmNodes = null;
+    if (old.pulseTimer) { try { clearInterval(old.pulseTimer); } catch {} }
     try {
       const c = old.ctx;
       const now = c.currentTime;
@@ -813,7 +967,25 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
         osc.start(now);
         oscs.push(osc);
       }
-      bgmNodes = { ctx: c, oscs, lp, master, baseGain: targetGain, profile: bp };
+      // Subtle phrased melodic pulse (pentatonic felt plucks tucked gently below vocal presence)
+      const motif = [n.third, n.fifth * 2, n.ninth, n.maj3, n.fifth * 2, n.third, n.subdom * 2, n.fifth * 2];
+      const stepMs = energetic ? 580 : 780;
+      let stepIdx = 0;
+      const pulseTimer = setInterval(() => {
+        if (!bgmNodes || !enabled || c.state !== "running") return;
+        const curG = bgmNodes.currentGain ?? targetGain;
+        if (curG <= 0.0025) return;
+        // Rest cleanly on beat 7 of every 8-step phrase so the score breathes organically
+        const pos = stepIdx % 8;
+        stepIdx++;
+        if (pos === 7) return;
+        const f = motif[pos % motif.length];
+        if (!f) return;
+        const accent = pos === 0 || pos === 4 ? 1.15 : 0.85;
+        oscVoice(f, f, 0.52, curG * 0.42 * accent, "sine", 0, 0.016, 1250);
+        oscVoice(f * 2, f * 2, 0.28, curG * 0.09 * accent, "triangle", 0, 0.012, 1250);
+      }, stepMs);
+      bgmNodes = { ctx: c, oscs, lp, master, baseGain: targetGain, currentGain: targetGain, profile: bp, pulseTimer };
       return true;
     } catch {
       return false;
@@ -827,6 +999,7 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
       const now = c.currentTime;
       const g = Math.max(0.0001, Math.min(0.12, Number(targetGain) || 0.0001));
       const r = Math.max(0.04, Number(rampSec) || 0.35);
+      bgmNodes.currentGain = g;
       bgmNodes.master.gain.cancelScheduledValues(now);
       bgmNodes.master.gain.setValueAtTime(Math.max(0.0001, bgmNodes.master.gain.value || 0.0001), now);
       bgmNodes.master.gain.exponentialRampToValueAtTime(g, now + r);
@@ -863,6 +1036,7 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
     worldProfile: defaultWorld,
     play,
     playForWorld,
+    playForVerb,
     playCadence,
     startBgm,
     setBgmGain,
@@ -889,6 +1063,10 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
     glitch: (g) => playGlitch(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
     slide: (g) => playSlide(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
     confirm: (g) => playConfirm(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    brush: (g) => playBrush(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    sparkle: (g) => playSparkle(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    click_soft: (g) => playClickSoft(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
+    swell: (g) => playSwell(g && typeof g === "object" ? g.gain : (typeof g === "number" ? g : 0.7)),
     markerSwish,
     setEnabled(v) {
       enabled = Boolean(v);
@@ -2040,12 +2218,366 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     return renderImpulseSymbol(el, parentSvg, name, opts);
   }
 
+  function hash01(seed) {
+    let x = (Math.imul(seed | 0, 0x45d9f3b) ^ 0x9e3779b9) | 0;
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    return (((x ^ (x >>> 16)) >>> 0) % 10000) / 10000;
+  }
+
+  let vfxFrameId = 0;
+  function _beginFrame() {
+    vfxFrameId += 1;
+  }
+  function nextVfxSlotKey(parentSvg, prefix, explicitId) {
+    if (explicitId) return "__impVfx_" + prefix + "_id_" + String(explicitId);
+    if (parentSvg.__impVfxFrame !== vfxFrameId) {
+      parentSvg.__impVfxFrame = vfxFrameId;
+      parentSvg.__impVfxSeq = Object.create(null);
+    }
+    const seq = (parentSvg.__impVfxSeq[prefix] || 0) + 1;
+    parentSvg.__impVfxSeq[prefix] = seq;
+    return "__impVfx_" + prefix + "_seq_" + seq;
+  }
+
+  /**
+   * Stateless 60fps Deterministic Particle Emitter (<0.3ms/frame, hard-capped at 24 particles, zero-leak DOM reuse).
+   * Modes: "motes" (ambient drift), "spray" (directional droplets/sparks), "burst" (radial impact), "trail" (comet stream).
+   */
+  function vfxParticles(parentSvg, {
+    id = "", x = 480, y = 270, w = 220, h: ph = 140, x2 = null, y2 = null,
+    count = 12, mode = "motes", color = "#0f766e", secondaryColor = null,
+    u = 1, clock = 0, speed = 0.42, size = 3.2, seed = 17,
+    angle = -42, spread = 50, gravity = 95, opacity = 0.52, settle = 0,
+  } = {}) {
+    if (!parentSvg) return null;
+    const slotKey = nextVfxSlotKey(parentSvg, "p_" + String(mode || "motes"), id);
+    let g = parentSvg[slotKey];
+    const c = clamp(u, 0, 1);
+    if (c <= 0.01) {
+      if (g && g.parentNode) g.parentNode.removeChild(g);
+      return null;
+    }
+    const n = clamp(Math.round(Number(count) || 10), 1, 24);
+    const damp = 1 - clamp(settle, 0, 1) * 0.85;
+    if (!g) {
+      g = el("g", { class: "imp-vfx-particles", "data-imp-vfx": "1", "pointer-events": "none" });
+      parentSvg[slotKey] = g;
+    }
+    if (!g.parentNode) parentSvg.appendChild(g);
+    const baseRad = (angle * Math.PI) / 180;
+    const spreadRad = (spread * Math.PI) / 180;
+    let used = 0;
+
+    for (let i = 0; i < n; i++) {
+      const r1 = hash01(seed * 97 + i * 13 + 1);
+      const r2 = hash01(seed * 97 + i * 13 + 2);
+      const r3 = hash01(seed * 97 + i * 13 + 3);
+      const fill = secondaryColor && i % 3 === 0 ? secondaryColor : color;
+      let px = x, py = y, pr = size * (0.55 + r3 * 0.7), op = opacity;
+
+      if (mode === "spray") {
+        const life = ((clock * speed * damp + r1) % 1);
+        const dir = baseRad + (r2 - 0.5) * spreadRad;
+        const vel = (52 + r3 * 68) * (0.6 + 0.4 * c);
+        px = x + Math.cos(dir) * vel * life;
+        py = y + Math.sin(dir) * vel * life + 0.5 * gravity * life * life;
+        pr = size * (1.0 - life * 0.48) * (0.65 + r3 * 0.55);
+        op = opacity * Math.sin(Math.PI * life) * c * damp;
+      } else if (mode === "burst") {
+        const bu = easeOut(c);
+        const dir = (i / n) * Math.PI * 2 + (r1 - 0.5) * 0.35;
+        const dist = (18 + r2 * 48) * bu;
+        px = x + Math.cos(dir) * dist;
+        py = y + Math.sin(dir) * dist;
+        pr = size * (1 - c * 0.6) * (0.65 + r3 * 0.6);
+        op = opacity * (1 - c) * Math.min(1, c * 5);
+      } else if (mode === "trail") {
+        const tx = x2 !== null ? x2 : x + w;
+        const ty = y2 !== null ? y2 : y;
+        const life = ((clock * speed * damp + i / n) % 1);
+        const curveY = Math.sin(life * Math.PI) * (-18 * (0.4 + r2 * 0.6));
+        px = lerp(x, tx, life);
+        py = lerp(y, ty, life) + curveY;
+        pr = size * (0.45 + 0.75 * Math.sin(life * Math.PI));
+        op = opacity * Math.sin(life * Math.PI) * c;
+      } else {
+        // "motes": serene ambient floating dust/sparkle motes
+        const drift = ((clock * speed * 0.35 * damp + r1) % 1);
+        px = x - w * 0.5 + r2 * w + Math.sin(clock * (0.6 + r3) + i) * 7 * damp;
+        py = y + ph * 0.5 - drift * ph;
+        pr = size * (0.45 + r3 * 0.65);
+        op = opacity * Math.sin(Math.PI * drift) * c * (0.65 + 0.35 * damp);
+      }
+      if (op <= 0.015 || pr <= 0.3) continue;
+      let dot = g.children[used];
+      if (!dot) {
+        dot = el("circle");
+        g.appendChild(dot);
+      }
+      dot.setAttribute("cx", px.toFixed(1));
+      dot.setAttribute("cy", py.toFixed(1));
+      dot.setAttribute("r", pr.toFixed(2));
+      dot.setAttribute("fill", fill);
+      dot.setAttribute("opacity", op.toFixed(3));
+      used++;
+    }
+    while (g.children.length > used) g.removeChild(g.children[g.children.length - 1]);
+    return g;
+  }
+
+  /**
+   * Concentric Ripple Pulse VFX synced to beat onset or node lock (zero-leak DOM reuse; detaches when inactive).
+   */
+  function vfxRipple(parentSvg, { id = "", cx = 480, cy = 270, u = 0.5, color = "#0f766e", rings = 3, maxR = 46, minR = 6, strokeWidth = 1.6, opacity = 0.62 } = {}) {
+    if (!parentSvg) return null;
+    const slotKey = nextVfxSlotKey(parentSvg, "r", id);
+    let g = parentSvg[slotKey];
+    const c = clamp(u, 0, 1);
+    if (c <= 0.01 || c >= 0.995) {
+      if (g && g.parentNode) g.parentNode.removeChild(g);
+      return null;
+    }
+    const n = clamp(Math.round(Number(rings) || 3), 1, 4);
+    if (!g) {
+      g = el("g", { class: "imp-vfx-ripple", "data-imp-vfx": "1", "pointer-events": "none" });
+      parentSvg[slotKey] = g;
+    }
+    if (!g.parentNode) parentSvg.appendChild(g);
+    let used = 0;
+    for (let i = 0; i < n; i++) {
+      const lag = i * 0.16;
+      const ru = clamp((c - lag) / Math.max(0.25, 1 - lag), 0, 1);
+      if (ru <= 0.01 || ru >= 0.995) continue;
+      const er = lerp(minR, maxR, easeOut(ru));
+      const op = opacity * Math.pow(1 - ru, 1.45);
+      let ring = g.children[used];
+      if (!ring) {
+        ring = el("circle", { fill: "none" });
+        g.appendChild(ring);
+      }
+      ring.setAttribute("cx", cx.toFixed(1));
+      ring.setAttribute("cy", cy.toFixed(1));
+      ring.setAttribute("r", er.toFixed(1));
+      ring.setAttribute("stroke", color);
+      ring.setAttribute("stroke-width", (strokeWidth * (1 - ru * 0.45)).toFixed(2));
+      ring.setAttribute("opacity", op.toFixed(3));
+      used++;
+    }
+    while (g.children.length > used) g.removeChild(g.children[g.children.length - 1]);
+    return g;
+  }
+
+  /**
+   * Highlighter / Ink-Brush / Telemetry Scan Sweep VFX (zero-leak in-place DOM reuse).
+   */
+  function vfxSweep(parentSvg, { id = "", x = 100, y = 100, w = 240, h: sh = 24, u = 1, color = "#fde047", mode = "highlight", opacity = 0.42, rx = 2 } = {}) {
+    if (!parentSvg) return null;
+    const slotKey = nextVfxSlotKey(parentSvg, "s_" + String(mode || "highlight"), id);
+    let g = parentSvg[slotKey];
+    const c = clamp(u, 0, 1);
+    if (c <= 0.01 || (mode === "scan" && c >= 0.995)) {
+      if (g && g.parentNode) g.parentNode.removeChild(g);
+      return null;
+    }
+    const eu = easeOut(c);
+    if (!g) {
+      g = el("g", { class: "imp-vfx-sweep", "data-imp-vfx": "1", "pointer-events": "none" });
+      parentSvg[slotKey] = g;
+    }
+    if (!g.parentNode) parentSvg.appendChild(g);
+    function ensureChild(idx, tag) {
+      const existing = g.children[idx];
+      if (existing && String(existing.tagName || "").toLowerCase() === tag) return existing;
+      const created = el(tag);
+      if (existing) {
+        g.insertBefore(created, existing);
+        g.removeChild(existing);
+      } else {
+        g.appendChild(created);
+      }
+      return created;
+    }
+    let used = 0;
+    if (mode === "scan") {
+      const sx = x + w * eu;
+      const trailW = Math.min(w * 0.24, Math.max(8, sx - x));
+      const op = opacity * Math.sin(Math.PI * c);
+      const rEl = ensureChild(0, "rect");
+      rEl.setAttribute("x", (sx - trailW).toFixed(1));
+      rEl.setAttribute("y", y.toFixed(1));
+      rEl.setAttribute("width", trailW.toFixed(1));
+      rEl.setAttribute("height", sh.toFixed(1));
+      rEl.setAttribute("fill", color);
+      rEl.setAttribute("opacity", (op * 0.32).toFixed(3));
+      const lEl = ensureChild(1, "line");
+      lEl.setAttribute("x1", sx.toFixed(1));
+      lEl.setAttribute("y1", y.toFixed(1));
+      lEl.setAttribute("x2", sx.toFixed(1));
+      lEl.setAttribute("y2", (y + sh).toFixed(1));
+      lEl.setAttribute("stroke", color);
+      lEl.setAttribute("stroke-width", "2.2");
+      lEl.setAttribute("opacity", op.toFixed(3));
+      used = 2;
+    } else if (mode === "ink") {
+      const sw = Math.max(1, w * eu);
+      const rEl = ensureChild(0, "rect");
+      rEl.setAttribute("x", x.toFixed(1));
+      rEl.setAttribute("y", y.toFixed(1));
+      rEl.setAttribute("width", sw.toFixed(1));
+      rEl.setAttribute("height", sh.toFixed(1));
+      rEl.setAttribute("rx", String(rx));
+      rEl.setAttribute("fill", color);
+      rEl.setAttribute("opacity", (opacity * 0.85).toFixed(3));
+      used = 1;
+      if (c < 0.96) {
+        const nib = ensureChild(1, "rect");
+        nib.setAttribute("x", (x + sw - 3).toFixed(1));
+        nib.setAttribute("y", (y - 1).toFixed(1));
+        nib.setAttribute("width", "4");
+        nib.setAttribute("height", (sh + 2).toFixed(1));
+        nib.setAttribute("rx", "1");
+        nib.setAttribute("fill", color);
+        nib.setAttribute("opacity", Math.min(1, opacity * 1.4).toFixed(3));
+        used = 2;
+      }
+    } else {
+      const sw = Math.max(1, w * eu);
+      const rEl = ensureChild(0, "rect");
+      rEl.setAttribute("x", x.toFixed(1));
+      rEl.setAttribute("y", y.toFixed(1));
+      rEl.setAttribute("width", sw.toFixed(1));
+      rEl.setAttribute("height", sh.toFixed(1));
+      rEl.setAttribute("rx", String(rx));
+      rEl.setAttribute("fill", color);
+      rEl.setAttribute("opacity", opacity.toFixed(3));
+      used = 1;
+    }
+    while (g.children.length > used) g.removeChild(g.children[g.children.length - 1]);
+    return g;
+  }
+
+  /**
+   * World-Matched Material Surface Atmosphere + Optional Vignette Focus Pull (cached once per SVG, <0.2ms/frame).
+   */
+  let atmoUidSeq = 0;
+  function vfxAtmosphere(stageOrSvg, { themeId = "", vpId = "desktop", dark = false, accent = "#0f766e", focusX = null, focusY = null, focusStrength = 0 } = {}) {
+    const svg = stageOrSvg && stageOrSvg.svg ? stageOrSvg.svg : stageOrSvg;
+    if (!svg || typeof svg.querySelector !== "function") return null;
+    const vp = getVp(vpId);
+    const key = String(themeId || "").toLowerCase().replace(/-/g, "_");
+    const isDark = Boolean(dark || key === "optical_light_table" || key === "arcade_hud");
+    let refs = svg.__impAtmo;
+    if (!refs || refs.vpId !== vp.id || !refs.g || !refs.g.parentNode) {
+      if (refs && refs.g && refs.g.parentNode) refs.g.parentNode.removeChild(refs.g);
+      if (refs && refs.pat && refs.pat.parentNode) refs.pat.parentNode.removeChild(refs.pat);
+      if (refs && refs.vig && refs.vig.parentNode) refs.vig.parentNode.removeChild(refs.vig);
+      const directDefs = svg.children
+        ? Array.prototype.find.call(svg.children, (ch) => ch && String(ch.tagName || "").toLowerCase() === "defs")
+        : null;
+      const defs = directDefs || svg.insertBefore(el("defs"), svg.firstChild);
+      atmoUidSeq += 1;
+      const uid = "impAtmo_" + vp.id + "_" + atmoUidSeq + "_" + Math.abs((key.length * 37 + vp.w) | 0);
+      const g = el("g", { class: "imp-vfx-atmo", "data-imp-vfx": "1", "pointer-events": "none" });
+      let pat = null;
+      // Tactile surface texture matched to visual world
+      if (isDark) {
+        pat = el("pattern", { id: uid + "_scan", width: 4, height: 4, patternUnits: "userSpaceOnUse" });
+        pat.appendChild(el("line", { x1: 0, y1: 0, x2: 4, y2: 0, stroke: "#ffffff", "stroke-width": 0.6, opacity: "0.045" }));
+        defs.appendChild(pat);
+        g.appendChild(el("rect", { x: 0, y: 0, width: vp.w, height: vp.h, fill: "url(#" + uid + "_scan)" }));
+      } else if (key === "pop_zine_brutalist") {
+        pat = el("pattern", { id: uid + "_dots", width: 14, height: 14, patternUnits: "userSpaceOnUse" });
+        pat.appendChild(el("circle", { cx: 2, cy: 2, r: 1.1, fill: "#141413", opacity: "0.065" }));
+        defs.appendChild(pat);
+        g.appendChild(el("rect", { x: 0, y: 0, width: vp.w, height: vp.h, fill: "url(#" + uid + "_dots)" }));
+      } else {
+        pat = el("pattern", { id: uid + "_fiber", width: 24, height: 18, patternUnits: "userSpaceOnUse" });
+        pat.appendChild(el("line", { x1: 0, y1: 9, x2: 24, y2: 9, stroke: "#1c1917", "stroke-width": 0.45, opacity: "0.04" }));
+        defs.appendChild(pat);
+        g.appendChild(el("rect", { x: 0, y: 0, width: vp.w, height: vp.h, fill: "url(#" + uid + "_fiber)" }));
+      }
+      // Subtle radial edge vignette / optional focus glow
+      const vigId = uid + "_vig";
+      const vig = el("radialGradient", { id: vigId, cx: "50%", cy: "48%", r: "70%" });
+      const s0 = el("stop", { offset: "58%", "stop-color": isDark ? accent : "#1c1917", "stop-opacity": isDark ? "0.06" : "0" });
+      const s1 = el("stop", { offset: "100%", "stop-color": isDark ? "#020617" : "#44403c", "stop-opacity": isDark ? "0.26" : "0.075" });
+      vig.append(s0, s1);
+      defs.appendChild(vig);
+      const vigRect = el("rect", { x: 0, y: 0, width: vp.w, height: vp.h, fill: "url(#" + vigId + ")" });
+      g.appendChild(vigRect);
+      // Subtle archival corner registration ticks
+      const m = 12, tl = 8, tc = isDark ? "rgba(148,163,184,0.22)" : "rgba(28,25,23,0.14)";
+      const corners = [
+        "M " + m + " " + (m + tl) + " L " + m + " " + m + " L " + (m + tl) + " " + m,
+        "M " + (vp.w - m - tl) + " " + m + " L " + (vp.w - m) + " " + m + " L " + (vp.w - m) + " " + (m + tl),
+        "M " + m + " " + (vp.h - m - tl) + " L " + m + " " + (vp.h - m) + " L " + (m + tl) + " " + (vp.h - m),
+        "M " + (vp.w - m - tl) + " " + (vp.h - m) + " L " + (vp.w - m) + " " + (vp.h - m) + " L " + (vp.w - m) + " " + (vp.h - m - tl),
+      ];
+      g.appendChild(el("path", { d: corners.join(" "), fill: "none", stroke: tc, "stroke-width": 1 }));
+      const backdrop = svg.querySelector(".imp-backdrop");
+      if (backdrop && backdrop.parentNode === svg) {
+        svg.insertBefore(g, backdrop.nextSibling);
+      } else if (defs.nextSibling && defs.nextSibling.parentNode === svg) {
+        svg.insertBefore(g, defs.nextSibling);
+      } else {
+        svg.appendChild(g);
+      }
+      refs = { vpId: vp.id, g, pat, vig, s1, isDark };
+      svg.__impAtmo = refs;
+    }
+    if (focusX !== null && focusY !== null) {
+      refs.vig.setAttribute("cx", clamp((focusX / vp.w) * 100, 12, 88).toFixed(1) + "%");
+      refs.vig.setAttribute("cy", clamp((focusY / vp.h) * 100, 12, 88).toFixed(1) + "%");
+    }
+    const baseOp = refs.isDark ? 0.26 : 0.075;
+    const pullOp = clamp(baseOp + clamp(focusStrength, 0, 1) * (refs.isDark ? 0.24 : 0.14), 0, 0.55);
+    refs.s1.setAttribute("stop-opacity", pullOp.toFixed(3));
+    return refs.g;
+  }
+
+  /**
+   * Multi-Plane Parallax Depth Transform (tracks live base transform dynamically across CSSOM normalization; settles cleanly to 0 on final closing hold).
+   */
+  function vfxParallax(node, S, { depth = 0.5, rangeX = 10, rangeY = 4, driftSpeed = 0.42 } = {}) {
+    if (!node) return { dx: 0, dy: 0 };
+    const p = S && typeof S.p === "number" ? S.p : 0.5;
+    const clk = S && typeof S.clock === "number" ? S.clock : 0;
+    const damp = S && S.isFinalScene ? (1 - clamp(S.endingResolve || 0, 0, 1)) : 1;
+    const dx = ((p - 0.5) * rangeX + Math.sin(clk * driftSpeed) * rangeX * 0.22) * depth * damp;
+    const dy = (Math.cos(clk * driftSpeed * 0.8) * rangeY * 0.5) * depth * damp;
+    const isSvg = node.namespaceURI === SVG_NS || (!node.style && typeof node.setAttribute === "function");
+    if (isSvg) {
+      const cur = (node.getAttribute("transform") || "").trim();
+      const base = (node.__impPxWrittenSvg !== undefined && cur === node.__impPxWrittenSvg)
+        ? (node.__impPxBaseSvg || "")
+        : cur;
+      const tf = Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 ? "translate(" + dx.toFixed(2) + "," + dy.toFixed(2) + ")" : "";
+      const next = base && tf ? base + " " + tf : (base || tf);
+      if (next) node.setAttribute("transform", next);
+      else if (typeof node.removeAttribute === "function") node.removeAttribute("transform");
+      node.__impPxBaseSvg = base;
+      node.__impPxWrittenSvg = (node.getAttribute("transform") || "").trim();
+    } else if (node.style) {
+      const cur = (node.style.transform || "").trim();
+      const base = (node.__impPxWrittenCss !== undefined && cur === node.__impPxWrittenCss)
+        ? (node.__impPxBaseCss || "")
+        : cur;
+      const tf = Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 ? "translate3d(" + dx.toFixed(2) + "px," + dy.toFixed(2) + "px,0)" : "";
+      const next = base && base !== "none" && tf ? base + " " + tf : (base && base !== "none" ? base : tf);
+      node.style.transform = next;
+      node.__impPxBaseCss = base;
+      node.__impPxWrittenCss = (node.style.transform || "").trim();
+    }
+    return { dx, dy };
+  }
+
   return {
     NS: SVG_NS, VIEWPORTS: IMP_VIEWPORTS, LAYOUTS: IMP_LAYOUTS, sfx: sfxRef,
     el, h, getVp, assetUrl, fitText, symbol,
     clamp, lerp, invLerp, ease: easeInOut, easeOut, easeInOut, easeOutBack, spring, pulse, stagger,
     createStage, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
     casualGauge, stampSlam, microPunch, liveTicker,
+    vfxParticles, vfxRipple, vfxSweep, vfxAtmosphere, vfxParallax, _beginFrame,
     mountBackdrop, placeSlot, placeZone, placeTitle, placeFooter, connectSlots, connectZones,
     reveal, drawPath, travel, focus, focusLayer, sfxCue, camera, cameraSlot, cameraZone, cameraFollow, count,
   };
@@ -2056,6 +2588,7 @@ function makeImpulseTimingState(api, {
   sfx = null, sfxProfile = null, playing = false, sfxFired = null,
   isFinalScene = false, endingArchetype = "systems_zoomout", autoUnDim = true,
 }) {
+  if (api && typeof api._beginFrame === "function") api._beginFrame();
   const bStarts = (Array.isArray(beatStarts) && beatStarts.length >= 2) ? beatStarts : [0.15, dur * 0.35, dur * 0.68];
   const nBeats = bStarts.length;
   const bEnds = bStarts.map((_, i) => (i < nBeats - 1 ? bStarts[i + 1] : dur));
@@ -2313,7 +2846,7 @@ function applyEdgeFade(buf, sampleRate, fadeOutMs = 3) {
   }
 }
 
-export function synthesizeSfxSamples(name, { sampleRate = 44100, gain = 1.0 } = {}) {
+export function synthesizeSfxSamples(name, { sampleRate = 44100, gain = 1.0, rootHz = 196, fifthHz = 293.66 } = {}) {
   const sr = Math.max(8000, Math.round(Number(sampleRate) || 44100));
   const key = IMPULSE_SFX_NAMES.includes(String(name || "").toLowerCase())
     ? String(name).toLowerCase()
@@ -2542,6 +3075,76 @@ export function synthesizeSfxSamples(name, { sampleRate = 44100, gain = 1.0 } = 
       const env = Math.sin(Math.PI * u);
       out[i] = (bp[i] * 1.8 + Math.sin(ph) * 0.22) * env;
     }
+  } else if (key === "brush") {
+    const dur = 0.19;
+    const n = Math.max(1, Math.round(dur * sr));
+    const pink = makePinkNoise(n, rand);
+    const bp = applyBiquad(pink, sr, "bandpass", (u) => (u < 0.45 ? 950 + 900 * (u / 0.45) : 1850 - 1100 * ((u - 0.45) / 0.55)), 2.1);
+    out = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const f = 240 - 60 * u;
+      ph += (twoPi * f) / sr;
+      const env = Math.min(1, t / 0.036) * Math.pow(Math.max(0, 1 - u), 0.85);
+      out[i] = (bp[i] * 1.55 + Math.sin(ph) * 0.16) * env;
+    }
+  } else if (key === "sparkle") {
+    const dur = 0.28;
+    const n = Math.max(1, Math.round(dur * sr));
+    out = new Float32Array(n);
+    const notes = [
+      { f: 1318.5, d: 0.0, a: 0.34 },
+      { f: 1975.5, d: 0.024, a: 0.26 },
+      { f: 2637.0, d: 0.048, a: 0.18 },
+    ];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let s = 0;
+      for (const nt of notes) {
+        const dt = t - nt.d;
+        if (dt < 0) continue;
+        const env = Math.min(1, dt / 0.006) * Math.exp(-dt * 12.5);
+        s += Math.sin(twoPi * nt.f * dt) * env * nt.a;
+      }
+      out[i] = s;
+    }
+  } else if (key === "click_soft") {
+    const dur = 0.095;
+    const n = Math.max(1, Math.round(dur * sr));
+    const raw = new Float32Array(n);
+    let ph1 = 0, ph2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      let s = 0;
+      if (t < 0.022) {
+        const u = t / 0.022;
+        ph1 += (twoPi * (1650 - 730 * u)) / sr;
+        s += triWave(ph1) * Math.min(1, t / 0.0015) * Math.exp(-t * 140) * 0.55;
+      }
+      if (t >= 0.062) {
+        const dt = t - 0.062;
+        const u = Math.min(1, dt / 0.022);
+        ph2 += (twoPi * (1850 - 810 * u)) / sr;
+        s += triWave(ph2) * Math.min(1, dt / 0.0015) * Math.exp(-dt * 155) * 0.42;
+      }
+      raw[i] = s;
+    }
+    out = applyBiquad(raw, sr, "lowpass", 2200, 0.75);
+  } else if (key === "swell") {
+    const dur = 0.38;
+    const n = Math.max(1, Math.round(dur * sr));
+    const raw = new Float32Array(n);
+    const f0 = Number.isFinite(rootHz) && rootHz > 40 ? rootHz : 196;
+    const f1 = Number.isFinite(fifthHz) && fifthHz > 40 ? fifthHz : 293.66;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / dur;
+      const env = u < 0.75 ? Math.pow(u / 0.75, 1.7) : Math.max(0, (1 - u) / 0.25);
+      raw[i] = (Math.sin(twoPi * f0 * t) * 0.52 + triWave(twoPi * f1 * t) * 0.28) * env;
+    }
+    out = applyBiquad(raw, sr, "lowpass", 980, 0.7);
   } else {
     // confirm: clean two-note resolution cadence (587.33Hz -> 880Hz, 240ms)
     const dur = 0.24;
@@ -2612,6 +3215,7 @@ export function buildDeterministicSfxCues({
 } = {}) {
   if (!Array.isArray(timelineScenes) || timelineScenes.length === 0) return [];
   const profile = resolveSfxProfile(themeId);
+  const bgmKey = resolveBgmProfile(themeId);
   const normVibe = String(vibe || "editorial").toLowerCase();
   const isEnergetic = normVibe === "punchy" || normVibe === "doomscroll" || normVibe === "brainrot";
   const gainMult = (profile.gainScale ?? 0.85) * (isEnergetic ? 1.15 : 1.0);
@@ -2649,12 +3253,24 @@ export function buildDeterministicSfxCues({
     }
 
     const beats = Array.isArray(sc.beatStarts) ? sc.beatStarts : [];
+    const beatVerbs = Array.isArray(sc.beatVerbs) ? sc.beatVerbs : [];
     for (let bi = 1; bi < beats.length; bi++) {
       const beatAbs = r3(scStart + (Number(beats[bi]) || 0));
       if (cutTimes.some((ct) => Math.abs(beatAbs - ct) < 0.35)) continue;
       if (Math.abs(beatAbs - 0.08) < 0.2) continue;
 
       if (isLastScene && bi === beats.length - 1) {
+        const swellT = r3(beatAbs - 0.36);
+        if (swellT > scStart + 0.3 && cues.every((c) => Math.abs(c.timeSec - swellT) >= 0.24)) {
+          cues.push({
+            timeSec: swellT,
+            name: "swell",
+            gain: r3(0.46 * gainMult),
+            rootHz: bgmKey.notes.root,
+            fifthHz: bgmKey.notes.fifth,
+            reason: "pre_climax_swell",
+          });
+        }
         cues.push({
           timeSec: beatAbs,
           name: profile.settle,
@@ -2678,12 +3294,14 @@ export function buildDeterministicSfxCues({
         });
         addedStamp = true;
       } else {
+        const verb = beatVerbs[bi] || "";
         const isMetric = bi % 2 === 0;
+        const instName = verb ? resolveVerbSfx(verb, profile) : (isMetric ? profile.metric : profile.beat);
         cues.push({
           timeSec: beatAbs,
-          name: isMetric ? profile.metric : profile.beat,
-          gain: r3((isMetric ? 0.55 : 0.45) * gainMult),
-          reason: isMetric ? "metric_beat" : "beat_advance",
+          name: instName,
+          gain: r3((verb ? 0.56 : isMetric ? 0.55 : 0.45) * gainMult),
+          reason: verb ? `verb_${verb}` : (isMetric ? "metric_beat" : "beat_advance"),
         });
       }
     }
@@ -2721,7 +3339,7 @@ export function buildDeterministicSfxCues({
   return cues;
 }
 
-const HAAS_WIDE_SFX = new Set(["whoosh", "paper", "chime", "riser", "slide"]);
+const HAAS_WIDE_SFX = new Set(["whoosh", "paper", "chime", "riser", "slide", "brush", "sparkle", "swell"]);
 const MONO_CENTER_SFX = new Set(["thump", "stamp"]);
 
 export function renderSfxTrackWav({
@@ -2743,10 +3361,11 @@ export function renderSfxTrackWav({
     const offset = Math.round(cue.timeSec * sr);
     if (offset >= frames) continue;
     const key = String(cue.name || "tick").toLowerCase();
-    let mono = sampleCache.get(key);
+    const cacheKey = cue.rootHz ? `${key}_${Math.round(cue.rootHz)}_${Math.round(cue.fifthHz || 0)}` : key;
+    let mono = sampleCache.get(cacheKey);
     if (!mono) {
-      mono = synthesizeSfxSamples(key, { sampleRate: sr, gain: 1.0 });
-      sampleCache.set(key, mono);
+      mono = synthesizeSfxSamples(key, { sampleRate: sr, gain: 1.0, rootHz: cue.rootHz, fifthHz: cue.fifthHz });
+      sampleCache.set(cacheKey, mono);
     }
     const g = Math.max(0, Number(cue.gain ?? 0.7)) * Math.max(0, Number(masterGain ?? 0.9));
     if (g <= 0) continue;
@@ -2800,6 +3419,7 @@ export function renderBackgroundMusicWav({
   themeId = "editorial_broadsheet",
   cadenceKind = "authentic",
   padStyle = "warm",
+  vibe = "editorial",
   padEnabled = true,
   cadenceEnabled = true,
   sampleRate = 44100,
@@ -2903,6 +3523,56 @@ export function renderBackgroundMusicWav({
     for (let i = 0; i < frames; i++) {
       left[i] += filtL[i];
       right[i] += filtR[i];
+    }
+
+    // Layer 1B: Gentle phrased melodic felt-piano/harp pulse (tucked below voice presence, blooms softly in pauses!)
+    const pulseStopAt = Math.max(0.3, resolvedSpeechEnd - 0.45);
+    const stepSec = vibe === "doomscroll" || vibe === "punchy" ? 0.58 : 0.78;
+    const pulseL = new Float32Array(frames);
+    const pulseR = new Float32Array(frames);
+    const sceneMotifs = [
+      [bp.notes.third, bp.notes.fifth * 2, bp.notes.ninth, bp.notes.maj3, bp.notes.fifth * 2, bp.notes.third, bp.notes.ninth],
+      [bp.notes.subdom * 2, bp.notes.third, bp.notes.ninth, bp.notes.third, bp.notes.subdom * 2, bp.notes.fifth * 2, bp.notes.third],
+      [bp.notes.vi * 2, bp.notes.ninth, bp.notes.maj3, bp.notes.third, bp.notes.fifth * 2, bp.notes.ninth, bp.notes.third],
+      [bp.notes.third, bp.notes.fifth * 2, bp.notes.maj3, bp.notes.ninth, bp.notes.third, bp.notes.fifth * 2, bp.notes.third],
+    ];
+    let stepIdx = 0;
+    for (let t0 = 0.45; t0 < pulseStopAt; t0 += stepSec) {
+      const pos = stepIdx % 8;
+      stepIdx++;
+      if (pos === 7) continue; // organic 1-beat breath at the end of each 8-beat phrase
+      let sIdx = 0;
+      for (const ct of cuts) if (t0 >= ct) sIdx++;
+      const phrase = sceneMotifs[sIdx % sceneMotifs.length];
+      const freq = phrase[pos % phrase.length];
+      if (!Number.isFinite(freq) || freq <= 0) continue;
+      const bin = Math.min(nBins - 1, Math.floor(t0 / binDur));
+      const fadeIn = Math.min(1, t0 / 0.9);
+      const fadeOut = t0 >= pulseStopAt - 0.85 ? Math.max(0, (pulseStopAt - t0) / 0.85) : 1;
+      const accent = pos === 0 || pos === 4 ? 1.15 : 0.82;
+      const noteGain = baseGain * 0.52 * duckEnv[bin] * fadeIn * fadeOut * accent;
+      const startIdx = Math.round(t0 * sr);
+      const noteDur = Math.min(0.62, stepSec * 0.85);
+      const len = Math.round(noteDur * sr);
+      const pan = (pos % 2 === 0 ? -1 : 1) * 0.16;
+      const lg = noteGain * (1 - pan);
+      const rg = noteGain * (1 + pan);
+      const decay = bp.timbre === "bell" ? 4.4 : 5.4;
+      for (let k = 0; k < len; k++) {
+        const idx = startIdx + k;
+        if (idx < 0 || idx >= frames) continue;
+        const lt = k / sr;
+        const env = Math.min(1, lt / 0.015) * Math.exp(-lt * decay);
+        const s = Math.sin(twoPi * freq * lt) * 0.82 + Math.sin(twoPi * freq * 2 * lt) * 0.14 * Math.exp(-lt * 6.5);
+        pulseL[idx] += s * env * lg;
+        pulseR[idx] += s * env * rg;
+      }
+    }
+    const fPulseL = applyBiquad(pulseL, sr, "lowpass", 1250, 0.7);
+    const fPulseR = applyBiquad(pulseR, sr, "lowpass", 1250, 0.7);
+    for (let i = 0; i < frames; i++) {
+      left[i] += fPulseL[i];
+      right[i] += fPulseR[i];
     }
   }
 

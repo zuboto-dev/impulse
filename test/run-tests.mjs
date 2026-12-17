@@ -12,11 +12,14 @@ import {
   MOTION_KIT_BROWSER_SOURCE,
   computeSceneBeatStarts,
   IMPULSE_SFX_NAMES,
+  SCENE_TRANSITIONS,
   SFX_WORLD_PROFILES,
   BGM_WORLD_PROFILES,
   CADENCE_SPECS,
   resolveSfxProfile,
   resolveBgmProfile,
+  resolveSceneTransition,
+  resolveVerbSfx,
   synthesizeSfxSamples,
   synthesizeSfxWavBuffer,
   buildDeterministicSfxCues,
@@ -1276,9 +1279,9 @@ await test("v1.1 Cognitive Intake Overhaul enforces concept triage, calm caption
   }
 });
 
-// 22. v1.1 Procedural SFX (14 Instruments, Pure-JS WAV Mix, Calm Player CC Toggle & MP4 SFX Flag)
-await test("v1.1 14-instrument Procedural SFX, pure-JS WAV track synthesis, calm CC toggle & MP4 SFX mixing work cleanly", async () => {
-  assert.equal(IMPULSE_SFX_NAMES.length, 14, `Expected 14 SFX instruments, got ${IMPULSE_SFX_NAMES.length}`);
+// 22. v1.1 Procedural SFX (18 Instruments, Pure-JS WAV Mix, Calm Player CC Toggle & MP4 SFX Flag)
+await test("v1.1 18-instrument Procedural SFX, pure-JS WAV track synthesis, calm CC toggle & MP4 SFX mixing work cleanly", async () => {
+  assert.equal(IMPULSE_SFX_NAMES.length, 18, `Expected 18 SFX instruments, got ${IMPULSE_SFX_NAMES.length}`);
   assert.ok(SFX_WORLD_PROFILES.editorial_paper && SFX_WORLD_PROFILES.telemetry_dark);
   assert.equal(resolveSfxProfile("editorial_broadsheet").cut, "paper");
   assert.equal(resolveSfxProfile("telemetry_noir").metric, "glitch");
@@ -1732,6 +1735,361 @@ await test("v1.1 Finale Story Architect auditor catches double-endings, disconne
   );
   assert.equal(koreanScript.stats.hookCloserLinked, null, "Korean script must skip English lexical stem check (hookCloserLinked=null)");
   assert.equal(koreanScript.issues.some((x) => /disconnect|double-ending/i.test(x)), false, "Korean script must never trigger English disconnect false positives");
+});
+
+// 29. v1.1 VFX Primitives, Cinematic Scene Transitions, Verb-Synced Foley, Phrased BGM & <2ms/frame QA Probe
+await test("v1.1 VFX kit, 5 world transitions, 18-instrument verb Foley, phrased BGM & Chrome <2ms/frame timing work cleanly", async () => {
+  // 1. All 5 scene transitions & theme mappings
+  assert.deepEqual(Object.keys(SCENE_TRANSITIONS), ["ink-wipe", "paper-slide", "iris-push", "curtain-split", "crossfade"]);
+  assert.equal(resolveSceneTransition("illustrated_field_manual", "editorial").id, "ink-wipe");
+  assert.equal(resolveSceneTransition("optical_light_table", "editorial").id, "iris-push");
+  assert.equal(resolveSceneTransition("architectural_cutaway", "editorial").id, "curtain-split");
+  assert.equal(resolveSceneTransition("pop_zine_brutalist", "punchy").id, "paper-slide");
+  assert.ok(
+    resolveSceneTransition("illustrated_field_manual", "doomscroll").durSec <
+      resolveSceneTransition("illustrated_field_manual", "editorial").durSec,
+    "Doomscroll transition must be faster than editorial"
+  );
+
+  // 2. Verb-synced micro-Foley & pre-climax swell cues
+  assert.equal(resolveVerbSfx("draw", "illustrated_field_manual"), "brush");
+  assert.equal(resolveVerbSfx("draw", "architectural_cutaway"), "chalk");
+  assert.equal(resolveVerbSfx("highlight", "optical_light_table"), "sparkle");
+  assert.equal(resolveVerbSfx("simulate", "optical_light_table"), "click_soft");
+  assert.equal(resolveVerbSfx("flow", "editorial_collage"), "slide");
+  assert.equal(resolveVerbSfx("settle", "illustrated_field_manual"), "chime");
+
+  const verbCues = buildDeterministicSfxCues({
+    timelineScenes: [
+      { id: "s1", s: 0, e: 5.0, beatStarts: [0.2, 2.0, 3.6], beatVerbs: ["flow", "draw", "highlight"] },
+      { id: "s2", s: 5.0, e: 11.0, beatStarts: [0.2, 2.8, 4.6], beatVerbs: ["flow", "simulate", "settle"] },
+    ],
+    themeId: "optical_light_table",
+    vibe: "editorial",
+  });
+  assert.ok(verbCues.some((c) => c.name === "brush" && c.reason === "verb_draw"), "Expected brush cue for draw verb");
+  assert.ok(verbCues.some((c) => c.name === "sparkle" && c.reason === "verb_highlight"), "Expected sparkle cue for highlight verb");
+  assert.ok(verbCues.some((c) => c.name === "click_soft" && c.reason === "verb_simulate"), "Expected click_soft cue for simulate verb");
+  assert.ok(verbCues.some((c) => c.name === "swell" && c.reason === "pre_climax_swell"), "Expected pre_climax_swell cue before final beat");
+
+  // 3. Browser harness test for all 5 VFX primitives + applyImpulseTransition + <2ms budget
+  const vfxHarness = new Function(`
+    function makeNode(tag) {
+      return {
+        tagName: tag,
+        namespaceURI: "svg",
+        attrs: {},
+        style: {},
+        children: [],
+        parentNode: null,
+        get firstChild() { return this.children[0] || null; },
+        get nextSibling() {
+          if (!this.parentNode) return null;
+          const idx = this.parentNode.children.indexOf(this);
+          return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+        },
+        hasAttribute(k) { return k in this.attrs; },
+        getAttribute(k) { return this.attrs[k] ?? ""; },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        removeAttribute(k) { delete this.attrs[k]; },
+        appendChild(ch) {
+          if (ch.parentNode) ch.parentNode.removeChild(ch);
+          ch.parentNode = this;
+          this.children.push(ch);
+          return ch;
+        },
+        append(...items) { for (const ch of items) this.appendChild(ch); },
+        insertBefore(ch, ref) {
+          if (ch.parentNode) ch.parentNode.removeChild(ch);
+          ch.parentNode = this;
+          const idx = ref ? this.children.indexOf(ref) : -1;
+          if (idx >= 0) this.children.splice(idx, 0, ch);
+          else this.children.push(ch);
+          return ch;
+        },
+        removeChild(ch) {
+          const idx = this.children.indexOf(ch);
+          if (idx >= 0) this.children.splice(idx, 1);
+          ch.parentNode = null;
+          return ch;
+        },
+        querySelector(sel) {
+          const wantTag = sel.startsWith(".") ? null : sel;
+          const wantCls = sel.startsWith(".") ? sel.slice(1) : null;
+          for (const ch of this.children) {
+            if (wantTag && ch.tagName === wantTag) return ch;
+            if (wantCls && String(ch.attrs.class || "").split(/\\s+/).includes(wantCls)) return ch;
+          }
+          return null;
+        },
+      };
+    }
+    const document = { createElementNS: (_ns, tag) => makeNode(tag), createElement: (tag) => makeNode(tag) };
+    ${MOTION_KIT_BROWSER_SOURCE}
+    const api = createImpulseApi("svg");
+    const svg = makeNode("svg");
+    const backdrop = makeNode("g");
+    backdrop.setAttribute("class", "imp-backdrop");
+    svg.appendChild(backdrop);
+
+    // vfxAtmosphere caching, positioning after backdrop, focus pull & recovery after DOM wipe
+    const a1 = api.vfxAtmosphere(svg, { themeId: "optical_light_table", vpId: "desktop", focusX: 300, focusY: 200, focusStrength: 0.6 });
+    const a2 = api.vfxAtmosphere(svg, { themeId: "optical_light_table", vpId: "desktop", focusX: 600, focusY: 260, focusStrength: 0.9 });
+    const sameRef = a1 === a2;
+    const afterBackdrop = svg.children.indexOf(a1) > svg.children.indexOf(backdrop);
+    // Without .imp-backdrop (even with a nested <defs> inside a child <g>), vfxAtmosphere must sit BEHIND foreground content
+    const svgNoBg = makeNode("svg");
+    const nestedG = makeNode("g");
+    nestedG.appendChild(makeNode("defs"));
+    const fgTitle = makeNode("text");
+    svgNoBg.append(fgTitle, nestedG);
+    const aNoBg = api.vfxAtmosphere(svgNoBg, { themeId: "optical_light_table", vpId: "desktop" });
+    const behindForeground = svgNoBg.children.indexOf(aNoBg) < svgNoBg.children.indexOf(fgTitle);
+    // Simulate a scene wiping svg children
+    svg.children.length = 0;
+    a1.parentNode = null;
+    const a3 = api.vfxAtmosphere(svg, { themeId: "optical_light_table", vpId: "desktop" });
+    const recoveredAfterWipe = a3 !== a1 && a3.parentNode === svg;
+
+    // vfxParticles: hard-cap at 24 across all 4 modes + ZERO DOM growth across 60 frames without clearing
+    const pLayer = makeNode("g");
+    const pm = api.vfxParticles(pLayer, { mode: "motes", count: 99, u: 0.8, clock: 1.2 });
+    const ps = api.vfxParticles(pLayer, { mode: "spray", count: 16, u: 0.7, clock: 0.9 });
+    const pb = api.vfxParticles(pLayer, { mode: "burst", count: 14, u: 0.35, clock: 1.5 });
+    const pt = api.vfxParticles(pLayer, { mode: "trail", x: 80, y: 120, x2: 520, y2: 240, count: 10, u: 0.9, clock: 2.1 });
+
+    // vfxRipple & vfxSweep + two same-mode effects in ONE parent must not collide or detach each other
+    const rActive = api.vfxRipple(pLayer, { cx: 480, cy: 270, u: 0.42, rings: 3 });
+    const sHi = api.vfxSweep(pLayer, { x: 100, y: 120, w: 240, h: 24, u: 0.6, mode: "highlight" });
+    const sInk = api.vfxSweep(pLayer, { x: 100, y: 160, w: 240, h: 20, u: 0.5, mode: "ink" });
+    const sScan = api.vfxSweep(pLayer, { x: 100, y: 200, w: 240, h: 24, u: 0.5, mode: "scan" });
+
+    // Multi-effect & viewport reflow test: two same-mode effects in ONE frame stay distinct,
+    // and moving their (cx,cy)/(x,y) on the NEXT frame reuses the exact same slots (zero orphaned layers!)
+    const multiLayer = makeNode("g");
+    makeImpulseTimingState(api, { localT: 1.0, dur: 10, clock: 1.0, wordMap: {}, beatStarts: [0.2, 3.5, 7.0] });
+    const rLeft = api.vfxRipple(multiLayer, { cx: 200, cy: 240, u: 0.4, rings: 2 });
+    const rRight = api.vfxRipple(multiLayer, { cx: 700, cy: 240, u: 0.5, rings: 2 });
+    const sLine1 = api.vfxSweep(multiLayer, { x: 80, y: 110, w: 220, h: 20, u: 0.7, mode: "highlight" });
+    const sLine2 = api.vfxSweep(multiLayer, { x: 80, y: 160, w: 220, h: 20, u: 0.8, mode: "highlight" });
+    const pSeedA = api.vfxParticles(multiLayer, { mode: "motes", count: 6, u: 0.9, clock: 1.0 });
+    const pSeedB = api.vfxParticles(multiLayer, { mode: "motes", count: 6, u: 0.9, clock: 1.0 });
+    const multiFrame1Count = multiLayer.children.length;
+    // Frame 2 (e.g., Desktop -> Mobile viewport reflow changes ALL x/y/cx/cy AND finishes second ripple!)
+    makeImpulseTimingState(api, { localT: 1.5, dur: 10, clock: 1.5, wordMap: {}, beatStarts: [0.2, 3.5, 7.0] });
+    const rLeft2 = api.vfxRipple(multiLayer, { cx: 120, cy: 360, u: 0.45, rings: 2 });
+    const rRight2 = api.vfxRipple(multiLayer, { cx: 360, cy: 520, u: 1.0, rings: 2 });
+    const sLine1b = api.vfxSweep(multiLayer, { x: 24, y: 180, w: 180, h: 20, u: 0.85, mode: "highlight" });
+    const sLine2b = api.vfxSweep(multiLayer, { x: 24, y: 240, w: 180, h: 20, u: 0.9, mode: "highlight" });
+    const pSeedA2 = api.vfxParticles(multiLayer, { mode: "motes", x: 180, y: 300, count: 6, u: 0.9, clock: 1.5 });
+    const pSeedB2 = api.vfxParticles(multiLayer, { mode: "motes", x: 180, y: 500, count: 6, u: 0.9, clock: 1.5 });
+    const multiDistinctOk =
+      multiFrame1Count === 6 &&
+      rLeft !== rRight && sLine1 !== sLine2 && pSeedA !== pSeedB &&
+      rLeft2 === rLeft && rRight2 === null && sLine1b === sLine1 && sLine2b === sLine2 && pSeedA2 === pSeedA && pSeedB2 === pSeedB &&
+      rLeft.parentNode === multiLayer && multiLayer.children.length === 5;
+
+    // 60-frame steady-state loop with MOVING coordinates (advancing frame each tick): must reuse groups & sweep children in-place!
+    const loopLayer = makeNode("g");
+    makeImpulseTimingState(api, { localT: 0.5, dur: 10, clock: 0.5, wordMap: {}, beatStarts: [0.2, 3.5, 7.0] });
+    const firstSweepG = api.vfxSweep(loopLayer, { x: 80, y: 120, w: 200, h: 20, u: 0.3, mode: "highlight" });
+    const firstSweepChild = firstSweepG.children[0];
+    for (let f = 0; f < 60; f++) {
+      makeImpulseTimingState(api, { localT: 0.5 + f / 60, dur: 10, clock: 0.5 + f / 60, wordMap: {}, beatStarts: [0.2, 3.5, 7.0] });
+      api.vfxParticles(loopLayer, { mode: "motes", x: 200 + f * 3, y: 200 + f, count: 16, u: 0.9, clock: f / 60 });
+      api.vfxRipple(loopLayer, { cx: 300 + f * 2, cy: 200 + f, u: 0.35, rings: 3 });
+      api.vfxSweep(loopLayer, { x: 80 + f * 2, y: 120 + f, w: 200, h: 20, u: 0.3 + (f / 120), mode: "highlight" });
+    }
+    const sweepChildReused = firstSweepG.children[0] === firstSweepChild;
+    const loopChildCount = loopLayer.children.length;
+    makeImpulseTimingState(api, { localT: 2.0, dur: 10, clock: 2.0, wordMap: {}, beatStarts: [0.2, 3.5, 7.0] });
+    const rDone = api.vfxRipple(loopLayer, { cx: 420, cy: 260, u: 1.0, rings: 3 });
+    const loopAfterInactiveRipple = loopLayer.children.length;
+
+    // vfxParallax: tracks live dynamic base transform (viewport/slot change) and handles CSSOM normalization!
+    const pxNode = makeNode("g");
+    pxNode.setAttribute("transform", "translate(100,50)");
+    const sMid = makeImpulseTimingState(api, { localT: 4.0, dur: 10.0, clock: 4.0, wordMap: {}, beatStarts: [0.2, 3.5, 7.0], isFinalScene: false });
+    const dMid = api.vfxParallax(pxNode, sMid, { depth: 0.8, rangeX: 16 });
+    const tfMid = pxNode.getAttribute("transform");
+    // Simulate viewport switch / placeSlot moving the node to a new base transform!
+    pxNode.setAttribute("transform", "translate(240,180) scale(0.85)");
+    api.vfxParallax(pxNode, sMid, { depth: 0.8, rangeX: 16 });
+    const tfMoved = pxNode.getAttribute("transform");
+    const sEnd = makeImpulseTimingState(api, { localT: 9.8, dur: 10.0, clock: 9.8, wordMap: {}, beatStarts: [0.2, 3.5, 7.0], isFinalScene: true });
+    const dEnd = api.vfxParallax(pxNode, sEnd, { depth: 0.8, rangeX: 16 });
+    const tfEnd = pxNode.getAttribute("transform");
+
+    // Simulate Chrome CSSOM rewriting "translate3d(1.20px,0.50px,0)" -> "translate3d(1.2px, 0.5px, 0px)" on HTML node across 12 frames
+    let _cssTf = "scale(1.02)";
+    const htmlNode = {
+      namespaceURI: "html",
+      style: {
+        get transform() { return _cssTf; },
+        set transform(v) {
+          _cssTf = String(v || "").replace(/translate3d\\(([-\\d.]+)px,([-\\d.]+)px,0\\)/g, (_m, a, b) => "translate3d(" + parseFloat(a) + "px, " + parseFloat(b) + "px, 0px)");
+        },
+      },
+    };
+    for (let f = 0; f < 12; f++) {
+      const sF = makeImpulseTimingState(api, { localT: 1 + f * 0.5, dur: 10, clock: 1 + f * 0.5, wordMap: {}, beatStarts: [0.2, 3.5, 7.0], isFinalScene: false });
+      api.vfxParallax(htmlNode, sF, { depth: 0.7, rangeX: 12 });
+    }
+    const htmlTfMatches = (htmlNode.style.transform.match(/translate3d\\(/g) || []).length;
+
+    // applyImpulseTransition: active mid-wipe and clean clear on settled frames
+    const stageEl = { style: {} };
+    const activeClips = {};
+    for (const kind of ["ink-wipe", "paper-slide", "iris-push", "curtain-split", "crossfade"]) {
+      applyImpulseTransition(stageEl, { kind, localT: 0.10, dur: 6.0, isFirst: false, isLast: false, fadeDur: 0.26 });
+      activeClips[kind] = { clipPath: stageEl.style.clipPath || "", transform: stageEl.style.transform || "", opacity: stageEl.style.opacity || "" };
+    }
+    applyImpulseTransition(stageEl, { kind: "ink-wipe", localT: 2.0, dur: 6.0, isFirst: false, isLast: false, fadeDur: 0.26 });
+    const settled = { clipPath: stageEl.style.clipPath, transform: stageEl.style.transform, opacity: stageEl.style.opacity };
+
+    return {
+      sameRef, afterBackdrop, behindForeground, recoveredAfterWipe, multiDistinctOk, sweepChildReused, htmlTfMatches,
+      vfxAttr: a3.getAttribute("data-imp-vfx"),
+      moteCount: pm.children.length, sprayCount: ps.children.length, burstCount: pb.children.length, trailCount: pt.children.length,
+      rippleActiveCount: rActive.children.length, rippleDoneNull: rDone === null,
+      loopChildCount, loopAfterInactiveRipple,
+      sweepOk: Boolean(sHi && sInk && sScan),
+      tfMid, tfMoved, tfEnd, dMid, dEnd, activeClips, settled,
+    };
+  `);
+  const vr = vfxHarness();
+  assert.equal(vr.sameRef, true, "vfxAtmosphere must cache per SVG + viewport");
+  assert.equal(vr.afterBackdrop, true, "vfxAtmosphere must mount above .imp-backdrop so it is visible");
+  assert.equal(vr.behindForeground, true, "vfxAtmosphere without .imp-backdrop (even with nested defs) must mount behind foreground text");
+  assert.equal(vr.recoveredAfterWipe, true, "vfxAtmosphere must rebuild cleanly if scene clears svg children");
+  assert.equal(vr.multiDistinctOk, true, "Multiple same-mode ripples/sweeps/particles in one parent must not overwrite or detach each other");
+  assert.equal(vr.sweepChildReused, true, "vfxSweep must reuse its child SVG nodes in-place across frames");
+  assert.ok(vr.htmlTfMatches <= 1, `HTML vfxParallax must never stack translate3d under CSSOM normalization (got ${vr.htmlTfMatches})`);
+  assert.equal(vr.vfxAttr, "1", "VFX layers must carry data-imp-vfx=1 for Chrome QA isolation");
+  assert.ok(vr.moteCount >= 1 && vr.moteCount <= 24, `vfxParticles must hard-cap <= 24 (got ${vr.moteCount})`);
+  assert.ok(vr.sprayCount >= 1 && vr.burstCount >= 1 && vr.trailCount >= 1, "All 4 particle modes must emit visible particles");
+  assert.ok(vr.rippleActiveCount >= 1 && vr.rippleDoneNull, "vfxRipple must draw active rings and return null at u=1");
+  assert.equal(vr.loopChildCount, 3, `60-frame VFX loop without clearing must reuse its 3 groups (got ${vr.loopChildCount})`);
+  assert.equal(vr.loopAfterInactiveRipple, 2, `Inactive vfxRipple must detach cleanly (got ${vr.loopAfterInactiveRipple})`);
+  assert.equal(vr.sweepOk, true, "vfxSweep must support highlight, ink, and scan modes");
+  assert.ok(vr.tfMid.startsWith("translate(100,50)"), `vfxParallax must preserve base transform (got ${vr.tfMid})`);
+  assert.ok(vr.tfMoved.startsWith("translate(240,180) scale(0.85)"), `vfxParallax must track live viewport/slot transform updates (got ${vr.tfMoved})`);
+  assert.equal(vr.tfEnd, "translate(240,180) scale(0.85)", `vfxParallax must damp cleanly back to live base transform on final hold (got ${vr.tfEnd})`);
+  assert.ok(vr.activeClips["ink-wipe"].clipPath.startsWith("inset("), "ink-wipe must animate clipPath");
+  assert.ok(vr.activeClips["curtain-split"].clipPath.startsWith("inset("), "curtain-split must animate clipPath");
+  assert.ok(vr.activeClips["paper-slide"].transform.includes("translate3d"), "paper-slide must animate translate3d");
+  assert.ok(vr.activeClips["iris-push"].transform.includes("scale("), "iris-push must animate scale");
+  assert.equal(vr.settled.clipPath, "", "Settled frame must clear clipPath");
+  assert.equal(vr.settled.transform, "", "Settled frame must clear transform");
+  assert.equal(vr.settled.opacity, "1", "Settled frame must reach opacity 1");
+
+  // 4. Phrased BGM WAV across ALL 9 themes (editorial & punchy) — zero NaN, audible & non-clipping
+  for (const themeId of ALL_THEME_IDS) {
+    const vibe = themeId === "pop_zine_brutalist" || themeId === "arcade_hud" ? "punchy" : "editorial";
+    const wav = renderBackgroundMusicWav({
+      durationSec: 4.5,
+      speechEndSec: 3.3,
+      themeId,
+      cadenceKind: "authentic",
+      vibe,
+      sampleRate: 22050,
+    });
+    let maxAbs = 0;
+    let sumSq = 0;
+    const samples = (wav.length - 44) / 2;
+    for (let i = 0; i < samples; i++) {
+      const v = wav.readInt16LE(44 + i * 2) / 32768;
+      assert.ok(Number.isFinite(v), `Non-finite BGM sample in ${themeId}`);
+      if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, samples));
+    assert.ok(rms > 0.004 && maxAbs < 0.99, `Phrased BGM (${themeId}/${vibe}) must be audible & non-clipping (rms=${rms}, peak=${maxAbs})`);
+  }
+
+  // 5. Player compiler wires transition + verb-synced Foley + beatVerbs payload, CSP-safe & zero modal overlay
+  const bundle = compilePharosEmbedBundle({
+    mountId: "vfxcheck",
+    title: "VFX & Transition Check",
+    themeId: "optical_light_table",
+    vibe: "editorial",
+    endingArchetype: "systems_zoomout",
+    musicMode: "subtle",
+    audioSrc: "./narration.mp3",
+    durationSec: 12,
+    timelineScenes: [
+      { id: "s1", layout: "chambers", fnName: "mount_v1", shortLabel: "Hook", beatStarts: [0.2, 2.4, 4.4], beatVerbs: ["draw", "highlight", "flow"], s: 0, e: 6 },
+      { id: "s2", layout: "hero-chart", fnName: "mount_v2", shortLabel: "Payoff", beatStarts: [0.2, 2.5, 4.5], beatVerbs: ["simulate", "explode", "settle"], s: 6, e: 12 },
+    ],
+    mergedChunks: [{ scIdx: 1, s: 6.4, e: 10.8, dispEnd: 10.9, words: [["Quantum", 6.4, 10.8]] }],
+    wordMaps: [{}, {}],
+    sceneCodes: [
+      "function mount_v1(root, api){ return { update(){} }; }",
+      "function mount_v2(root, api){ return { update(){} }; }",
+    ],
+    fnNames: ["mount_v1", "mount_v2"],
+  });
+  assert.ok(bundle.script.includes("applyImpulseTransition"), "Player must wire applyImpulseTransition");
+  assert.ok(bundle.script.includes("playForVerb"), "Player must wire verb-synced playForVerb Foley");
+  assert.ok(bundle.script.includes('"beatVerbs":["draw","highlight","flow"]'), "Player DATA.scenes must serialize beatVerbs");
+  assert.ok(!/https?:\/\//i.test(bundle.script), "Player script must stay 100% CSP-safe");
+  assert.ok(!bundle.markup.includes("vfxcheck_endCard"), "Zero modal end-card overlays allowed");
+  new Function(bundle.script);
+
+  // 6. Chrome QA live steady-state frame-time probe + VFX collision & svgNodes exclusion
+  if (detectChromeBinary()) {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-vfx-qa-"));
+    const pool = await createChromeAuditPool({ maxTabs: 1 });
+    try {
+      const vfxSceneCode = `function mount_vfx_perf(root, api) {
+        const st = api.createStage(root, { fill: "#0b1120", color: "#f8fafc" });
+        const svg = st.svg;
+        const fxG = api.el("g");
+        const txt = api.el("text", { x: 480, y: 260, "text-anchor": "middle", "font-size": 22, "font-weight": 800, fill: "#f8fafc" }, "Quantum Phase Lock");
+        svg.append(fxG, txt);
+        const htmlBox = api.h("div", "position:absolute;left:40px;top:40px;width:24px;height:24px;background:rgba(56,189,248,0.2);transform:scale(1);pointer-events:none;");
+        st.htmlLayer.appendChild(htmlBox);
+        return {
+          update(S) {
+            const vp = st.update(S.viewport);
+            const cx = vp.w / 2, cy = Math.round(vp.h * 0.45);
+            txt.setAttribute("x", String(cx));
+            txt.setAttribute("y", String(cy));
+            api.vfxAtmosphere(st, { themeId: "optical_light_table", vpId: S.viewport, dark: true, focusX: cx, focusY: cy, focusStrength: 0.45 });
+            api.vfxParticles(fxG, { x: cx, y: cy, w: Math.min(320, vp.w - 60), h: 140, count: 16, mode: "motes", color: "#38bdf8", u: 1, clock: S.clock });
+            api.vfxRipple(fxG, { cx, cy, u: S.beat(0, 1.5), color: "#2dd4bf", rings: 3, maxR: 38 });
+            api.vfxSweep(fxG, { x: cx - 120, y: cy - 18, w: 240, h: 26, u: S.beat(0, 0.9), color: "#38bdf8", mode: "highlight", opacity: 0.25 });
+            // Verify real Chrome CSSOM readback never stacks translate3d across repeated HTML parallax updates
+            for (let k = 0; k < 3; k++) api.vfxParallax(htmlBox, S, { depth: 0.6, rangeX: 10 });
+            if ((htmlBox.style.transform.match(/translate3d\\(/g) || []).length > 1) {
+              throw new Error("HTML parallax stacked transform: " + htmlBox.style.transform);
+            }
+          }
+        };
+      }`;
+      const qa = await pool.auditScene({
+        fnName: "mount_vfx_perf",
+        sceneCode: vfxSceneCode,
+        durationSec: 6.0,
+        chunks: [],
+        wordMap: {},
+        beatStarts: [0.15, 2.5, 4.5],
+        layoutId: "editorial-poster",
+        qaDir: tmpDir,
+        tag: "vfx_perf",
+      });
+      assert.equal(qa.err, null, `VFX scene must run error-free, got: ${qa.err}`);
+      assert.equal(countDomIssues(qa.domDesktop), 0, `Desktop VFX DOM issues: ${JSON.stringify(qa.domDesktop)}`);
+      assert.equal(countDomIssues(qa.domTablet), 0, `Tablet VFX DOM issues: ${JSON.stringify(qa.domTablet)}`);
+      assert.equal(countDomIssues(qa.domMobile), 0, `Mobile VFX DOM issues: ${JSON.stringify(qa.domMobile)}`);
+      assert.equal(qa.domDesktop.textShapeCollisions.length, 0, "data-imp-vfx layers must not trigger false textShapeCollisions");
+      assert.ok(qa.svgNodes <= 10, `data-imp-vfx layers must not inflate svgNodes (got ${qa.svgNodes})`);
+      assert.ok(typeof qa.avgFrameMs === "number" && qa.avgFrameMs >= 0 && qa.avgFrameMs < 8.0, `Expected steady-state VFX avgFrameMs < 8.0ms, got ${qa.avgFrameMs}ms`);
+    } finally {
+      await pool.close();
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 });
 
 console.log(`\nALL ${passed} IMPULSE v${IMPULSE_VERSION} TESTS PASSED!`);

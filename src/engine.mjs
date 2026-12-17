@@ -593,8 +593,8 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const directorMode = opts.directorMode || "writers-room"; // "writers-room" (default) | "single-pass"
   const vibe = normalizeVibe(opts.vibe || topicSpec.vibe || "editorial");
   const intakeBudget = normalizeIntakeBudget(opts.intakeBudget ?? topicSpec.intakeBudget ?? "balanced");
-  const hasExplicitEnding = Boolean(opts.ending || opts.endingArchetype);
   const requestedEnding = normalizeEndingArchetype(opts.ending ?? opts.endingArchetype ?? topicSpec.endingArchetype ?? "auto");
+  const hasExplicitEnding = requestedEnding !== "auto";
   const hasExplicitMusic = opts.music !== undefined || opts.musicMode !== undefined;
   const rawMusic = opts.music ?? opts.musicMode ?? topicSpec.music ?? "subtle";
   const musicMode = rawMusic === false || ["off", "none", "false"].includes(String(rawMusic).trim().toLowerCase()) ? "off" : "subtle";
@@ -976,8 +976,9 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         ? ` | words=${qa.maxActiveWords} (lbl=${qa.maxActiveLabels ?? "-"}${st.cogBad ? " OVERLOAD" : ""})`
         : "";
       const ghostLog = st.ghostBad ? ` | GHOSTED(${Math.round((qa.finalFrameGhostedRatio || 0) * 100)}%)` : "";
+      const fpsLog = qa.avgFrameMs !== undefined ? ` | frame=${qa.avgFrameMs}ms` : "";
       console.log(
-        `  [${sc.id} ${layoutId} r${round}] score=${st.vScore} (svg=${qa.svgNodes}) | pacing=${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}% | D/T/M=${st.dBad}/${st.tBad}/${st.mBad} | missingFacts=${st.fBad}${intakeLog}${ghostLog} | err=${qa.err || "none"}`
+        `  [${sc.id} ${layoutId} r${round}] score=${st.vScore} (svg=${qa.svgNodes}) | pacing=${qa.pacing.earlyPct}%/${qa.pacing.midPct}%/${qa.pacing.latePct}% | D/T/M=${st.dBad}/${st.tBad}/${st.mBad} | missingFacts=${st.fBad}${intakeLog}${ghostLog}${fpsLog} | err=${qa.err || "none"}`
       );
       if (!st.failing || round === maxRepairRounds) break;
 
@@ -1149,7 +1150,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     return {
       id: sc.id, layout: layoutId, fnName, shortLabel: sc.shortLabel, narrativeRole: sc.narrativeRole || "",
       narration: sc.narration, mustShowExact: sc.mustShowExact || [], visualDetails: sc.visualDetails || [],
-      beatStarts: aud.beatStarts, durationSec: aud.durationSec,
+      beatStarts: aud.beatStarts,
+      beatVerbs: (sc.beats || []).map((b) => String(b?.motionVerb || "")),
+      durationSec: aud.durationSec,
       wordMap: aud.wordMap, code, qa, critic, repairLog,
     };
   }
@@ -1194,6 +1197,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     timelineScenes.push({
       id: sc.id, layout: sc.layout, fnName: sc.fnName, shortLabel: sc.shortLabel,
       narration: sc.narration, mustShowExact: sc.mustShowExact, beatStarts: sc.beatStarts,
+      beatVerbs: sc.beatVerbs || [],
       s: start, e: end, durationSec: sc.durationSec,
     });
     for (const ch of scenesAudio[i].chunks) {
@@ -1254,6 +1258,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
   const totalLowVisualScore = finalScenes.reduce((a, s) => a + ((s.qa.visualScore ?? s.qa.svgNodes ?? 0) < 30 ? 1 : 0), 0);
   const totalCriticFailures = finalScenes.reduce((a, s) => a + (s.critic && !s.critic.skipped && s.critic.pass === false ? 1 : 0), 0);
   const finalFrameGhosted = Boolean(finalScenes[finalScenes.length - 1]?.qa?.finalFrameGhosted);
+  const frameMsVals = finalScenes.map((s) => Number(s.qa?.avgFrameMs)).filter((n) => Number.isFinite(n) && n >= 0);
+  const avgFrameMs = frameMsVals.length ? Number((frameMsVals.reduce((a, b) => a + b, 0) / frameMsVals.length).toFixed(2)) : 0;
+  const maxFrameMs = finalScenes.reduce((m, s) => Math.max(m, Number(s.qa?.maxFrameMs) || 0), 0);
   const activeWordsAvgs = finalScenes
     .map((s) => Number(s.qa?.avgActiveWords))
     .filter((n) => Number.isFinite(n) && n >= 0);
@@ -1371,6 +1378,8 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
       lowVisualScore: totalLowVisualScore,
       cognitiveOverloadScenes,
       finalFrameGhosted,
+      avgFrameMs,
+      maxFrameMs,
       criticFailures: totalCriticFailures,
       pauseLeaks: totalLeaks,
       pauseChecks: totalChecks,

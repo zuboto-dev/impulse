@@ -221,10 +221,11 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       }
     }
 
-    // 2. SVG Text vs small foreground SVG shapes (dots, checkmarks, markers, icons)
+    // 2. SVG Text vs small foreground SVG shapes (dots, checkmarks, markers, icons — skip atmospheric data-imp-vfx layers)
     const primarySvg = svgs[0] || null;
     const shapes = primarySvg ? [...primarySvg.querySelectorAll("circle, ellipse, polygon, path, polyline")].map((el) => {
       if (!isVisible(el)) return null;
+      if (el.closest && el.closest('[data-imp-vfx="1"]')) return null;
       const b = toBox(el);
       if (!b) return null;
       if (b.w < 4 || b.h < 4 || b.w > 44 || b.h > 44 || b.w * b.h > 2200) return null;
@@ -250,9 +251,10 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       }
     }
 
-    // 3. SVG Text or small stamp crossing a stroked container <rect> border
+    // 3. SVG Text or small stamp crossing a stroked container <rect> border (skip atmospheric data-imp-vfx layers)
     const strokedRects = primarySvg ? [...primarySvg.querySelectorAll("rect")].map((el) => {
       if (!isVisible(el)) return null;
+      if (el.closest && el.closest('[data-imp-vfx="1"]')) return null;
       const cs = getComputedStyle(el);
       const sw = parseFloat(cs.strokeWidth || "0");
       if (!cs.stroke || cs.stroke === "none" || sw <= 0) return null;
@@ -391,7 +393,9 @@ body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;
       localT, dur: DUR, clock: 1.0 + localT, wordMap: WMAP, beatStarts: BEAT_STARTS, viewport: vp.id,
       isFinalScene: IS_FINAL_SCENE, endingArchetype: ENDING_ARCHETYPE, autoUnDim: AUTO_UN_DIM,
     });
+    const tUp0 = performance.now();
     try { ctrl.update(S); } catch (e) { err = String(e.message || e); }
+    const frameMs = Number((performance.now() - tUp0).toFixed(3));
     const sub = getSub(localT);
     if (!sub) subBox.style.opacity = "0";
     else {
@@ -399,14 +403,14 @@ body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;
       subBox.style.opacity = "1";
     }
     const r = root.getBoundingClientRect();
-    const svgNodes = root.querySelectorAll("svg *").length;
+    const svgNodes = [...root.querySelectorAll("svg *")].filter((el) => !(el.closest && el.closest('[data-imp-vfx="1"]'))).length;
     const htmlVisualNodes = root.querySelectorAll(".imp-html *").length;
     const canvases = root.querySelectorAll("canvas").length;
     const imgs = [...root.querySelectorAll("img")];
     const brokenImages = imgs.filter((im) => !im.complete || im.naturalWidth === 0).length;
     const loadedImages = imgs.length - brokenImages;
     const visualScore = svgNodes + htmlVisualNodes * 4 + canvases * 45 + loadedImages * 45;
-    return { err, svgNodes, htmlVisualNodes, canvases, brokenImages, visualScore, clip: { x: r.x, y: r.y, width: r.width, height: r.height } };
+    return { err, frameMs, svgNodes, htmlVisualNodes, canvases, brokenImages, visualScore, clip: { x: r.x, y: r.y, width: r.width, height: r.height } };
   };
   window.__qaCheckPause = function(t) { const s = getSub(t); return s ? s.words.map(x=>x[0]).join(" ") : null; };
 })();
@@ -571,6 +575,7 @@ export async function createChromeAuditPool() {
       let finalFrameGhosted = false;
       let finalFrameGhostedRatio = 0;
       const activeWordSamples = [];
+      const frameMsSamples = [];
 
       // 1. Desktop 16:9 across ALL 6 timestamps (captures + full hybrid DOM probe)
       const deskDomExpr = buildDomProbeExpression("desktop", { openCanvas, spatialPan });
@@ -582,7 +587,8 @@ export async function createChromeAuditPool() {
         borderCrossings: [], subZoneHits: [], outOfBounds: [], renderedText: "",
       };
 
-      for (const frac of fracs) {
+      for (let fi = 0; fi < fracs.length; fi++) {
+        const frac = fracs[fi];
         const ev = await send("Runtime.evaluate", {
           expression: `(async () => {
             window.scrollTo(0, 0);
@@ -599,6 +605,8 @@ export async function createChromeAuditPool() {
         });
         const info = ev.result.value;
         if (info.err) err = info.err;
+        // Measure steady-state 60fps render latency (skip cold frame 0 one-time JIT & <defs> allocation)
+        if (fi > 0 && typeof info.frameMs === "number" && Number.isFinite(info.frameMs)) frameMsSamples.push(info.frameMs);
         minNodes = Math.min(minNodes, info.svgNodes);
         minVisualScore = Math.min(minVisualScore, info.visualScore ?? info.svgNodes);
         maxBrokenImages = Math.max(maxBrokenImages, info.brokenImages || 0);
@@ -721,6 +729,12 @@ export async function createChromeAuditPool() {
       const avgActiveWords = activeWordSamples.length
         ? Number((activeWordSamples.reduce((a, b) => a + b, 0) / activeWordSamples.length).toFixed(1))
         : 0;
+      const avgFrameMs = frameMsSamples.length
+        ? Number((frameMsSamples.reduce((a, b) => a + b, 0) / frameMsSamples.length).toFixed(2))
+        : 0;
+      const maxFrameMs = frameMsSamples.length
+        ? Number(Math.max(...frameMsSamples).toFixed(2))
+        : 0;
       const cognitiveOverload = intakeCap
         ? Boolean(maxActiveWords > intakeCap.maxActiveWords || maxActiveLabels > intakeCap.maxActiveLabels)
         : false;
@@ -730,6 +744,7 @@ export async function createChromeAuditPool() {
         domDesktop, domTablet, domMobile, missingFacts,
         maxActiveWords, maxActiveLabels, avgActiveWords, cognitiveOverload, intakeBudget: normalizedIntakeBudget,
         finalFrameGhosted, finalFrameGhostedRatio,
+        avgFrameMs, maxFrameMs,
         deskImgs, threeColImgs: [deskImgs[1], deskImgs[3], deskImgs[5]],
         heroImg: deskImgs[4], mobileHeroImg,
         pacing: { earlyPct, midPct, latePct },

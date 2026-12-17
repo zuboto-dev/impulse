@@ -210,6 +210,7 @@ export interface ImpulseManifestScene {
   shortLabel: string;
   narration: string;
   beatStarts: number[];
+  beatVerbs?: string[];
   durationSec: number;
   svgNodes: number;
   visualScore: number;
@@ -269,6 +270,8 @@ export interface ImpulseManifest {
     lowVisualScore?: number;
     cognitiveOverloadScenes?: number;
     finalFrameGhosted?: boolean;
+    avgFrameMs?: number;
+    maxFrameMs?: number;
     criticFailures?: number;
     pauseLeaks: number;
     pauseChecks: number;
