@@ -85,6 +85,10 @@
       "types": "./types/player-compiler.d.ts",
       "default": "./src/player-compiler.mjs"
     },
+    "./scene-compiler": {
+      "types": "./types/scene-compiler.d.ts",
+      "default": "./src/scene-compiler.mjs"
+    },
     "./exporter-video": {
       "types": "./types/exporter-video.d.ts",
       "default": "./src/exporter-video.mjs"

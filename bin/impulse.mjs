@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { detectEnvironmentTools, normalizeAgentSpec, SUPPORTED_PROVIDERS } from "../src/adapters.mjs";
-import { validateTtsProvider } from "../src/audio-align.mjs";
+import { validateTtsProvider, startLocalAudioDaemon } from "../src/audio-align.mjs";
 import { detectChromeBinary } from "../src/chrome-gate.mjs";
 import { IMPULSE_LAYOUTS, NATIVE_FORMAT_IDS } from "../src/motion-kit.mjs";
 import { IMPULSE_THEMES, PRECISION_THEME_IDS, CASUAL_THEME_IDS, normalizeThemeId } from "../src/themes.mjs";
@@ -114,6 +114,7 @@ Usage:
   impulse ingest --from <report.md|html|pdf> [--out topic.json] [--assets-dir <dir>] [options]
   impulse export --dir <buildDir> --format <slides|mp4|webm|gif|pptx|pdf|all> [--out <path>] [options]
   impulse batch --inputs <a.json,b.json|dir> --out <dir> [--concurrency 2] [options]
+  impulse audio-daemon [--port 4891] [--idle 900] [--no-preload]
 
 Export Options (impulse export):
   --dir <buildDir>        Existing Impulse build output directory containing scenes.cache.json
@@ -152,6 +153,7 @@ Batch Options (impulse batch):
   --concurrency <n>       Max parallel video builds (default: 2)
   --agents <spec,...>     Comma-separated agent pool assigned round-robin across batch items
   --no-shared-chrome      Disable shared persistent Headless Chrome QA pool across batch videos
+  --no-warm-audio         Disable shared warm local MLX audio daemon for multi-video Kokoro batches
   --allow-qa-fail         Exit 0 even if one or more batch videos fail build or QA verification
 
 Build Options:
@@ -160,8 +162,11 @@ Build Options:
                                     gemini:gemini-2.5-pro:low, anthropic:claude-opus-4-6,
                                     openai:gpt-4.1, ollama:gemma4:12b
   --director <spec>       Optional separate Director agent (defaults to --agent)
+  --fast                  10x fast mode: Unified Director + declarative 11-format compiler + streaming QA (Sonnet scene specs when --agent is Opus)
+  --author-mode <mode>    Scene authoring engine: code (default) | declarative (compact JSON spec -> deterministic 60fps JS)
+  --scene-agent <spec>    Optional separate agent for Stage 3 scene authoring (defaults to --agent, or sonnet under --fast)
   --repair-agent <spec>   Optional fast model for Stage 4A surgical Chrome QA repairs (e.g. claude:sonnet:low, ollama:qwen2.5-coder:14b; defaults to --agent)
-  --director-mode <mode>  Directing pipeline: writers-room (default) | single-pass
+  --director-mode <mode>  Directing pipeline: writers-room (default) | unified | single-pass
   --vibe <vibe>           Retention & tone vibe: editorial (default) | punchy | doomscroll
   --intake-budget <mode>  Cognitive intake & pacing budget: strict | balanced (default) | off
   --ending <archetype>    Native closing archetype: auto (default) | ${ENDING_ARCHETYPE_IDS.join(" | ")}
@@ -276,7 +281,12 @@ async function main() {
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       agents: agentsList,
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
+      sceneAgent: argVal("--scene-agent") ? normalizeAgentSpec(argVal("--scene-agent")) : undefined,
       repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
+      fast: hasFlag("--fast"),
+      authorMode: argVal("--author-mode", undefined),
+      directorMode: argVal("--director-mode", undefined),
+      warmAudio: !hasFlag("--no-warm-audio"),
       vibe: argVal("--vibe", undefined),
       intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
       ending: argVal("--ending") ? normalizeEndingArchetype(argVal("--ending")) : undefined,
@@ -293,6 +303,33 @@ async function main() {
     const qaFailedCount = Math.max(0, Number(res.summary?.succeeded ?? 0) - Number(res.summary?.passedQa ?? 0));
     if ((failedBuilds > 0 || qaFailedCount > 0) && !hasFlag("--allow-qa-fail")) {
       process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "audio-daemon") {
+    const port = Number(argVal("--port", "4891"));
+    const idleSec = Number(argVal("--idle", "900"));
+    const preload = !hasFlag("--no-preload");
+    const daemon = await startLocalAudioDaemon({ port, idleSec, preload, keepAlive: true });
+    console.log(JSON.stringify({
+      ok: true,
+      url: daemon.url,
+      token: daemon.token,
+      reused: daemon.reused,
+      pid: daemon.pid || null,
+      idleSec,
+      hint: `export IMPULSE_AUDIO_DAEMON_URL=${daemon.url} IMPULSE_AUDIO_DAEMON_TOKEN=${daemon.token}`,
+    }, null, 2));
+    if (!daemon.reused) {
+      const stopAndExit = async () => {
+        await daemon.stop().catch(() => {});
+        process.exit(0);
+      };
+      process.on("SIGINT", stopAndExit);
+      process.on("SIGTERM", stopAndExit);
+      // Keep CLI foreground alive until interrupted or idle watchdog exits the child
+      if (daemon.closed) await daemon.closed;
     }
     return;
   }
@@ -504,8 +541,11 @@ async function main() {
       inputDir,
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
+      sceneAgent: argVal("--scene-agent") ? normalizeAgentSpec(argVal("--scene-agent")) : undefined,
       repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
-      directorMode: argVal("--director-mode", "writers-room"),
+      fast: hasFlag("--fast"),
+      authorMode: argVal("--author-mode", undefined),
+      directorMode: argVal("--director-mode", undefined),
       concurrency: argVal("--concurrency") ? Math.max(1, Number(argVal("--concurrency"))) : undefined,
       vibe: argVal("--vibe", undefined),
       intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,

@@ -3,6 +3,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -45,6 +46,8 @@ import {
   normTok,
   splitClosingNarration,
   ttsKokoroBatch,
+  alignBatchWithParakeet,
+  startLocalAudioDaemon,
   computeAudioCacheKey,
   splitSceneIntoPhraseChunks,
   parseFfmpegSilences,
@@ -80,7 +83,17 @@ import { exportImpulsePptx, exportImpulsePdf, buildMinimalZip } from "../src/exp
 import { exportImpulseSlides } from "../src/exporter-slides.mjs";
 import { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport } from "../src/ingest.mjs";
 import { extractThumbnailHook, generateImpulseThumbnails } from "../src/thumbnails.mjs";
-import { IMPULSE_VERSION, buildImpulseVideo } from "../src/engine.mjs";
+import {
+  IMPULSE_VERSION,
+  buildImpulseVideo,
+  resolveFastSceneAgent,
+  DECLARATIVE_FORMAT_IDS,
+  CANVAS_SIM_PRESETS,
+  normalizeSceneSpec,
+  compileSceneSpecToJs,
+  buildDeclarativeScenePrompt,
+  buildDeclarativeRepairPrompt,
+} from "../src/engine.mjs";
 import { createPerfTracker, resolveModelPricing } from "../src/perf-telemetry.mjs";
 import { buildImpulseBatch } from "../src/batch-runner.mjs";
 import { pathToFileURL } from "node:url";
@@ -2092,6 +2105,325 @@ await test("v1.1 VFX kit, 5 world transitions, 18-instrument verb Foley, phrased
       await pool.close();
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+});
+
+// 30. 10x Fast Engine: All 11 Declarative Formats, Live Chrome 0/0/0 QA, Fast Agent Resolver & Warm Audio Daemon Routing
+await test("10x Fast Engine: all 11 declarative formats compile CSP-safe, pass Chrome 0/0/0 QA & route warm audio daemon", async () => {
+  // 1. Fast scene agent resolver
+  assert.equal(resolveFastSceneAgent("claude:opus:low"), "claude:sonnet:low");
+  assert.equal(resolveFastSceneAgent("claude:sonnet:low"), "claude:sonnet:low");
+  assert.equal(resolveFastSceneAgent("ollama:gemma4:12b"), "ollama:gemma4:12b");
+  assert.equal(DECLARATIVE_FORMAT_IDS.length, 11, "All 11 native formats must be supported declaratively");
+  assert.ok(CANVAS_SIM_PRESETS.length >= 6, "Expected >= 6 Canvas2D physics presets");
+
+  // 2. Compile ALL 11 formats + verify validateImpulseSceneJs, CSP-safety & Dual-Coding mustShowExact auto-coverage
+  const darkTheme = IMPULSE_THEMES.optical_light_table;
+  const lightTheme = IMPULSE_THEMES.illustrated_field_manual;
+  const sampleSpecs = {
+    "editorial-poster": {
+      kicker: "1/4 · QUANTUM PHYSICS",
+      title: "Waves Cancel Wrong Answers",
+      subtitle: "Phases align on the right solution",
+      heroMetric: "2^n",
+      heroArt: [
+        { t: "wave", amp: 32, freq: 2.5, color: "primary", beat: 0 },
+        { t: "wave", amp: 32, freq: 2.5, color: "alert", cancel: true, beat: 1 },
+        { t: "spike", peakFrac: 0.72, color: "win", beat: 2 },
+        { t: "symbol", name: "atom", x: 330, y: 60, size: 32, color: "secondary", beat: 0 },
+      ],
+      beats: [
+        { label: "Parallel states", metric: "2^n", detail: "Amplitudes spread together", color: "primary", beat: 0 },
+        { label: "Canceled noise", metric: "0%", detail: "Opposite crests erase", color: "alert", beat: 1 },
+        { label: "Amplitude spike", metric: "100x", detail: "Right answer stands tall", color: "win", beat: 2 },
+      ],
+      gauge: { label: "COHERENCE", states: ["DRIFT", "PHASE", "LOCKED"], from01: 0.25, to01: 0.92, valueText: "92%" },
+      stamp: { text: "LOCKED", color: "win", beat: 2 },
+      vfx: [{ kind: "particles", mode: "motes", color: "primary", beat: 0 }, { kind: "ripple", color: "win", beat: 2 }],
+    },
+    "canvas-sim": {
+      kicker: "2/4 · INTERFERENCE ENGINE",
+      title: "Phase Alignment in Real Time",
+      sim: { preset: "wave-interference", primaryLabel: "IN PHASE", secondaryLabel: "CANCELLED", resultEquation: "+0.5 - 0.5 = 0", caption: "Opposite phases flatten noise", paramA: 0.85, paramB: 0.15 },
+      beats: [
+        { label: "Phase flip", metric: "180 deg", detail: "Crest meets trough", color: "alert", beat: 0 },
+        { label: "Peak boost", metric: "2x", detail: "Aligned waves double", color: "win", beat: 1 },
+      ],
+      vfx: [{ kind: "sweep", mode: "scan", color: "primary", beat: 1 }],
+    },
+    "depth-cutaway": {
+      kicker: "3/4 · CRYOGENIC STACK",
+      title: "Inside a 15 Millikelvin Fridge",
+      layers: [
+        { label: "50 K Shield", metric: "50 K", note: "Blocks infrared heat", color: "primary", beat: 0 },
+        { label: "4 K Stage", metric: "4 K", note: "Liquid helium loop", color: "secondary", beat: 1 },
+        { label: "15 mK Core", metric: "15 mK", note: "Superconducting qubits", color: "win", beat: 2 },
+      ],
+    },
+    "before-after": {
+      kicker: "4/4 · SEARCH VERDICT",
+      title: "Classical Brute Force vs Quantum Lock",
+      before: {
+        title: "CLASSICAL",
+        metric: "1,000,000",
+        note: "Sequential checks",
+        color: "alert",
+        bars: [{ label: "Scan", pct: 92, val: "1M steps" }, { label: "Hit", pct: 18, val: "Linear" }],
+      },
+      after: {
+        title: "QUANTUM",
+        metric: "1,000",
+        note: "Amplitude lock",
+        color: "win",
+        bars: [{ label: "Steps", pct: 22, val: "1K steps" }, { label: "Peak", pct: 95, val: "Locked" }],
+      },
+      verdict: { left: "Testing paths one by one", right: "Waves cancel wrong paths first" },
+    },
+    "sankey-flow": {
+      kicker: "PIGMENT ROUTE",
+      title: "Berlin Lab to Edo Woodblock",
+      sourceLabel: "Prussian Blue",
+      totalValue: 100,
+      unitPrefix: "",
+      unitSuffix: "%",
+      flows: [
+        { label: "Berlin 1706", val: 45, note: "Synthetic dye born", color: "primary" },
+        { label: "Nagasaki Port", val: 30, note: "Dutch trade ships", color: "secondary" },
+        { label: "5,000 Prints", val: 25, note: "Edo woodblocks", color: "win" },
+      ],
+    },
+    "spatial-atlas": {
+      kicker: "BIOGEOGRAPHY",
+      title: "The Invisible Wallace Line",
+      nodes: [
+        { x: 200, y: 240, label: "Bali", metric: "Asian Fauna", color: "primary", beat: 0 },
+        { x: 480, y: 280, label: "35 km Trench", metric: "1,400 m", color: "alert", beat: 1 },
+        { x: 760, y: 220, label: "Lombok", metric: "Marsupials", color: "win", beat: 2 },
+      ],
+      routes: [
+        { from: 0, to: 1, label: "Shallow shelf", color: "primary", beat: 0 },
+        { from: 1, to: 2, label: "Deep barrier", color: "alert", beat: 1 },
+      ],
+    },
+    "clause-redline": {
+      kicker: "LEASE AUDIT",
+      title: "Spot Normal Wear vs Damage",
+      docTitle: "STANDARD DEPOSIT CLAUSE",
+      lines: [
+        { text: "Light scuffing and faded paint after 2 years.", highlight: "faded paint", strike: false, note: "Normal wear", color: "win", beat: 0 },
+        { text: "Automatic $300 carpet fee regardless of wear.", highlight: "$300 carpet fee", strike: true, note: "Dispute fee", color: "alert", beat: 1 },
+        { text: "Itemized invoice required within 21 days.", highlight: "21 days", strike: false, note: "Legal limit", color: "primary", beat: 2 },
+      ],
+    },
+    "hero-chart": {
+      kicker: "VOLCANIC WINTER",
+      title: "1816 Global Harvest Collapse",
+      chartKind: "bar",
+      unit: "%",
+      series: [
+        { label: "1814", value: 100, display: "100%", color: "primary", beat: 0 },
+        { label: "1815", value: 88, display: "88%", color: "secondary", beat: 0 },
+        { label: "1816", value: 32, display: "32%", color: "alert", beat: 1 },
+        { label: "1817", value: 78, display: "78%", color: "win", beat: 2 },
+      ],
+      beats: [{ label: "Summer drop", metric: "-3 C", detail: "Tambora ash veil", color: "alert", beat: 1 }],
+    },
+    "incident-diff": {
+      kicker: "ENGINE TELEMETRY",
+      title: "Imperative Code vs Declarative Spec",
+      diffTitle: "stage3-author.mjs",
+      rows: [
+        { num: 1, kind: "del", code: "14KB raw DOM/SVG JS per scene (190s)" },
+        { num: 2, kind: "add", code: "1.1KB declarative spec -> compiler (12s)" },
+        { num: 3, kind: "ctx", code: "0/0/0 Chrome QA verified across 3 ratios" },
+      ],
+      spans: [
+        { name: "Stage 3 Author", beforeMs: 190000, afterMs: 14000, color: "win" },
+        { name: "Stage 4A Repair", beforeMs: 95000, afterMs: 4000, color: "primary" },
+      ],
+    },
+    "media-spotlight": {
+      kicker: "REAL EVIDENCE",
+      title: "Macro Stitch Architecture",
+      photos: [],
+      beats: [
+        { label: "Live Loop", metric: "2 Needles", detail: "Interlocks vertically", color: "primary", beat: 0 },
+        { label: "Knot Lock", metric: "1 Hook", detail: "Resists unraveling", color: "win", beat: 1 },
+      ],
+    },
+    "chambers": {
+      kicker: "SYSTEM ANATOMY",
+      title: "Three Parallel Speed Levers",
+      chambers: [
+        { title: "Unified Director", metric: "1 Pass", detail: "Story + layout locked", symbol: "compass", color: "primary" },
+        { title: "Declarative Spec", metric: "1.1 KB", detail: "Zero collision JS", symbol: "layers", color: "secondary" },
+        { title: "Warm MLX Audio", metric: "2.5 s", detail: "Resident TTS + ASR", symbol: "waveform", color: "win" },
+      ],
+    },
+  };
+
+  const compiledByLayout = {};
+  for (let idx = 0; idx < DECLARATIVE_FORMAT_IDS.length; idx++) {
+    const lay = DECLARATIVE_FORMAT_IDS[idx];
+    const theme = idx % 2 === 0 ? darkTheme : lightTheme;
+    const fnName = `mount_decl_${lay.replace(/[^a-z0-9]/g, "_")}`;
+    const injectedAnchor = `ANCHOR_${idx + 1}`;
+    const norm = normalizeSceneSpec(sampleSpecs[lay], {
+      layout: lay,
+      sc: { id: `s${idx + 1}`, shortLabel: `${idx + 1} · Test`, narration: "Sample spoken narration.", mustShowExact: [injectedAnchor] },
+      themeSpec: theme,
+      vibe: idx % 2 === 0 ? "editorial" : "punchy",
+      isFinalScene: lay === "before-after",
+    });
+    const code = compileSceneSpecToJs({
+      spec: norm,
+      fnName,
+      prefix: `d${idx}_`,
+      themeSpec: theme,
+      vibe: idx % 2 === 0 ? "editorial" : "punchy",
+      isFinalScene: lay === "before-after",
+      endingArchetype: "bookend_mirror",
+    });
+    validateImpulseSceneJs(code, fnName);
+    assert.ok(!/https?:\/\//i.test(code), `${lay}: compiled declarative JS must stay 100% CSP-safe`);
+    assert.ok(code.includes(injectedAnchor), `${lay}: missing mustShowExact anchor must be auto-injected`);
+    compiledByLayout[lay] = { fnName, code, injectedAnchor };
+  }
+
+  // Prompt builders return concise structured contracts
+  const scenePrompt = buildDeclarativeScenePrompt({
+    topicSpec: { title: "Quantum Waves", domain: "Physics", facts: ["2^n states"] },
+    sc: { id: "s1", layout: "canvas-sim", shortLabel: "1 · Waves", narration: "Waves align.", mustShowExact: ["2^n"], beats: [{ sentence: "Waves align.", motionVerb: "simulate", action: "wave" }] },
+    i: 0,
+    totalScenes: 3,
+    chosenTheme: darkTheme,
+  });
+  assert.ok(scenePrompt.includes("canvas-sim") && scenePrompt.includes("2^n"), "Declarative prompt must include layout and mustShowExact");
+  const repairPrompt = buildDeclarativeRepairPrompt({ spec: { layout: "canvas-sim", title: "Test" }, issuesSummary: "- shorten title", mustShowExact: ["2^n"], layoutId: "canvas-sim" });
+  assert.ok(repairPrompt.includes("shorten title") && repairPrompt.includes("2^n"), "Declarative repair prompt must include issues and mustShowExact");
+
+  // 3. Real Headless Chrome 3-Viewport QA across ALL 11 compiled declarative formats (0/0/0 D/T/M, 0 missing facts, un-ghosted finale, <5ms/frame)
+  if (detectChromeBinary()) {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-decl-qa-"));
+    const pool = await createChromeAuditPool({ maxTabs: 3 });
+    try {
+      const checkLayouts = [...DECLARATIVE_FORMAT_IDS];
+      const qaResults = await Promise.all(
+        checkLayouts.map((lay) => {
+          const item = compiledByLayout[lay];
+          return pool.auditScene({
+            fnName: item.fnName,
+            sceneCode: item.code,
+            durationSec: 12.0,
+            chunks: [],
+            wordMap: {},
+            beatStarts: [0.2, 4.0, 8.0],
+            layoutId: lay,
+            mustShowExact: [item.injectedAnchor],
+            intakeBudget: "balanced",
+            isFinalScene: lay === "before-after",
+            endingArchetype: "bookend_mirror",
+            autoUnDim: true,
+            qaDir: tmpDir,
+            tag: `decl_${lay}`,
+          });
+        })
+      );
+      for (let k = 0; k < checkLayouts.length; k++) {
+        const lay = checkLayouts[k];
+        const qa = qaResults[k];
+        assert.equal(qa.err, null, `${lay}: Chrome runtime err: ${qa.err}`);
+        assert.equal(countDomIssues(qa.domDesktop), 0, `${lay}: Desktop DOM issues: ${JSON.stringify(qa.domDesktop)}`);
+        assert.equal(countDomIssues(qa.domTablet), 0, `${lay}: Tablet DOM issues: ${JSON.stringify(qa.domTablet)}`);
+        assert.equal(countDomIssues(qa.domMobile), 0, `${lay}: Mobile DOM issues: ${JSON.stringify(qa.domMobile)}`);
+        assert.equal(qa.missingFacts.length, 0, `${lay}: missingFacts: ${JSON.stringify(qa.missingFacts)}`);
+        assert.ok((qa.visualScore ?? qa.svgNodes) >= 30, `${lay}: visualScore too low (${qa.visualScore ?? qa.svgNodes})`);
+        assert.ok(qa.avgFrameMs < 5.0, `${lay}: avgFrameMs too slow (${qa.avgFrameMs}ms)`);
+        if (lay === "before-after") {
+          assert.equal(qa.finalFrameGhosted, false, "Declarative final scene must never leave the frame ghosted");
+        }
+      }
+      const meanFrameMs = (qaResults.reduce((s, q) => s + Number(q.avgFrameMs || 0), 0) / qaResults.length).toFixed(2);
+      console.log(`  [Test 30] Live Chrome QA verified ${checkLayouts.length}/11 declarative formats at 0/0/0 D/T/M, 0 missingFacts (mean=${meanFrameMs}ms/frame)`);
+    } finally {
+      await pool.close();
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // Security & edge-case checks on scene-compiler
+  assert.throws(() => compileSceneSpecToJs({ spec: { title: "Bad" }, fnName: "bad(); alert(1)" }), /Invalid Impulse scene function name/);
+  const hardenedCode = compileSceneSpecToJs({
+    spec: { layout: "hero-chart", title: "<!-- <script>alert(1)</script> https://evil.test", series: [{ label: "Zero", value: 0, color: "url(https://evil.test/x)" }] },
+    fnName: "mount_safe_check",
+    themeSpec: darkTheme,
+  });
+  assert.ok(!/https?:\/\//i.test(hardenedCode) && !hardenedCode.includes("</script") && !hardenedCode.includes("<!--"), "Compiled JS must strip URLs and escape HTML/script sequences");
+  assert.ok(hardenedCode.includes('"value":0'), "Zero numeric data values must be preserved without invention");
+  await assert.rejects(() => startLocalAudioDaemon({ host: "0.0.0.0" }), /refuses non-loopback host/);
+
+  // 4. Warm local audio daemon HTTP routing + X-Impulse-Token auth in ttsKokoroBatch & alignBatchWithParakeet
+  const daemonHits = [];
+  const tmpAudioDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-daemon-test-"));
+  const expectedToken = "test_secret_token_1234";
+  const server = http.createServer(async (req, res) => {
+    if (req.headers["x-impulse-token"] !== expectedToken) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+      return;
+    }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+    daemonHits.push(req.url);
+    if (req.url === "/tts-batch") {
+      // Write a tiny valid 44-byte PCM WAV for each job
+      const wavHdr = Buffer.alloc(44 + 480);
+      wavHdr.write("RIFF", 0);
+      wavHdr.writeUInt32LE(36 + 480, 4);
+      wavHdr.write("WAVEfmt ", 8);
+      wavHdr.writeUInt32LE(16, 16);
+      wavHdr.writeUInt16LE(1, 20);
+      wavHdr.writeUInt16LE(1, 22);
+      wavHdr.writeUInt32LE(24000, 24);
+      wavHdr.writeUInt32LE(48000, 28);
+      wavHdr.writeUInt16LE(2, 32);
+      wavHdr.writeUInt16LE(16, 34);
+      wavHdr.write("data", 36);
+      wavHdr.writeUInt32LE(480, 40);
+      for (const j of body.jobs || []) {
+        await fs.writeFile(j.wavPath, wavHdr);
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, sec: 0.01 }));
+      return;
+    }
+    if (req.url === "/align-batch") {
+      const results = {};
+      for (const p of body.wavPaths || []) {
+        results[p] = [{ w: "Quantum", s: 0.1, e: 0.5 }, { w: "wave", s: 0.52, e: 0.9 }];
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, sec: 0.01, results }));
+      return;
+    }
+    res.writeHead(404);
+    res.end("{}");
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    const daemonOpts = { audioDaemonUrl: `http://127.0.0.1:${addr.port}`, audioDaemonToken: expectedToken };
+    const wavOut = path.join(tmpAudioDir, "daemon_test.wav");
+    await ttsKokoroBatch([{ text: "Quantum wave", voice: "af_heart", speed: 1.0, outPath: wavOut }], daemonOpts);
+    const st = await fs.stat(wavOut);
+    assert.ok(st.size >= 44, "Warm daemon ttsKokoroBatch must produce output WAV");
+    const aligned = await alignBatchWithParakeet([wavOut], daemonOpts);
+    assert.equal(aligned[wavOut]?.length, 2, "Warm daemon alignBatchWithParakeet must return aligned word timings");
+    assert.ok(daemonHits.includes("/tts-batch") && daemonHits.includes("/align-batch"), `Expected both daemon endpoints hit, got: ${JSON.stringify(daemonHits)}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpAudioDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 

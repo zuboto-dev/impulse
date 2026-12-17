@@ -160,13 +160,19 @@ export interface TopicSpec {
   facts: string[];
 }
 
+export type ImpulseAuthorMode = "code" | "declarative";
+export type ImpulseDirectorMode = "writers-room" | "unified" | "single-pass";
+
 export interface BuildImpulseOptions {
   outDir?: string;
   inputDir?: string;
   agent?: string;
   directorAgent?: string;
+  sceneAgent?: string;
   repairAgent?: string | null;
-  directorMode?: "writers-room" | "single-pass";
+  fast?: boolean;
+  authorMode?: ImpulseAuthorMode;
+  directorMode?: ImpulseDirectorMode;
   concurrency?: number;
   qaConcurrency?: number;
   vibe?: ImpulseVibeId;
@@ -200,6 +206,8 @@ export interface BuildImpulseOptions {
   thumbnails?: boolean;
   maxRepairRounds?: number;
   sharedChromePool?: unknown;
+  audioDaemonUrl?: string;
+  audioDaemonToken?: string;
 }
 
 export interface ImpulseManifestScene {
@@ -233,8 +241,11 @@ export interface ImpulseManifest {
   title: string;
   agentSpec: string;
   directorSpec: string;
+  sceneAgent?: string;
   repairAgent?: string;
-  directorMode?: "writers-room" | "single-pass";
+  authorMode?: ImpulseAuthorMode;
+  fastMode?: boolean;
+  directorMode?: ImpulseDirectorMode;
   vibe: ImpulseVibeId;
   intakeBudget?: ImpulseIntakeBudget;
   endingArchetype?: ImpulseEndingArchetypeId;
@@ -300,8 +311,11 @@ export interface BatchTopicItem {
   inputDir?: string;
   agent?: string;
   directorAgent?: string;
+  sceneAgent?: string;
   repairAgent?: string | null;
-  directorMode?: "writers-room" | "single-pass";
+  fast?: boolean;
+  authorMode?: ImpulseAuthorMode;
+  directorMode?: ImpulseDirectorMode;
   sceneConcurrency?: number;
   theme?: ImpulseThemeId;
   vibe?: ImpulseVibeId;
@@ -323,6 +337,8 @@ export interface BatchTopicItem {
   keepTmp?: boolean;
   resume?: boolean;
   maxRepairRounds?: number;
+  audioDaemonUrl?: string;
+  audioDaemonToken?: string;
 }
 
 export interface ImpulseBatchVideoOutcome {
@@ -349,6 +365,7 @@ export interface BuildImpulseBatchOptions extends BuildImpulseOptions {
   concurrency?: number;
   sceneConcurrency?: number;
   shareChromePool?: boolean;
+  warmAudio?: boolean;
   outRoot?: string;
   agents?: string[];
   buildFn?: (topicSpec: TopicSpec, buildOpts: BuildImpulseOptions) => Promise<ImpulseManifest>;
@@ -515,6 +532,17 @@ export const VIDEO_EXPORT_PRESETS_720P: Record<
   ImpulseViewportId,
   { width: number; height: number; logicalW: number; logicalH: number }
 >;
+
+export function resolveFastSceneAgent(agentSpec?: string): string;
+export {
+  DECLARATIVE_FORMAT_IDS,
+  CANVAS_SIM_PRESETS,
+  normalizeSceneSpec,
+  buildDeclarativeScenePrompt,
+  buildDeclarativeRepairPrompt,
+  compileSceneSpecToJs,
+} from "./scene-compiler.js";
+export { startLocalAudioDaemon } from "./audio-align.js";
 
 export function buildImpulseVideo(
   topicSpec: TopicSpec,

@@ -7,9 +7,10 @@
  * Latency, and Efficiency metrics.
  */
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { createChromeAuditPool } from "./chrome-gate.mjs";
-import { validateTtsProvider } from "./audio-align.mjs";
+import { validateTtsProvider, startLocalAudioDaemon } from "./audio-align.mjs";
 import { buildImpulseVideo, IMPULSE_VERSION } from "./engine.mjs";
 import { summarizeBatchPerformance } from "./perf-telemetry.mjs";
 
@@ -131,6 +132,17 @@ export async function buildImpulseBatch(items, opts = {}) {
   let completed = 0;
   let ownedChromePool = null;
   let activeChromePool = opts.sharedChromePool || null;
+  let ownedAudioDaemon = null;
+  const scopedDaemonUrl = opts.audioDaemonUrl || process.env.IMPULSE_AUDIO_DAEMON_URL || "";
+  const scopedDaemonToken = opts.audioDaemonToken || process.env.IMPULSE_AUDIO_DAEMON_TOKEN || "";
+  const shouldStartAudioDaemon =
+    opts.warmAudio !== false &&
+    ttsProvider === "kokoro" &&
+    !scopedDaemonUrl &&
+    !process.env.IMPULSE_KOKORO_URL &&
+    !process.env.IMPULSE_TTS_BASE_URL &&
+    typeof opts.buildFn !== "function" &&
+    items.length >= 2;
 
   const shouldCreatePool =
     !activeChromePool &&
@@ -140,7 +152,7 @@ export async function buildImpulseBatch(items, opts = {}) {
 
   if (!silent && items.length > 0) {
     console.log(
-      `[Impulse:batch] Starting ${items.length} video(s) | concurrency=${Math.min(concurrency, items.length)} | sharedChromePool=${Boolean(shouldCreatePool || activeChromePool)} | critic=${critic} | tts=${ttsProvider}`
+      `[Impulse:batch] Starting ${items.length} video(s) | concurrency=${Math.min(concurrency, items.length)} | sharedChromePool=${Boolean(shouldCreatePool || activeChromePool)} | fast=${Boolean(opts.fast)} | critic=${critic} | tts=${ttsProvider}`
     );
   }
 
@@ -148,6 +160,19 @@ export async function buildImpulseBatch(items, opts = {}) {
     if (shouldCreatePool) {
       ownedChromePool = await createChromeAuditPool();
       activeChromePool = ownedChromePool;
+    }
+    if (shouldStartAudioDaemon) {
+      try {
+        const daemonRoots = [process.cwd(), outRoot, os.tmpdir(), path.join(os.homedir(), ".cache", "impulse")].filter(Boolean);
+        ownedAudioDaemon = await startLocalAudioDaemon({ port: 0, idleSec: 600, preload: true, allowedRoots: daemonRoots });
+        if (!silent) {
+          console.log(`[Impulse:batch] Warm local audio daemon active at ${ownedAudioDaemon.url}`);
+        }
+      } catch (daemonErr) {
+        if (!silent) {
+          console.warn(`[Impulse:batch] Warm audio daemon skipped (${daemonErr.message}); using per-build audio.`);
+        }
+      }
     }
 
     async function runSingleItem(rawItem, idx) {
@@ -171,7 +196,10 @@ export async function buildImpulseBatch(items, opts = {}) {
           inputDir: loaded.inputDir,
           agent: assignedAgent,
           directorAgent: ov.directorAgent ?? opts.directorAgent ?? assignedAgent,
+          sceneAgent: ov.sceneAgent ?? opts.sceneAgent,
           repairAgent: ov.repairAgent ?? opts.repairAgent,
+          fast: ov.fast ?? opts.fast,
+          authorMode: ov.authorMode ?? opts.authorMode,
           directorMode: ov.directorMode ?? opts.directorMode,
           concurrency: innerSceneConcurrency,
           vibe: ov.vibe ?? opts.vibe,
@@ -195,6 +223,10 @@ export async function buildImpulseBatch(items, opts = {}) {
           resume: ov.resume ?? opts.resume,
           maxRepairRounds: ov.maxRepairRounds ?? opts.maxRepairRounds,
           sharedChromePool: activeChromePool || undefined,
+          audioDaemonUrl: ov.audioDaemonUrl ?? ownedAudioDaemon?.url ?? (scopedDaemonUrl || undefined),
+          audioDaemonToken: ov.audioDaemonUrl !== undefined
+            ? ov.audioDaemonToken
+            : (ov.audioDaemonToken ?? ownedAudioDaemon?.token ?? (scopedDaemonToken || undefined)),
         });
 
         const manifest = await execBuild(loaded.topicSpec, buildOpts);
@@ -288,6 +320,9 @@ export async function buildImpulseBatch(items, opts = {}) {
       await Promise.all(workers);
     }
   } finally {
+    if (ownedAudioDaemon) {
+      await ownedAudioDaemon.stop().catch(() => {});
+    }
     if (ownedChromePool) {
       await ownedChromePool.close().catch(() => {});
     }
@@ -308,6 +343,11 @@ export async function buildImpulseBatch(items, opts = {}) {
       sharedChromePoolUsed: Boolean(activeChromePool),
       agent: opts.agent,
       directorAgent: opts.directorAgent,
+      sceneAgent: opts.sceneAgent,
+      fast: opts.fast,
+      authorMode: opts.authorMode,
+      directorMode: opts.directorMode,
+      warmAudioDaemonUsed: Boolean(ownedAudioDaemon || scopedDaemonUrl),
       vibe: opts.vibe,
       theme: opts.theme,
       critic,

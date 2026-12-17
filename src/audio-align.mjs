@@ -697,17 +697,12 @@ const KOKORO_MLX_UV_ARGS = [
  * and synthesizes all jobs (including split closing takes at distinct speeds) in a single
  * Python invocation (~3-4x faster cold-cache Stage 2 TTS on Apple Silicon).
  */
-export async function ttsKokoroBatch(jobs, { model = "" } = {}) {
+export async function ttsKokoroBatch(jobs, { model = "", audioDaemonUrl = "", audioDaemonToken = "" } = {}) {
   if (!Array.isArray(jobs) || jobs.length === 0) return;
-  const hasUv = spawnSync("which", ["uv"], { encoding: "utf8" }).status === 0;
-  if (!hasUv) {
-    throw new Error("Kokoro TTS requires either IMPULSE_KOKORO_URL (OpenAI-compatible Kokoro server) or `uv` + Apple Silicon `mlx-audio`.");
-  }
   const rawModel = String(model || process.env.IMPULSE_TTS_MODEL || "").trim();
   const modelName = rawModel && (rawModel.includes("/") || rawModel.startsWith("."))
     ? rawModel
     : "mlx-community/Kokoro-82M-bf16";
-  const manifestPath = path.join(os.tmpdir(), `impulse_kokoro_batch_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.json`);
   const preparedJobs = jobs.map((j, idx) => {
     const outPath = path.resolve(j.outPath);
     const isWav = /\.wav$/i.test(outPath);
@@ -723,6 +718,59 @@ export async function ttsKokoroBatch(jobs, { model = "" } = {}) {
       trimEdges: Boolean(j.trimEdges),
     };
   });
+
+  // Warm local audio daemon fast path (keeps Kokoro-82M resident in memory across builds -> ~1.5s vs ~10s!)
+  const daemonUrl = String(audioDaemonUrl || process.env.IMPULSE_AUDIO_DAEMON_URL || "").trim().replace(/\/$/, "");
+  const daemonToken = String(audioDaemonToken || process.env.IMPULSE_AUDIO_DAEMON_TOKEN || "").trim();
+  let daemonTimedOut = false;
+  if (daemonUrl) {
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (daemonToken) headers["X-Impulse-Token"] = daemonToken;
+      const res = await fetch(`${daemonUrl}/tts-batch`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model: modelName, jobs: preparedJobs }),
+        signal: AbortSignal.timeout(180000),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        if (body && body.ok) {
+          for (const j of preparedJobs) {
+            if (!fsSync.existsSync(j.wavPath)) {
+              throw new Error(`Warm audio daemon missing output: ${j.wavPath}`);
+            }
+            if (!j.isWav) {
+              execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", j.wavPath, "-c:a", "libmp3lame", "-b:a", "128k", j.outPath]);
+              await fs.rm(j.wavPath, { force: true }).catch(() => {});
+            }
+          }
+          return;
+        }
+      }
+      console.warn(`[Impulse:audio-daemon] /tts-batch returned HTTP ${res.status}; falling back to cold Kokoro worker.`);
+    } catch (err) {
+      daemonTimedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
+      console.warn(`[Impulse:audio-daemon] /tts-batch fallback (${err?.message || err}); using cold Kokoro worker.`);
+    }
+  }
+  // If a daemon call failed/timed out, give cold fallback distinct scratch WAV paths so a late daemon write never collides
+  if (daemonUrl) {
+    const uniq = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    for (let idx = 0; idx < preparedJobs.length; idx++) {
+      if (!preparedJobs[idx].isWav) {
+        preparedJobs[idx].wavPath = preparedJobs[idx].outPath.replace(/\.[^.]+$/, `.kokoro_cold_${uniq}_${idx}.wav`);
+      } else if (daemonTimedOut) {
+        preparedJobs[idx].wavPath = preparedJobs[idx].outPath.replace(/\.wav$/i, `.cold_${uniq}_${idx}.wav`);
+      }
+    }
+  }
+
+  const hasUv = spawnSync("which", ["uv"], { encoding: "utf8" }).status === 0;
+  if (!hasUv) {
+    throw new Error("Kokoro TTS requires either IMPULSE_KOKORO_URL (OpenAI-compatible Kokoro server) or `uv` + Apple Silicon `mlx-audio`.");
+  }
+  const manifestPath = path.join(os.tmpdir(), `impulse_kokoro_batch_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.json`);
   await fs.writeFile(manifestPath, JSON.stringify({ model: modelName, jobs: preparedJobs }), "utf8");
   const py = `
 import json, sys, numpy as np, soundfile as sf
@@ -778,6 +826,8 @@ for job in spec["jobs"]:
       if (!j.isWav) {
         execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", j.wavPath, "-c:a", "libmp3lame", "-b:a", "128k", j.outPath]);
         await fs.rm(j.wavPath, { force: true }).catch(() => {});
+      } else if (j.wavPath !== j.outPath) {
+        await fs.rename(j.wavPath, j.outPath);
       }
     }
   } finally {
@@ -903,8 +953,41 @@ async function stitchClosingSegments(segments, outMp3Path) {
  * Single-process batched Parakeet-MLX alignment: loads parakeet-tdt-0.6b-v2 ONCE
  * and transcribes all wavPaths in a single Python process (~3x faster for multi-scene builds).
  */
-export function alignBatchWithParakeet(wavPaths) {
-  if (!wavPaths || wavPaths.length === 0) return Promise.resolve({});
+export async function alignBatchWithParakeet(wavPaths, { audioDaemonUrl = "", audioDaemonToken = "" } = {}) {
+  if (!wavPaths || wavPaths.length === 0) return {};
+  const daemonUrl = String(audioDaemonUrl || process.env.IMPULSE_AUDIO_DAEMON_URL || "").trim().replace(/\/$/, "");
+  const daemonToken = String(audioDaemonToken || process.env.IMPULSE_AUDIO_DAEMON_TOKEN || "").trim();
+  if (daemonUrl) {
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (daemonToken) headers["X-Impulse-Token"] = daemonToken;
+      const res = await fetch(`${daemonUrl}/align-batch`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ wavPaths: wavPaths.map((p) => path.resolve(p)) }),
+        signal: AbortSignal.timeout(120000),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        if (body && body.ok && body.results && typeof body.results === "object") {
+          const mapped = {};
+          let allMatched = true;
+          for (const orig of wavPaths) {
+            const abs = path.resolve(orig);
+            if (Array.isArray(body.results[abs])) mapped[orig] = body.results[abs];
+            else if (Array.isArray(body.results[orig])) mapped[orig] = body.results[orig];
+            else allMatched = false;
+          }
+          if (allMatched && Object.keys(mapped).length === wavPaths.length) return mapped;
+          console.warn(`[Impulse:audio-daemon] /align-batch returned incomplete results (${Object.keys(mapped).length}/${wavPaths.length}); falling back.`);
+        }
+      } else {
+        console.warn(`[Impulse:audio-daemon] /align-batch returned HTTP ${res.status}; falling back to cold Parakeet worker.`);
+      }
+    } catch (err) {
+      console.warn(`[Impulse:audio-daemon] /align-batch fallback (${err?.message || err}); using cold Parakeet worker.`);
+    }
+  }
   const py = `
 import json, sys, time, parakeet_mlx
 t0 = time.perf_counter()
@@ -951,10 +1034,318 @@ print(json.dumps({"elapsedSec": round(time.perf_counter()-t0, 3), "results": out
 }
 
 let alignQueue = Promise.resolve();
-function alignBatchSerialized(wavPaths) {
-  const run = alignQueue.then(() => alignBatchWithParakeet(wavPaths));
+function alignBatchSerialized(wavPaths, opts = {}) {
+  const run = alignQueue.then(() => alignBatchWithParakeet(wavPaths, opts));
   alignQueue = run.catch(() => {});
   return run;
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+
+/**
+ * Starts a persistent loopback-only (127.0.0.1) Python MLX worker that keeps Kokoro-82M
+ * and Parakeet-TDT-0.6B resident in memory across builds (~2.5s Stage 2 vs ~18s cold).
+ * Secured with a per-instance random bearer token (`X-Impulse-Token`), Host/Content-Type
+ * validation, bounded request size, and audio-extension path confinement.
+ */
+export async function startLocalAudioDaemon({
+  host = "127.0.0.1",
+  port = 4891,
+  model = "mlx-community/Kokoro-82M-bf16",
+  idleSec = 900,
+  preload = true,
+  allowedRoots = null,
+  token = "",
+  keepAlive = false,
+} = {}) {
+  const hasUv = spawnSync("which", ["uv"], { encoding: "utf8" }).status === 0;
+  if (!hasUv) throw new Error("startLocalAudioDaemon requires `uv` on Apple Silicon with mlx-audio & parakeet-mlx.");
+  const safeHost = String(host || "127.0.0.1").trim() || "127.0.0.1";
+  if (!LOOPBACK_HOSTS.has(safeHost)) {
+    throw new Error(`startLocalAudioDaemon refuses non-loopback host "${safeHost}"; only 127.0.0.1, localhost, or ::1 are permitted.`);
+  }
+  const reqPort = Number.isFinite(Number(port)) ? Math.max(0, Math.floor(Number(port))) : 4891;
+  const authToken = String(token || process.env.IMPULSE_AUDIO_DAEMON_TOKEN || "").trim() || crypto.randomBytes(32).toString("hex");
+  const resolvedRoots = Array.isArray(allowedRoots) && allowedRoots.length > 0
+    ? allowedRoots.map((r) => path.resolve(r))
+    : [path.resolve(process.cwd()), path.resolve(os.tmpdir()), path.resolve(os.homedir(), ".cache", "impulse")];
+
+  let baseUrl = `http://${safeHost}:${reqPort}`;
+  // Reuse already-running authenticated Impulse daemon if healthy on an explicit port
+  if (reqPort > 0 && (token || process.env.IMPULSE_AUDIO_DAEMON_TOKEN)) {
+    try {
+      const h = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(1200) });
+      if (h.ok) {
+        const info = await h.json().catch(() => null);
+        if (info && info.ok && info.service === "impulse-audio-daemon") {
+          return { url: baseUrl, token: authToken, reused: true, stop: async () => {} };
+        }
+      }
+    } catch {}
+  }
+
+  const py = `
+import hmac, json, os, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import numpy as np, soundfile as sf
+
+HOST = sys.argv[1]
+PORT = int(sys.argv[2])
+DEFAULT_TTS = sys.argv[3]
+IDLE_SEC = float(sys.argv[4])
+PRELOAD = sys.argv[5] == "1"
+SECRET = os.environ.get("IMPULSE_DAEMON_SECRET", "")
+ALLOWED_ROOTS = [os.path.realpath(r) for r in json.loads(os.environ.get("IMPULSE_DAEMON_ROOTS", "[]")) if r]
+MAX_BODY = 4 * 1024 * 1024
+ALLOWED_AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg")
+
+state = {"tts": {}, "pk": None, "last": time.time(), "lock": threading.Lock(), "shutting_down": False}
+
+def is_safe_audio_path(p):
+    if not isinstance(p, str) or not p.strip():
+        return False
+    rp = os.path.realpath(p)
+    if not rp.lower().endswith(ALLOWED_AUDIO_EXTS):
+        return False
+    if not ALLOWED_ROOTS:
+        return False
+    for root in ALLOWED_ROOTS:
+        if root == os.sep or rp == root or rp.startswith(root + os.sep):
+            return True
+    return False
+
+def get_tts(model_id):
+    # Restrict model loading to configured default model to prevent arbitrary path/repo loading
+    target = DEFAULT_TTS if (not model_id or model_id == DEFAULT_TTS) else DEFAULT_TTS
+    if target not in state["tts"]:
+        from mlx_audio.tts.utils import load_model
+        state["tts"][target] = load_model(target)
+    return state["tts"][target]
+
+def get_pk():
+    if state["pk"] is None:
+        import parakeet_mlx
+        state["pk"] = parakeet_mlx.from_pretrained("mlx-community/parakeet-tdt-0.6b-v2")
+    return state["pk"]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        return
+    def _send(self, code, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def _valid_host(self):
+        raw_h = (self.headers.get("Host") or "").strip().lower()
+        if not raw_h:
+            return True
+        if raw_h.startswith("["):
+            h = raw_h[1:].split("]", 1)[0]
+        else:
+            h = raw_h.split(":", 1)[0]
+        return h in ("127.0.0.1", "localhost", "::1")
+    def _valid_token(self):
+        if not SECRET:
+            return False
+        got = (self.headers.get("X-Impulse-Token") or "").strip()
+        return bool(got) and hmac.compare_digest(got, SECRET)
+    def do_GET(self):
+        if not self._valid_host():
+            return self._send(403, {"ok": False, "error": "forbidden host"})
+        state["last"] = time.time()
+        if self.path == "/health":
+            return self._send(200, {"ok": True, "service": "impulse-audio-daemon", "ttsLoaded": list(state["tts"].keys()), "parakeetLoaded": state["pk"] is not None})
+        return self._send(404, {"ok": False})
+    def do_POST(self):
+        if not self._valid_host():
+            return self._send(403, {"ok": False, "error": "forbidden host"})
+        if not self._valid_token():
+            return self._send(401, {"ok": False, "error": "unauthorized"})
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if self.path != "/shutdown" and "application/json" not in ctype:
+            return self._send(415, {"ok": False, "error": "expected application/json"})
+        state["last"] = time.time()
+        try:
+            raw_len = self.headers.get("Content-Length", "0") or "0"
+            n = int(raw_len)
+            if n < 0 or n > MAX_BODY:
+                return self._send(413, {"ok": False, "error": "invalid content-length"})
+            body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+            if self.path == "/shutdown":
+                state["shutting_down"] = True
+                self._send(200, {"ok": True})
+                def _graceful_stop():
+                    with state["lock"]:
+                        pass
+                    httpd.shutdown()
+                threading.Thread(target=_graceful_stop, daemon=True).start()
+                return
+            if self.path == "/tts-batch":
+                jobs = body.get("jobs", [])
+                if not isinstance(jobs, list) or len(jobs) > 64:
+                    return self._send(400, {"ok": False, "error": "invalid jobs list"})
+                for job in jobs:
+                    if not is_safe_audio_path(job.get("wavPath", "")):
+                        return self._send(403, {"ok": False, "error": "disallowed wavPath"})
+                with state["lock"]:
+                    t0 = time.perf_counter()
+                    mdl = get_tts(body.get("model") or DEFAULT_TTS)
+                    for job in jobs:
+                        chunks, sr = [], 24000
+                        for res in mdl.generate(text=str(job.get("text", "")), voice=str(job.get("voice", "af_heart")), speed=float(job.get("speed", 1.0))):
+                            chunks.append(res.audio)
+                            sr = getattr(res, "sample_rate", sr)
+                        audio = np.concatenate([np.asarray(c, dtype=np.float32).reshape(-1) for c in chunks]) if chunks else np.zeros(int(sr * 0.1), dtype=np.float32)
+                        if job.get("trimEdges") and len(audio) > int(sr * 0.12):
+                            active = np.where(np.abs(audio) > 0.008)[0]
+                            if len(active) > 0:
+                                g = int(sr * 0.025)
+                                audio = audio[max(0, int(active[0]) - g):min(len(audio), int(active[-1]) + g)]
+                        sf.write(job["wavPath"], audio, sr)
+                    state["last"] = time.time()
+                    return self._send(200, {"ok": True, "sec": round(time.perf_counter() - t0, 3)})
+            if self.path == "/align-batch":
+                paths = body.get("wavPaths", [])
+                if not isinstance(paths, list) or len(paths) > 64:
+                    return self._send(400, {"ok": False, "error": "invalid wavPaths list"})
+                for p in paths:
+                    if not is_safe_audio_path(p):
+                        return self._send(403, {"ok": False, "error": "disallowed wavPath"})
+                with state["lock"]:
+                    t0 = time.perf_counter()
+                    pk = get_pk()
+                    out = {}
+                    for p in paths:
+                        res = pk.transcribe(p)
+                        words, cur = [], None
+                        for sent in (res.sentences or []):
+                            for tok in (sent.tokens or []):
+                                txt = tok.text
+                                if txt.startswith(" ") or cur is None:
+                                    if cur: words.append(cur)
+                                    cur = {"w": txt.strip(), "s": round(float(tok.start), 3), "e": round(float(tok.end), 3)}
+                                else:
+                                    cur["w"] += txt
+                                    cur["e"] = round(float(tok.end), 3)
+                        if cur: words.append(cur)
+                        out[p] = [w for w in words if w["w"]]
+                    state["last"] = time.time()
+                    return self._send(200, {"ok": True, "sec": round(time.perf_counter() - t0, 3), "results": out})
+            return self._send(404, {"ok": False})
+        except Exception as e:
+            state["last"] = time.time()
+            return self._send(500, {"ok": False, "error": str(e)})
+
+httpd = ThreadingHTTPServer((HOST, PORT), Handler)
+def preload_bg():
+    with state["lock"]:
+        try:
+            get_tts(DEFAULT_TTS)
+        except Exception as e:
+            sys.stderr.write(f"[audio-daemon] tts preload warn: {e}\\n")
+        try:
+            get_pk()
+        except Exception as e:
+            sys.stderr.write(f"[audio-daemon] parakeet preload warn: {e}\\n")
+        state["last"] = time.time()
+
+def watchdog():
+    while not state["shutting_down"]:
+        time.sleep(10)
+        if IDLE_SEC > 0 and time.time() - state["last"] > IDLE_SEC:
+            if state["lock"].acquire(blocking=False):
+                state["shutting_down"] = True
+                state["lock"].release()
+                httpd.shutdown()
+                break
+
+threading.Thread(target=watchdog, daemon=True).start()
+if PRELOAD:
+    threading.Thread(target=preload_bg, daemon=True).start()
+print(f"__IMP_DAEMON_READY__:{httpd.server_port}", flush=True)
+httpd.serve_forever()
+`;
+
+  const child = spawn(
+    "uv",
+    [...KOKORO_MLX_UV_ARGS, "--with", "parakeet-mlx", "python", "-c", py, safeHost, String(reqPort), model, String(idleSec), preload ? "1" : "0"],
+    {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        IMPULSE_DAEMON_SECRET: authToken,
+        IMPULSE_DAEMON_ROOTS: JSON.stringify(resolvedRoots),
+      },
+    }
+  );
+  const killGroup = (sig) => {
+    try { process.kill(-child.pid, sig); } catch {
+      try { child.kill(sig); } catch {}
+    }
+  };
+  let stderrTail = "";
+  let stdoutTail = "";
+  const appendCap = (buf, chunk) => {
+    const next = buf + chunk;
+    return next.length > 4096 ? next.slice(-4096) : next;
+  };
+  const onStderr = (d) => { stderrTail = appendCap(stderrTail, d.toString()); };
+  child.stderr.on("data", onStderr);
+
+  const boundPort = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      killGroup("SIGKILL");
+      reject(new Error(`Audio daemon startup timed out (60s): ${stderrTail.slice(-240)}`));
+    }, 60000);
+    const onStdout = (d) => {
+      stdoutTail = appendCap(stdoutTail, d.toString());
+      const m = stdoutTail.match(/__IMP_DAEMON_READY__:(\d+)/);
+      if (m) {
+        clearTimeout(timer);
+        child.stdout.off("data", onStdout);
+        child.stdout.resume();
+        resolve(Number(m[1]));
+      }
+    };
+    child.stdout.on("data", onStdout);
+    child.once("error", (err) => { clearTimeout(timer); reject(err); });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Audio daemon exited early (${code}): ${stderrTail.slice(-240)}`));
+    });
+  });
+  baseUrl = `http://${safeHost}:${boundPort}`;
+
+  const closed = new Promise((resolve) => {
+    child.once("close", (code) => resolve(code ?? 0));
+  });
+  if (!keepAlive) {
+    child.stdout.unref?.();
+    child.stderr.unref?.();
+    child.unref();
+  }
+  return {
+    url: baseUrl,
+    token: authToken,
+    reused: false,
+    pid: child.pid,
+    closed,
+    stop: async () => {
+      try {
+        await fetch(`${baseUrl}/shutdown`, {
+          method: "POST",
+          headers: { "X-Impulse-Token": authToken },
+          signal: AbortSignal.timeout(2500),
+        });
+      } catch {}
+      await Promise.race([closed, new Promise((r) => setTimeout(r, 1500))]);
+      killGroup("SIGTERM");
+    },
+  };
 }
 
 function normalizeAudioFiles(rawAudioPath, wav44k, wav16k, mp3Path, { pauseAfterSec = 0.55 } = {}) {
@@ -1047,6 +1438,8 @@ export async function synthesizeAndAlignScenes({
   noCache = false,
   tailHoldSec = 1.1,
   endingArchetype = "auto",
+  audioDaemonUrl = "",
+  audioDaemonToken = "",
 }) {
   const rawTail = tailHoldSec !== undefined && tailHoldSec !== null && Number.isFinite(Number(tailHoldSec))
     ? Number(tailHoldSec)
@@ -1218,7 +1611,7 @@ export async function synthesizeAndAlignScenes({
       }
     }
     if (batchJobs.length > 0) {
-      await ttsKokoroBatch(batchJobs, { model: ttsModel });
+      await ttsKokoroBatch(batchJobs, { model: ttsModel, audioDaemonUrl, audioDaemonToken });
     }
     for (const p of uncachedPlans) {
       if (p.closingSegments.length >= 2) {
@@ -1277,7 +1670,7 @@ export async function synthesizeAndAlignScenes({
   let batchAlignerOk = false;
   if (aligner !== "proportional" && needAlign.length > 0) {
     try {
-      batchMap = await alignBatchSerialized(needAlign.map((p) => p.wav16k));
+      batchMap = await alignBatchSerialized(needAlign.map((p) => p.wav16k), { audioDaemonUrl, audioDaemonToken });
       batchAlignerOk = true;
     } catch {
       batchMap = {};
