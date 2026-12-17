@@ -68,10 +68,11 @@ Supported `--agent` values:
 - `gemini:gemini-2.5-pro:low` / `gemini-cli:gemini-2.5-pro` (Gemini API / CLI)
 - `anthropic:claude-opus-4-6` · `openai:gpt-4.1` · `ollama:gemma4:12b` (`$0` local parity)
 
-Single-scene fast iteration (~20s) or parallel batch throughput:
+Fast mode (~48s cold-cache with 0 repairs), single-scene iteration (~20s), or parallel batch throughput:
 ```bash
+impulse build --input topic.json --out ./dist/video --fast --agent claude:opus:low --tts kokoro --critic self
 impulse build --input topic.json --out ./dist/video --scene s2
-impulse batch --inputs ./topics_dir --out ./dist/batch --concurrency 3 --agents claude:opus:low,codex --critic self
+impulse batch --inputs ./topics_dir --out ./dist/batch --fast --concurrency 2 --agent claude:opus:low --tts kokoro --critic self
 ```
 
 ### Step 3 · Optional Multi-Format Export (Browser Slide Deck / 1080p MP4 / GIF / PowerPoint / PDF)

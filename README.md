@@ -12,7 +12,8 @@ Build verified, broadcast-grade explainer videos from structured topic specs or 
 
 ## Why Impulse?
 
-- **Zero Runtime Dependencies & Self-Contained Offline Output:** Pure Node.js `>= 22` ES modules with per-subpath TypeScript declarations (`types/index.d.ts` + 17 `types/*.d.ts` files). By default, generated standalone `player.html`, `slides.html`, and `pharos_embed.json` bundles make zero external CDN requests, load zero remote fonts, and contain zero literal `http://` or `https://` URLs inside `<script>` or SVG namespaces *(caller-supplied `--audio-src` / `--asset-url` overrides may point to custom media paths; under strict `Content-Security-Policy` headers, authorize embedded inline `<script>`, `<style>`, and inline `style` attributes via CSP hashes, nonces, or `'unsafe-inline'`)*.
+- **Zero Runtime Dependencies & Self-Contained Offline Output:** Pure Node.js `>= 22` ES modules with per-subpath TypeScript declarations (`types/index.d.ts` + 18 `types/*.d.ts` files). By default, generated standalone `player.html`, `slides.html`, and `pharos_embed.json` bundles make zero external CDN requests, load zero remote fonts, and contain zero literal `http://` or `https://` URLs inside `<script>` or SVG namespaces *(caller-supplied `--audio-src` / `--asset-url` overrides may point to custom media paths; under strict `Content-Security-Policy` headers, authorize embedded inline `<script>`, `<style>`, and inline `style` attributes via CSP hashes, nonces, or `'unsafe-inline'`)*.
+- **10× Fast Declarative Engine (`--fast` & `impulse audio-daemon`):** Compiles compact ~550-token semantic Scene Specs deterministically into 60fps 11-format multi-ratio scenes while overlapping narration synthesis, alignment, and streaming Chrome QA — dropping cold-cache builds from `5–8 min` (`$1.10` API-equiv) down to **`~47–74 s` (`$0.16` API-equiv, `0` repairs, `0/0/0` QA)** while keeping full imperative `--author-mode code` available for bespoke custom shaders and scenes.
 - **Instant 60fps Browser Slide Deck (`impulse export --format slides`):** Compiles any Impulse video in `~0.01s` into a self-contained Keynote / Google Slides presentation (`slides.html`) preserving **100% Retina vector sharpness and live 60fps Canvas2D + SVG + Ken Burns photo motion** with manual-first motion beat stepping.
 - **Full HD `1080p` Multi-Format Export (`mp4 | webm | gif | pptx | pdf | all`):** Deterministic parallel-tab Headless Chrome capture at `deviceScaleFactor: 2` + lossless PNG frames into BT.709 `yuv420p` H.264 + AAC **`1920×1080` (`16:9`)** and **`1080×1920` (`9:16`)** MP4s, plus zero-dependency OOXML PowerPoint (`.pptx` with Speaker Notes) and Executive `.pdf` decks in `< 1s`.
 - **Direct Report Ingestion (`impulse ingest` & `impulse build --from`):** Ingest any `.md`, `.html`, or `.pdf` report directly to extract quantitative KPIs, tables, theme hints, and real local/base64/PDF images wired straight into `api.photoCard(...)` and `api.cutout(...)`.
@@ -57,7 +58,7 @@ impulse formats
 impulse themes
 impulse symbols
 
-# From a local clone: run all 20 deterministic unit, ingestion, 3-viewport Chrome QA & export tests
+# From a local clone: run all 30 deterministic unit, ingestion, 3-viewport Chrome QA & export tests
 npm test
 
 # From a local clone: run automated Apache-2.0 zero-leak release preflight & tarball check
@@ -70,10 +71,11 @@ npm run pack:check
 Run your first build from any folder — either directly from an existing document (`--from`) or from a minimal 6-line `topic.json` (pass `--tts local` for `$0` offline speech, or set `OPENAI_API_KEY` for default OpenAI TTS):
 
 ```bash
-# Option A: build directly from any Markdown, HTML, or PDF file in your folder
+# Option A: build directly from any Markdown, HTML, or PDF file in your folder (~48s cold-cache with --fast)
 npx impulse-video build \
   --from ./README.md \
   --out ./dist/demo \
+  --fast \
   --agent claude:opus:low \
   --vibe punchy \
   --tts local \
@@ -103,13 +105,14 @@ npx impulse-video build \
   --out ./dist/demo \
   --scene s2
 
-# From a local git clone: parallel multi-video batch sharing 1 persistent Chrome QA pool
-# (~3x speedup in the deterministic 3-worker batch harness; real LLM batch scaling depends on provider rate limits)
+# From a local git clone: parallel multi-video batch sharing 1 persistent Chrome QA pool + warm local MLX audio daemon
 impulse batch \
   --inputs examples/domains \
   --out ./dist/five_domains \
-  --concurrency 3 \
-  --agent claude:sonnet:low \
+  --fast \
+  --concurrency 2 \
+  --agent claude:opus:low \
+  --tts kokoro \
   --critic self
 ```
 
