@@ -1166,6 +1166,331 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     return { el: vpEl, canvasLayer, mediaLayer, htmlLayer, svg, update, safeRect };
   }
 
+  let vfxFrameId = 0;
+  function _beginFrame() {
+    vfxFrameId += 1;
+  }
+  function nextVfxSlotKey(parentSvg, prefix, explicitId) {
+    if (explicitId) return "__impVfx_" + prefix + "_id_" + String(explicitId);
+    if (parentSvg.__impVfxFrame !== vfxFrameId) {
+      parentSvg.__impVfxFrame = vfxFrameId;
+      parentSvg.__impVfxSeq = Object.create(null);
+    }
+    const seq = (parentSvg.__impVfxSeq[prefix] || 0) + 1;
+    parentSvg.__impVfxSeq[prefix] = seq;
+    return "__impVfx_" + prefix + "_seq_" + seq;
+  }
+
+  function mountHudSlot(parentSvg, kind, explicitId) {
+    if (!parentSvg) return null;
+    const slotKey = nextVfxSlotKey(parentSvg, kind, explicitId);
+    const prev = parentSvg[slotKey];
+    if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+    return {
+      attach(node) {
+        parentSvg[slotKey] = node || null;
+        if (node) parentSvg.appendChild(node);
+        return node;
+      },
+      clear() {
+        parentSvg[slotKey] = null;
+      },
+    };
+  }
+
+  /**
+   * Zero-Boilerplate Bespoke Scene Shell (handles stage chrome ONLY — bodyG stays 100% open & unboxed!).
+   * Manages 3-viewport scaling, subtle vfxAtmosphere, fitText-clamped header/kicker/hairline,
+   * certified collision-free gauge/stamp dock, and optional closing verdict bar strictly above subFenceY.
+   * Returns { st, svg, html, canvas, media, fxBackG, bodyG, fxFrontG, hudG, update(S, frameOpts?) }.
+   */
+  function composeScene(root, opts = {}) {
+    const isDark = Boolean(opts.dark);
+    const fill = opts.fill || (isDark ? "#0b1120" : "#faf8f5");
+    const color = opts.color || (isDark ? "#f8fafc" : "#141413");
+    const accent = opts.accent || (isDark ? "#38bdf8" : "#0f766e");
+    const muted = opts.muted || (isDark ? "#94a3b8" : "#57534e");
+    const ruleColor = opts.ruleColor || (isDark ? "rgba(148,163,184,0.28)" : "rgba(28,25,23,0.22)");
+    const showHeader = opts.header !== false;
+    const showHairline = opts.hairline !== false;
+    const serifFont = opts.serif ? "Georgia,'Times New Roman',serif" : "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
+
+    const st = createStage(root, { fill, color, customViewBox: Boolean(opts.customViewBox) });
+    const fxBackG = el("g", { class: "imp-fx-back", "pointer-events": "none" });
+    const bodyG = el("g", { class: "imp-body" });
+    const fxFrontG = el("g", { class: "imp-fx-front", "pointer-events": "none" });
+    const hudG = el("g", { class: "imp-hud" });
+    st.svg.append(fxBackG, bodyG, fxFrontG, hudG);
+
+    const kickerEl = el("text", {
+      "font-size": 10.5, "font-weight": 800, "letter-spacing": "0.1em",
+      fill: accent, "font-family": "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",
+    });
+    const titleEl = el("text", {
+      "font-size": 24, "font-weight": 900, "letter-spacing": "-0.02em",
+      fill: color, "font-family": serifFont,
+    });
+    const ruleEl = el("path", { fill: "none", stroke: ruleColor, "stroke-width": 1.2 });
+    const verdictG = el("g", { class: "imp-verdict-bar" });
+    const verdictBg = el("rect", { rx: 2, stroke: "none" });
+    const verdictBar = el("rect", { rx: 0, stroke: "none" });
+    const verdictTxt = el("text", {
+      "font-size": 13.5, "font-weight": 800,
+      fill: isDark ? "#f8fafc" : "#141413",
+      "font-family": serifFont,
+    });
+    verdictG.append(verdictBg, verdictBar, verdictTxt);
+    hudG.append(kickerEl, titleEl, ruleEl, verdictG);
+
+    let lastCtx = null;
+    const activeStampKeys = new Set();
+    function clearComposeStamps() {
+      for (const k of activeStampKeys) {
+        const prevS = hudG[k];
+        if (prevS && prevS.parentNode) prevS.parentNode.removeChild(prevS);
+        hudG[k] = null;
+      }
+      activeStampKeys.clear();
+    }
+    function update(S, frameOpts = {}) {
+      const vp = st.update(S && S.viewport ? S.viewport : "desktop");
+      const mob = vp.id === "mobile";
+      const tab = vp.id === "tablet";
+      const pad = mob ? 24 : tab ? 30 : 38;
+      const b0 = S && typeof S.beat === "function" ? S.beat(0, 0.8) : 1;
+      const b1 = S && typeof S.beat === "function" ? S.beat(1, 0.85) : 1;
+      const b2 = S && typeof S.beat === "function" ? S.beat(2, 0.85) : 1;
+
+      if (opts.atmosphere !== false) {
+        vfxAtmosphere(st.svg, {
+          themeId: opts.themeId || "",
+          vpId: vp.id,
+          dark: isDark,
+          accent,
+          focusX: frameOpts.focusX ?? null,
+          focusY: frameOpts.focusY ?? null,
+          focusStrength: frameOpts.focusStrength ?? 0,
+        });
+      }
+
+      // Optional certified collision-free gauge dock
+      const baseGauge = opts.gauge && typeof opts.gauge === "object" ? opts.gauge : null;
+      const dynGauge = frameOpts.gauge && typeof frameOpts.gauge === "object" ? frameOpts.gauge : null;
+      const gSpec = (baseGauge || dynGauge) ? Object.assign({}, baseGauge || {}, dynGauge || {}) : null;
+      const hasGauge = Boolean(gSpec && gSpec.show !== false && (gSpec.opacity === undefined || gSpec.opacity > 0.02));
+      if (hasGauge) {
+        const gRect = mob
+          ? { x: 24, y: 18, w: 492, h: 52 }
+          : tab
+            ? { x: 520, y: 16, w: 224, h: 52 }
+            : { x: 700, y: 16, w: 236, h: 52 };
+        const pNorm = S && typeof S.p === "number" ? clamp(S.p, 0, 1) : 0.5;
+        const val01 = gSpec.value01 !== undefined
+          ? gSpec.value01
+          : lerp(gSpec.from01 ?? 0.35, gSpec.to01 ?? 0.85, easeInOut(pNorm));
+        const gNode = casualGauge(hudG, {
+          id: "compose_gauge",
+          x: gRect.x,
+          y: gRect.y,
+          w: gRect.w,
+          h: gRect.h,
+          label: gSpec.label || "STATUS",
+          value01: val01,
+          states: gSpec.states || ["LOW", "MID", "HIGH"],
+          valueText: gSpec.valueText || "",
+          style: gSpec.style || "telemetry",
+          dark: gSpec.dark !== undefined ? gSpec.dark : isDark,
+        });
+        if (gNode && gSpec.opacity !== undefined) {
+          gNode.setAttribute("opacity", clamp(gSpec.opacity, 0, 1).toFixed(3));
+        }
+      } else {
+        const prevG = hudG["__impVfx_gauge_id_compose_gauge"];
+        if (prevG && prevG.parentNode) prevG.parentNode.removeChild(prevG);
+        hudG["__impVfx_gauge_id_compose_gauge"] = null;
+      }
+
+      // Optional crisp fitText-clamped header (kicker + title + hairline)
+      const kickerStr = frameOpts.kicker !== undefined ? String(frameOpts.kicker || "") : String(opts.kicker || "");
+      const titleStr = frameOpts.title !== undefined ? String(frameOpts.title || "") : String(opts.title || "");
+      const renderHeader = showHeader && (kickerStr.length > 0 || titleStr.length > 0);
+      const headTop = mob ? (hasGauge ? 86 : 26) : 20;
+      const maxHeadW = mob
+        ? vp.w - pad * 2
+        : (hasGauge ? ((tab ? 500 : 676) - pad) : (vp.w - pad * 2));
+      let cursorY = headTop;
+
+      if (renderHeader) {
+        const headOp = clamp(frameOpts.headerOpacity ?? b0, 0, 1).toFixed(3);
+        if (kickerStr) {
+          kickerEl.textContent = kickerStr.toUpperCase();
+          kickerEl.setAttribute("x", pad);
+          kickerEl.setAttribute("y", (cursorY + 11).toFixed(1));
+          kickerEl.setAttribute("font-size", mob ? "10.5" : "10.5");
+          kickerEl.setAttribute("opacity", headOp);
+          fitText(kickerEl, maxHeadW, 8.5);
+          cursorY += 20;
+        } else {
+          kickerEl.textContent = "";
+          kickerEl.setAttribute("opacity", "0");
+        }
+        if (titleStr) {
+          const baseFs = mob ? 22 : tab ? 22 : 24;
+          titleEl.textContent = titleStr;
+          titleEl.setAttribute("x", pad);
+          titleEl.setAttribute("y", (cursorY + baseFs * 0.88).toFixed(1));
+          titleEl.setAttribute("font-size", String(baseFs));
+          titleEl.setAttribute("opacity", headOp);
+          fitText(titleEl, maxHeadW, mob ? 15 : 17);
+          cursorY += baseFs + 9;
+        } else {
+          titleEl.textContent = "";
+          titleEl.setAttribute("opacity", "0");
+        }
+        if (!mob && hasGauge) cursorY = Math.max(cursorY, 74);
+        if (showHairline) {
+          const ry = cursorY + 4;
+          const rRight = vp.w - pad;
+          const rd = "M " + pad + " " + ry.toFixed(1) + " L " + rRight + " " + ry.toFixed(1);
+          if (ruleEl.__impLastD !== rd) {
+            ruleEl.setAttribute("d", rd);
+            ruleEl.__impLastD = rd;
+            ruleEl.__impPathInit = false;
+          }
+          drawPath(ruleEl, b0);
+          cursorY = ry + 12;
+        } else {
+          ruleEl.setAttribute("opacity", "0");
+          cursorY += 10;
+        }
+      } else {
+        kickerEl.textContent = "";
+        titleEl.textContent = "";
+        kickerEl.setAttribute("opacity", "0");
+        titleEl.setAttribute("opacity", "0");
+        ruleEl.setAttribute("opacity", "0");
+        if (!mob && hasGauge) cursorY = 78;
+      }
+
+      // Optional closing verdict strip strictly above vp.subFenceY
+      const baseVerdict = opts.verdict && typeof opts.verdict === "object" ? opts.verdict : (typeof opts.verdict === "string" ? { text: opts.verdict } : null);
+      const dynVerdict = frameOpts.verdict && typeof frameOpts.verdict === "object" ? frameOpts.verdict : (typeof frameOpts.verdict === "string" ? { text: frameOpts.verdict } : null);
+      const vSpec = (baseVerdict || dynVerdict) ? Object.assign({}, baseVerdict || {}, dynVerdict || {}) : null;
+      const hasVerdict = Boolean(vSpec && String(vSpec.text || "").trim().length > 0 && vSpec.show !== false);
+      const barH = mob ? 38 : 34;
+      let bodyBottom = vp.subFenceY - 12;
+
+      if (hasVerdict) {
+        const vU = clamp(vSpec.u !== undefined ? vSpec.u : b2, 0, 1);
+        const vy = vp.subFenceY - barH - 12;
+        const vw = vp.w - pad * 2;
+        const vAccent = vSpec.accent || accent;
+        verdictBg.setAttribute("x", pad);
+        verdictBg.setAttribute("y", vy.toFixed(1));
+        verdictBg.setAttribute("width", vw);
+        verdictBg.setAttribute("height", barH);
+        verdictBg.setAttribute("fill", isDark ? "rgba(15,23,42,0.88)" : "rgba(255,253,248,0.92)");
+        verdictBar.setAttribute("x", pad);
+        verdictBar.setAttribute("y", vy.toFixed(1));
+        verdictBar.setAttribute("width", 4);
+        verdictBar.setAttribute("height", barH);
+        verdictBar.setAttribute("fill", vAccent);
+        verdictTxt.textContent = String(vSpec.text).trim();
+        verdictTxt.setAttribute("x", pad + 14);
+        verdictTxt.setAttribute("y", (vy + barH * 0.64).toFixed(1));
+        verdictTxt.setAttribute("font-size", mob ? "14" : "13.5");
+        verdictTxt.setAttribute("fill", vSpec.color || (isDark ? "#f8fafc" : "#141413"));
+        fitText(verdictTxt, vw - 26, 10.5);
+        verdictG.setAttribute("opacity", vU.toFixed(3));
+        verdictG.setAttribute("transform", vU < 0.99 ? "translate(0," + lerp(10, 0, easeOut(vU)).toFixed(2) + ")" : "");
+        bodyBottom = vy - 12;
+      } else {
+        verdictG.setAttribute("opacity", "0");
+        verdictTxt.textContent = "";
+      }
+
+      const bodyH = Math.max(120, bodyBottom - cursorY);
+      const bodyW = vp.w - pad * 2;
+      const body = {
+        x: pad,
+        y: cursorY,
+        w: bodyW,
+        h: bodyH,
+        cx: pad + bodyW / 2,
+        cy: cursorY + bodyH / 2,
+        right: pad + bodyW,
+        bottom: cursorY + bodyH,
+      };
+      const ctx = { vp, mob, tab, pad, headTop, body, b0, b1, b2 };
+      lastCtx = ctx;
+
+      // Optional reaction / editorial stamp (supports object, anchor preset, or (ctx)=>spec callback)
+      clearComposeStamps();
+      const rawStamp = typeof frameOpts.stamp === "function" ? frameOpts.stamp(ctx) : frameOpts.stamp;
+      const sSpec = rawStamp && typeof rawStamp === "object" ? rawStamp : null;
+      if (sSpec && sSpec.text) {
+        drawStamp(sSpec, ctx, gSpec);
+      }
+
+      return ctx;
+    }
+
+    function drawStamp(sSpec, ctx, gSpec) {
+      if (!sSpec || !sSpec.text) return null;
+      const c = ctx || lastCtx || { mob: false, pad: 38, body: { x: 38, y: 80, w: 884, h: 360, cx: 480, cy: 260, right: 922, bottom: 440 }, b2: 1 };
+      const anchor = String(sSpec.anchor || "bottom-right");
+      let sx = sSpec.x;
+      let sy = sSpec.y;
+      if (sx === undefined || sy === undefined) {
+        if (anchor === "top-right") {
+          sx = sx !== undefined ? sx : (c.body.right - 92);
+          sy = sy !== undefined ? sy : (c.body.y + 28);
+        } else if (anchor === "bottom-center") {
+          sx = sx !== undefined ? sx : c.body.cx;
+          sy = sy !== undefined ? sy : (c.body.bottom - 26);
+        } else if (anchor === "top-left") {
+          sx = sx !== undefined ? sx : (c.body.x + 92);
+          sy = sy !== undefined ? sy : (c.body.y + 28);
+        } else {
+          sx = sx !== undefined ? sx : (c.mob ? c.body.cx : (c.body.right - 92));
+          sy = sy !== undefined ? sy : (c.body.bottom - 26);
+        }
+      }
+      const sid = sSpec.id || "compose_stamp";
+      activeStampKeys.add("__impVfx_stamp_id_" + String(sid));
+      return stampSlam(hudG, {
+        id: sid,
+        text: sSpec.text,
+        x: sx,
+        y: sy,
+        color: sSpec.color || accent,
+        rot: sSpec.rot !== undefined ? sSpec.rot : -4,
+        u: sSpec.u !== undefined ? sSpec.u : c.b2,
+        fontSize: sSpec.fontSize || (c.mob ? 13 : 14),
+        style: sSpec.style || (gSpec && gSpec.style) || (opts.gauge && opts.gauge.style) || "telemetry",
+        dark: sSpec.dark !== undefined ? sSpec.dark : isDark,
+      });
+    }
+
+    return {
+      st,
+      svg: st.svg,
+      html: st.htmlLayer,
+      canvas: st.canvasLayer,
+      media: st.mediaLayer,
+      fxBackG,
+      bodyG,
+      fxFrontG,
+      hudG,
+      kickerEl,
+      titleEl,
+      ruleEl,
+      verdictG,
+      stamp(sSpec) { return drawStamp(sSpec, lastCtx, null); },
+      update,
+    };
+  }
+
   function simCanvas(stageOrParent, { x, y, w, h: ch, bg = "#0f172a", border = "1px solid #1e293b", draw }) {
     const parent = stageOrParent.canvasLayer || stageOrParent;
     let cv = parent.__impCanvas;
@@ -2004,6 +2329,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
    *   - "audit_scale" : Kinetic Magazine Collage crisp dark print verdict strip (zero slang)
    */
   function casualGauge(parentSvg, {
+    id = "",
     x = 24, y = 24, w = 232, h: gh = 52,
     label = "STATUS",
     value01 = 0.85,
@@ -2012,13 +2338,15 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     style = "telemetry",
     dark = true,
   } = {}) {
+    if (!parentSvg) return null;
+    const slot = mountHudSlot(parentSvg, "gauge", id);
     const v = clamp(Number(value01) || 0, 0, 1);
     const danger = v >= 0.68;
     const mid = v >= 0.34 && v < 0.68;
     const status = states[danger ? Math.min(2, states.length - 1) : mid ? Math.min(1, states.length - 1) : 0] || "";
     const vt = String(valueText || "").trim();
     const rightTxt = vt && vt.toUpperCase() !== String(status).trim().toUpperCase() ? status + " · " + vt : (status || vt);
-    const g = el("g", { transform: "translate(" + x.toFixed(2) + "," + y.toFixed(2) + ")" });
+    const g = el("g", { class: "imp-hud-gauge", transform: "translate(" + x.toFixed(2) + "," + y.toFixed(2) + ")" });
 
     if (style === "sticker") {
       const cardFill = danger ? "#fb5a6a" : mid ? "#facc15" : "#10b981";
@@ -2032,7 +2360,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
       g.appendChild(el("rect", { x: barX, y: barY, width: barW, height: barH, rx: 0, fill: "#141413", stroke: "none" }));
       const fillW = Math.max(8, (barW - 4) * v);
       g.appendChild(el("rect", { x: barX + 2, y: barY + 2, width: fillW.toFixed(1), height: barH - 4, rx: 0, fill: mid ? "#ffffff" : "#facc15", stroke: "none" }));
-      parentSvg.appendChild(g);
+      slot.attach(g);
       fitText(lbl, Math.max(40, (w - 28) * 0.44), 7.5);
       fitText(badge, Math.max(40, (w - 28) * 0.50), 7.5);
       return g;
@@ -2054,7 +2382,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
           fill: i < lit ? accent : "#1e293b", stroke: "none",
         }));
       }
-      parentSvg.appendChild(g);
+      slot.attach(g);
       fitText(lbl, Math.max(40, (w - 28) * 0.44), 7.5);
       fitText(badge, Math.max(40, (w - 28) * 0.50), 7.5);
       return g;
@@ -2083,7 +2411,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
       } else {
         g.appendChild(el("path", { d: "M " + (fCx - 6.5).toFixed(1) + " " + (fCy + 3).toFixed(1) + " Q " + fCx.toFixed(1) + " " + (fCy + 9.5).toFixed(1) + ", " + (fCx + 6.5).toFixed(1) + " " + (fCy + 3).toFixed(1), fill: "none", stroke: "#0f766e", "stroke-width": 2.2, "stroke-linecap": "round" }));
       }
-      parentSvg.appendChild(g);
+      slot.attach(g);
       fitText(lbl, textMaxW, 8);
       fitText(badge, textMaxW, 8.5);
       return g;
@@ -2099,7 +2427,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
       const barX = 12, barY = 32, barW = w - 22, barH = 6;
       g.appendChild(el("rect", { x: barX, y: barY, width: barW, height: barH, rx: 1, fill: "#44403c", stroke: "none" }));
       g.appendChild(el("rect", { x: barX, y: barY, width: Math.max(6, barW * v).toFixed(1), height: barH, rx: 1, fill: accent, stroke: "none" }));
-      parentSvg.appendChild(g);
+      slot.attach(g);
       fitText(lbl, Math.max(40, (w - 30) * 0.42), 7.5);
       fitText(badge, Math.max(40, (w - 30) * 0.52), 7.5);
       return g;
@@ -2131,22 +2459,28 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     }
     const nx = barX + barW * v;
     g.appendChild(el("polygon", { points: nx.toFixed(1) + "," + (barY + barH + 1) + " " + (nx - 4).toFixed(1) + "," + (barY + barH + 7) + " " + (nx + 4).toFixed(1) + "," + (barY + barH + 7), fill: ink }));
-    parentSvg.appendChild(g);
+    slot.attach(g);
     fitText(lbl, Math.max(40, (w - 32) * 0.42), 7.5);
     fitText(badge, Math.max(40, (w - 32) * 0.50), 7.5);
     return g;
   }
 
   /**
-   * Theme-Congruent Reaction / Editorial Stamp Slam (spring overshoot scale 1.7 -> 1.0)
+   * Theme-Congruent Reaction / Editorial Stamp Slam (spring overshoot scale 1.7 -> 1.0, zero-leak DOM slot reuse)
    */
-  function stampSlam(parentSvg, { text = "VERIFIED", x = 480, y = 110, color = "#fb5a6a", rot = -5, u = 1, fontSize = 15, style = "telemetry", dark = true } = {}) {
+  function stampSlam(parentSvg, { id = "", text = "VERIFIED", x = 480, y = 110, color = "#fb5a6a", rot = -5, u = 1, fontSize = 15, style = "telemetry", dark = true } = {}) {
+    if (!parentSvg) return null;
+    const slot = mountHudSlot(parentSvg, "stamp", id);
     const c = clamp(u, 0, 1);
-    if (c <= 0.02) return null;
+    if (c <= 0.02) {
+      slot.clear();
+      return null;
+    }
     const sc = lerp(1.68, 1.0, easeOutBack(c, 1.3));
     const op = clamp(c * 2.4, 0, 1);
     const padX = 14, bw = Math.max(88, String(text).length * (fontSize * 0.65) + padX * 2), bh = fontSize + 16;
     const g = el("g", {
+      class: "imp-hud-stamp",
       opacity: op.toFixed(3),
       transform: "translate(" + x.toFixed(1) + "," + y.toFixed(1) + ") rotate(" + (style === "arcade_hp" || style === "audit_scale" ? 0 : rot) + ") scale(" + sc.toFixed(3) + ")",
     });
@@ -2168,7 +2502,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
       g.appendChild(el("rect", { x: (-bw / 2).toFixed(1), y: (-bh / 2).toFixed(1), width: bw.toFixed(1), height: bh.toFixed(1), rx: 3, fill: dark ? "rgba(15,23,42,0.92)" : "#ffffff", stroke: color, "stroke-width": 2.4 }));
       g.appendChild(el("text", { x: 0, y: (fontSize * 0.34).toFixed(1), "text-anchor": "middle", "font-size": fontSize, "font-weight": 900, "letter-spacing": "0.08em", fill: color }, String(text).toUpperCase()));
     }
-    parentSvg.appendChild(g);
+    slot.attach(g);
     return g;
   }
 
@@ -2194,17 +2528,19 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
   }
 
   /**
-   * Live Ticking Telemetry Pill (Zeigarnik progress / burn-rate anchor)
+   * Live Ticking Telemetry Pill (Zeigarnik progress / burn-rate anchor, zero-leak DOM slot reuse)
    */
-  function liveTicker(parentSvg, { x = 24, y = 24, w = 216, h: th = 32, label = "STRANDED", valueText = "56.4 GB", color = "#fb5a6a", dark = true, clock = 0 } = {}) {
-    const g = el("g", { transform: "translate(" + x.toFixed(1) + "," + y.toFixed(1) + ")" });
+  function liveTicker(parentSvg, { id = "", x = 24, y = 24, w = 216, h: th = 32, label = "STRANDED", valueText = "56.4 GB", color = "#fb5a6a", dark = true, clock = 0 } = {}) {
+    if (!parentSvg) return null;
+    const slot = mountHudSlot(parentSvg, "ticker", id);
+    const g = el("g", { class: "imp-hud-ticker", transform: "translate(" + x.toFixed(1) + "," + y.toFixed(1) + ")" });
     g.appendChild(el("rect", { x: 0, y: 0, width: w, height: th, rx: 2, fill: dark ? "rgba(15,23,42,0.9)" : "#ffffff", stroke: color, "stroke-width": 1.3 }));
     const ledOp = (0.45 + 0.55 * Math.abs(Math.sin(clock * 5.2))).toFixed(2);
     g.appendChild(el("circle", { cx: 12, cy: th / 2, r: 4, fill: color, opacity: ledOp }));
     const lEl = el("text", { x: 24, y: th / 2 + 4, "font-size": 10.5, "font-weight": 800, "letter-spacing": "0.06em", fill: dark ? "#cbd5e1" : "#475569" }, String(label).toUpperCase());
     const vEl = el("text", { x: w - 10, y: th / 2 + 4.5, "text-anchor": "end", "font-size": 12.5, "font-weight": 900, "font-family": "ui-monospace,monospace", fill: color }, valueText);
     g.append(lEl, vEl);
-    parentSvg.appendChild(g);
+    slot.attach(g);
     fitText(lEl, Math.max(40, (w - 42) * 0.44), 7.5);
     fitText(vEl, Math.max(40, (w - 42) * 0.48), 8);
     return g;
@@ -2222,21 +2558,6 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     let x = (Math.imul(seed | 0, 0x45d9f3b) ^ 0x9e3779b9) | 0;
     x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
     return (((x ^ (x >>> 16)) >>> 0) % 10000) / 10000;
-  }
-
-  let vfxFrameId = 0;
-  function _beginFrame() {
-    vfxFrameId += 1;
-  }
-  function nextVfxSlotKey(parentSvg, prefix, explicitId) {
-    if (explicitId) return "__impVfx_" + prefix + "_id_" + String(explicitId);
-    if (parentSvg.__impVfxFrame !== vfxFrameId) {
-      parentSvg.__impVfxFrame = vfxFrameId;
-      parentSvg.__impVfxSeq = Object.create(null);
-    }
-    const seq = (parentSvg.__impVfxSeq[prefix] || 0) + 1;
-    parentSvg.__impVfxSeq[prefix] = seq;
-    return "__impVfx_" + prefix + "_seq_" + seq;
   }
 
   /**
@@ -2575,7 +2896,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     NS: SVG_NS, VIEWPORTS: IMP_VIEWPORTS, LAYOUTS: IMP_LAYOUTS, sfx: sfxRef,
     el, h, getVp, assetUrl, fitText, symbol,
     clamp, lerp, invLerp, ease: easeInOut, easeOut, easeInOut, easeOutBack, spring, pulse, stagger,
-    createStage, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
+    createStage, composeScene, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
     casualGauge, stampSlam, microPunch, liveTicker,
     vfxParticles, vfxRipple, vfxSweep, vfxAtmosphere, vfxParallax, _beginFrame,
     mountBackdrop, placeSlot, placeZone, placeTitle, placeFooter, connectSlots, connectZones,

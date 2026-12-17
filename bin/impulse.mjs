@@ -162,10 +162,10 @@ Build Options:
                                     gemini:gemini-2.5-pro:low, anthropic:claude-opus-4-6,
                                     openai:gpt-4.1, ollama:gemma4:12b
   --director <spec>       Optional separate Director agent (defaults to --agent)
-  --fast                  10x fast mode: Unified Director + declarative 11-format compiler + streaming QA (Sonnet scene specs when --agent is Opus)
-  --author-mode <mode>    Scene authoring engine: code (default) | declarative (compact JSON spec -> deterministic 60fps JS)
-  --scene-agent <spec>    Optional separate agent for Stage 3 scene authoring (defaults to --agent, or sonnet under --fast)
-  --repair-agent <spec>   Optional fast model for Stage 4A surgical Chrome QA repairs (e.g. claude:sonnet:low, ollama:qwen2.5-coder:14b; defaults to --agent)
+  --fast                  Lossless fast mode: Unified Director + bespoke composeScene code + streaming Stage 2||3->4A + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
+  --author-mode <mode>    Scene authoring engine: code (default, 100% bespoke SVG/Canvas art) | declarative (opt-in compact JSON spec -> deterministic template JS)
+  --scene-agent <spec>    Optional separate agent for Stage 3 scene authoring (defaults to --agent; or sonnet when --fast --author-mode declarative)
+  --repair-agent <spec>   Optional fast model for Stage 4A surgical diff-patch repairs (e.g. claude:sonnet:low, ollama:qwen2.5-coder:14b; defaults to sonnet under --fast with Opus)
   --director-mode <mode>  Directing pipeline: writers-room (default) | unified | single-pass
   --vibe <vibe>           Retention & tone vibe: editorial (default) | punchy | doomscroll
   --intake-budget <mode>  Cognitive intake & pacing budget: strict | balanced (default) | off

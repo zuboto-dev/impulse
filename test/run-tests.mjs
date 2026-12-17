@@ -87,6 +87,8 @@ import {
   IMPULSE_VERSION,
   buildImpulseVideo,
   resolveFastSceneAgent,
+  resolveBuildFastDefaults,
+  applySurgicalPatches,
   DECLARATIVE_FORMAT_IDS,
   CANVAS_SIM_PRESETS,
   normalizeSceneSpec,
@@ -2424,6 +2426,180 @@ await test("10x Fast Engine: all 11 declarative formats compile CSP-safe, pass C
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpAudioDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak reuse + surgical diff patches + fast defaults", async () => {
+  // 1. --fast defaults MUST preserve bespoke code authoring (never silently downgrade to declarative box templates!)
+  const fastOpus = resolveBuildFastDefaults({ fast: true, agent: "claude:opus:low" });
+  assert.equal(fastOpus.authorMode, "code", "--fast must default to bespoke code authoring");
+  assert.equal(fastOpus.directorMode, "unified", "--fast must use single-pass unified director");
+  assert.equal(fastOpus.sceneAgentSpec, "claude:opus:low", "--fast must keep Opus for bespoke scene art");
+  assert.equal(fastOpus.repairSpec, "claude:sonnet:low", "--fast must use Sonnet for fast surgical diff repairs");
+
+  const fastSonnetArt = resolveBuildFastDefaults({ fast: true, agent: "claude:opus:low", sceneAgent: "claude:sonnet:low" });
+  assert.equal(fastSonnetArt.authorMode, "code");
+  assert.equal(fastSonnetArt.sceneAgentSpec, "claude:sonnet:low");
+
+  const optInDecl = resolveBuildFastDefaults({ fast: true, agent: "claude:opus:low", authorMode: "declarative" });
+  assert.equal(optInDecl.authorMode, "declarative");
+  assert.equal(optInDecl.sceneAgentSpec, "claude:sonnet:low");
+
+  const standard = resolveBuildFastDefaults({ agent: "claude:opus:low" });
+  assert.equal(standard.authorMode, "code");
+  assert.equal(standard.directorMode, "writers-room");
+  assert.equal(standard.repairSpec, "claude:opus:low");
+
+  // 2. Surgical search/replace diff patching: verbatim unique edits + fail-closed rejection on ambiguous/missing/oversized edits
+  const sampleCode = `function mount_demo_s1(root, api) {
+  const titleY = 18;
+  const labelText = "5,000-8,000 prints";
+  return { update(S) { const b0 = S.beat(0); api.composeScene(root, {}); } };
+}`;
+  const patched = applySurgicalPatches(sampleCode, {
+    patches: [
+      { find: "const titleY = 18;", replace: "const titleY = 26;" },
+      { find: '"5,000-8,000 prints"', replace: '"5,000–8,000 prints"' },
+    ],
+  });
+  assert.equal(patched.appliedCount, 2);
+  assert.ok(patched.code.includes("const titleY = 26;") && patched.code.includes('"5,000–8,000 prints"'));
+  assert.throws(() => applySurgicalPatches(sampleCode, []), /non-empty array/);
+  assert.throws(() => applySurgicalPatches(sampleCode, [{ find: "does not exist", replace: "x" }]), /not found verbatim/);
+  assert.throws(() => applySurgicalPatches("foo bar foo", [{ find: "foo", replace: "baz" }]), /multiple locations/);
+  assert.throws(() => applySurgicalPatches("aaa", [{ find: "aa", replace: "bb" }]), /multiple locations/);
+  assert.throws(() => applySurgicalPatches(sampleCode, [{ find: "const titleY = 18;", replace: "const titleY = 18;" }]), /no-op/);
+  assert.throws(
+    () => applySurgicalPatches(sampleCode, Array.from({ length: 13 }, () => ({ find: "a", replace: "b" }))),
+    /exceeded safety cap/
+  );
+
+  // 3. Zero-leak HUD DOM slot reuse in casualGauge, stampSlam, and liveTicker (eliminates 60fps duplicate-node Chrome QA failures!)
+  const hudReuseOk = new Function(`
+    function makeNode(tag) {
+      return {
+        tagName: tag, namespaceURI: "svg", attrs: {}, style: {}, children: [], parentNode: null,
+        get firstChild() { return this.children[0] || null; },
+        get nextSibling() {
+          if (!this.parentNode) return null;
+          const idx = this.parentNode.children.indexOf(this);
+          return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+        },
+        hasAttribute(k) { return k in this.attrs; },
+        getAttribute(k) { return this.attrs[k] ?? ""; },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        removeAttribute(k) { delete this.attrs[k]; },
+        appendChild(ch) { if (ch.parentNode) ch.parentNode.removeChild(ch); ch.parentNode = this; this.children.push(ch); return ch; },
+        append(...items) { for (const ch of items) this.appendChild(ch); },
+        insertBefore(ch, ref) { if (ch.parentNode) ch.parentNode.removeChild(ch); ch.parentNode = this; const idx = ref ? this.children.indexOf(ref) : -1; if (idx >= 0) this.children.splice(idx, 0, ch); else this.children.push(ch); return ch; },
+        removeChild(ch) { const idx = this.children.indexOf(ch); if (idx >= 0) this.children.splice(idx, 1); ch.parentNode = null; return ch; },
+        querySelector() { return null; },
+      };
+    }
+    const document = { createElementNS: (_ns, tag) => makeNode(tag), createElement: (tag) => makeNode(tag) };
+    ${MOTION_KIT_BROWSER_SOURCE}
+    const api = createImpulseApi("svg");
+    const svg = makeNode("svg");
+    for (let f = 0; f < 30; f++) {
+      makeImpulseTimingState(api, { localT: f * 0.2, dur: 10, clock: f * 0.2, wordMap: {}, beatStarts: [0.2, 3.5, 7.0] });
+      api.casualGauge(svg, { x: 700, y: 18, w: 236, h: 52, label: "SUMMER AUDIT", value01: 0.72, states: ["OK", "WARN", "NO SUMMER"] });
+      api.stampSlam(svg, { text: "ONE TOO MANY!", x: 640, y: 320, u: f < 25 ? 0.9 : 0.0 });
+      api.liveTicker(svg, { x: 24, y: 24, label: "PRINTS", valueText: String(f * 100) });
+    }
+    // At frame 29, stampSlam u=0.0 must detach its node, leaving ONLY 1 gauge + 1 ticker = 2 children (zero leak!)
+    return svg.children.length;
+  `)();
+  assert.equal(hudReuseOk, 2, `Expected exactly 2 HUD children after 30 frames (1 gauge + 1 ticker, 0 leaked duplicates), got ${hudReuseOk}`);
+
+  // 4. Live Headless Chrome 3-Viewport QA of bespoke editorial art built with api.composeScene
+  const bespokeCode = `function mount_compose_test_s1(root, api) {
+  const sc = api.composeScene(root, {
+    fill: "#faf5e8",
+    color: "#1c1917",
+    dark: false,
+    themeId: "illustrated_field_manual",
+    accent: "#0f3d6e",
+    serif: true,
+    kicker: "PLATE 01 · PIGMENT BIOGRAPHY",
+    title: "1 · The Foreign Blue Born in Berlin",
+    gauge: { label: "BLUE DEPTH", states: ["FADED", "RICH", "VIVID"], style: "telemetry", dark: false },
+    verdict: { text: "Berlin, 1706 — synthetic iron blue reached Nagasaki", accent: "#0f3d6e" },
+  });
+  const gWave = api.el("g"), gFlask = api.el("g"), gRoute = api.el("g");
+  const wavePath = api.el("path", { fill: "none", stroke: "#0f3d6e", "stroke-width": 5, "stroke-linecap": "round" });
+  const crestSub = api.el("path", { fill: "rgba(15,61,110,0.14)", stroke: "#0f3d6e", "stroke-width": 2 });
+  const flaskBody = api.el("path", { fill: "rgba(15,61,110,0.22)", stroke: "#1c1917", "stroke-width": 2.4 });
+  const flaskTag = api.el("text", { "text-anchor": "middle", "font-size": 14, "font-weight": 800, fill: "#0f3d6e" }, "Berlin, 1706");
+  const drop = api.el("circle", { r: 7, fill: "#0f3d6e" });
+  const routePath = api.el("path", { fill: "none", stroke: "#b7832f", "stroke-width": 3, "stroke-dasharray": "6 5" });
+  const routeLbl = api.el("text", { "text-anchor": "middle", "font-size": 13, "font-weight": 800, fill: "#1c1917" }, "Prussian Blue");
+  gWave.append(crestSub, wavePath);
+  gFlask.append(flaskBody, flaskTag);
+  gRoute.append(routePath, drop, routeLbl);
+  sc.bodyG.append(gWave, gFlask, gRoute);
+  return {
+    update(S) {
+      const { mob, body, b0, b1, b2 } = sc.update(S, {
+        gauge: { value01: api.lerp(0.25, 0.92, api.easeInOut(S.p)), valueText: "1706" },
+      });
+      sc.stamp({ text: "BY ACCIDENT", x: mob ? body.cx : body.right - 98, y: mob ? body.bottom - 26 : body.y + 34, u: b1, color: "#b23a2a" });
+      const wx = body.x + (mob ? 20 : 28), wy = body.y + body.h * (mob ? 0.24 : 0.56);
+      const ww = mob ? body.w - 40 : body.w * 0.48;
+      const swell = Math.sin(S.clock * 1.9) * 6;
+      const wd = "M " + wx + " " + (wy + 34) + " Q " + (wx + ww * 0.35).toFixed(1) + " " + (wy - 56 + swell).toFixed(1) + ", " + (wx + ww * 0.72).toFixed(1) + " " + (wy - 18 - swell).toFixed(1) + " T " + (wx + ww).toFixed(1) + " " + (wy + 26);
+      wavePath.setAttribute("d", wd);
+      crestSub.setAttribute("d", wd + " L " + (wx + ww).toFixed(1) + " " + (wy + 54) + " L " + wx + " " + (wy + 54) + " Z");
+      api.drawPath(wavePath, b0);
+      const fx = mob ? body.cx : body.x + body.w * 0.74;
+      const fy = mob ? body.y + body.h * 0.56 : body.y + body.h * 0.54;
+      flaskBody.setAttribute("d", "M " + (fx - 12) + " " + (fy - 44) + " L " + (fx - 12) + " " + (fy - 14) + " L " + (fx - 38) + " " + (fy + 32) + " Q " + fx + " " + (fy + 46) + ", " + (fx + 38) + " " + (fy + 32) + " L " + (fx + 12) + " " + (fy - 14) + " L " + (fx + 12) + " " + (fy - 44) + " Z");
+      flaskTag.setAttribute("x", fx); flaskTag.setAttribute("y", fy + 64);
+      const rd = "M " + (wx + ww * 0.7).toFixed(1) + " " + (wy - 8).toFixed(1) + " Q " + ((wx + ww * 0.7 + fx) / 2).toFixed(1) + " " + (Math.min(wy, fy) - 48).toFixed(1) + ", " + fx.toFixed(1) + " " + (fy - 48).toFixed(1);
+      routePath.setAttribute("d", rd);
+      api.drawPath(routePath, b2);
+      api.travel(routePath, drop, (S.clock * 0.45) % 1, { opacity: b1 });
+      routeLbl.setAttribute("x", mob ? body.cx : (wx + ww * 0.45));
+      routeLbl.setAttribute("y", mob ? (body.y + body.h * 0.84) : (body.y + body.h * 0.86));
+      api.focusLayer(gWave, S, 0, { dimOpacity: 0.22, dy: 0 });
+      api.focusLayer(gFlask, S, 1, { dimOpacity: 0.22, dy: 0 });
+      api.focusLayer(gRoute, S, 2, { dimOpacity: 0.22, dy: 0 });
+      api.vfxParticles(sc.fxBackG, { id: "motes", x: body.cx, y: body.cy, w: body.w * 0.8, h: body.h * 0.7, count: 10, color: "#0f3d6e", u: b0, clock: S.clock });
+    }
+  };
+}`;
+  validateImpulseSceneJs(bespokeCode, "mount_compose_test_s1");
+  if (detectChromeBinary()) {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-compose-qa-"));
+    const pool = await createChromeAuditPool({ maxTabs: 1 });
+    try {
+      const qa = await pool.auditScene({
+        fnName: "mount_compose_test_s1",
+        sceneCode: bespokeCode,
+        durationSec: 12.0,
+        chunks: [],
+        wordMap: {},
+        beatStarts: [0.2, 4.0, 8.0],
+        layoutId: "editorial-poster",
+        mustShowExact: ["Berlin, 1706", "Prussian Blue"],
+        intakeBudget: "balanced",
+        isFinalScene: true,
+        endingArchetype: "bookend_mirror",
+        autoUnDim: true,
+        qaDir: tmpDir,
+        tag: "compose_test",
+      });
+      assert.equal(qa.err, null, `composeScene Chrome runtime err: ${qa.err}`);
+      assert.equal(countDomIssues(qa.domDesktop), 0, `composeScene Desktop DOM issues: ${JSON.stringify(qa.domDesktop)}`);
+      assert.equal(countDomIssues(qa.domTablet), 0, `composeScene Tablet DOM issues: ${JSON.stringify(qa.domTablet)}`);
+      assert.equal(countDomIssues(qa.domMobile), 0, `composeScene Mobile DOM issues: ${JSON.stringify(qa.domMobile)}`);
+      assert.equal(qa.missingFacts.length, 0, `composeScene missingFacts: ${JSON.stringify(qa.missingFacts)}`);
+      assert.equal(qa.finalFrameGhosted, false, "composeScene final scene must un-dim cleanly");
+      assert.ok(qa.avgFrameMs < 3.0, `composeScene avgFrameMs too slow (${qa.avgFrameMs}ms)`);
+      console.log(`  [Test 31] Live Chrome QA verified api.composeScene bespoke scene at 0/0/0 D/T/M, 0 missingFacts (${qa.avgFrameMs}ms/frame)`);
+    } finally {
+      await pool.close();
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 });
 

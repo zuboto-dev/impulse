@@ -544,6 +544,20 @@ export {
 } from "./scene-compiler.js";
 export { startLocalAudioDaemon } from "./audio-align.js";
 
+export function resolveFastSceneAgent(agentSpec?: string): string;
+export function resolveBuildFastDefaults(opts?: BuildImpulseOptions): {
+  fastMode: boolean;
+  agentSpec: string;
+  directorSpec: string;
+  authorMode: ImpulseAuthorMode;
+  sceneAgentSpec: string;
+  repairSpec: string;
+  directorMode: ImpulseDirectorMode;
+};
+export function applySurgicalPatches(
+  code: string,
+  patches: Array<{ find: string; replace: string }> | { patches: Array<{ find: string; replace: string }> }
+): { code: string; appliedCount: number; applied: Array<{ idx: number; deltaChars: number }> };
 export function buildImpulseVideo(
   topicSpec: TopicSpec,
   opts?: BuildImpulseOptions
