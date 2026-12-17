@@ -320,8 +320,16 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
     return { text, sec, spec };
   }
 
-  // Claude CLI
-  const cliArgs = ["-p", "--model", model || "opus", "--tools", "", "--no-session-persistence"];
+  // Claude CLI (stateless text-only call: skip user hooks & MCP server boot for fast, deterministic latency)
+  const cliArgs = [
+    "-p",
+    "--model", model || "opus",
+    "--tools", "",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--mcp-config", "{\"mcpServers\":{}}",
+    "--settings", "{\"disableAllHooks\":true}",
+  ];
   if (effort && effort !== "default") cliArgs.push("--effort", effort);
   return new Promise((resolve, reject) => {
     const child = spawn("claude", cliArgs, { stdio: ["pipe", "pipe", "pipe"] });
