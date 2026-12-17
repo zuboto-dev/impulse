@@ -774,8 +774,9 @@ Return ONLY the fixed JSON object.
 CURRENT JSON:
 ${JSON.stringify(bpRaw)}`;
     try {
-      const fixRes = await callImpulseModel(fixPrompt, directorSpec, `unified_fix_${slug}`);
-      if (perf) perf.recordLlmCall({ stage: "stage1a_story", agentSpec: directorSpec, promptChars: fixPrompt.length, responseChars: (fixRes.text || "").length, sec: fixRes.sec });
+      const polishSpec = resolveFastSceneAgent(directorSpec);
+      const fixRes = await callImpulseModel(fixPrompt, polishSpec, `unified_fix_${slug}`);
+      if (perf) perf.recordLlmCall({ stage: "stage1a_story", agentSpec: polishSpec, promptChars: fixPrompt.length, responseChars: (fixRes.text || "").length, sec: fixRes.sec });
       const patched = parseJsonResilient(fixRes.text);
       if (Array.isArray(patched?.scenes) && patched.scenes.length === bpRaw.scenes.length) {
         bpRaw = patched;

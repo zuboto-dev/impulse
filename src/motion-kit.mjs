@@ -1216,9 +1216,9 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     const serifFont = opts.serif ? "Georgia,'Times New Roman',serif" : "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 
     const st = createStage(root, { fill, color, customViewBox: Boolean(opts.customViewBox) });
-    const fxBackG = el("g", { class: "imp-fx-back", "pointer-events": "none" });
+    const fxBackG = el("g", { class: "imp-fx-back", "data-imp-vfx": "1", "pointer-events": "none" });
     const bodyG = el("g", { class: "imp-body" });
-    const fxFrontG = el("g", { class: "imp-fx-front", "pointer-events": "none" });
+    const fxFrontG = el("g", { class: "imp-fx-front", "data-imp-vfx": "1", "pointer-events": "none" });
     const hudG = el("g", { class: "imp-hud" });
     st.svg.append(fxBackG, bodyG, fxFrontG, hudG);
 

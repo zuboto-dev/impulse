@@ -221,11 +221,12 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       }
     }
 
-    // 2. SVG Text vs small foreground SVG shapes (dots, checkmarks, markers, icons — skip atmospheric data-imp-vfx layers)
+    // 2. SVG Text vs small foreground SVG shapes (dots, checkmarks, markers, icons — skip atmospheric/fx/ground layers & <35% background opacity)
     const primarySvg = svgs[0] || null;
     const shapes = primarySvg ? [...primarySvg.querySelectorAll("circle, ellipse, polygon, path, polyline")].map((el) => {
       if (!isVisible(el)) return null;
-      if (el.closest && el.closest('[data-imp-vfx="1"]')) return null;
+      if (el.closest && el.closest('[data-imp-vfx="1"], .imp-fx-back, .imp-fx-front, .imp-backdrop, .imp-bg, .imp-ground')) return null;
+      if (effectiveOpacity(el) < 0.35) return null;
       const b = toBox(el);
       if (!b) return null;
       if (b.w < 4 || b.h < 4 || b.w > 44 || b.h > 44 || b.w * b.h > 2200) return null;
@@ -251,10 +252,11 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       }
     }
 
-    // 3. SVG Text or small stamp crossing a stroked container <rect> border (skip atmospheric data-imp-vfx layers)
+    // 3. SVG Text or small stamp crossing a stroked container <rect> border (skip atmospheric/fx/ground layers & <35% background opacity)
     const strokedRects = primarySvg ? [...primarySvg.querySelectorAll("rect")].map((el) => {
       if (!isVisible(el)) return null;
-      if (el.closest && el.closest('[data-imp-vfx="1"]')) return null;
+      if (el.closest && el.closest('[data-imp-vfx="1"], .imp-fx-back, .imp-fx-front, .imp-backdrop, .imp-bg, .imp-ground')) return null;
+      if (effectiveOpacity(el) < 0.35) return null;
       const cs = getComputedStyle(el);
       const sw = parseFloat(cs.strokeWidth || "0");
       if (!cs.stroke || cs.stroke === "none" || sw <= 0) return null;
