@@ -103,6 +103,15 @@ function resolveColorToken(raw, palette, fallbackKey = "primary") {
   return palette[fallbackKey] || palette.primary;
 }
 
+function ensureLegibleOnLight(hex, fallback) {
+  const m = String(hex || "").trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return lum > 0.68 ? fallback : hex;
+}
+
 export function buildThemePalette(themeSpec, visualIdentity = null) {
   const tl = themeSpec?.toneLock || {};
   const dark = Boolean(tl.dark);
@@ -111,10 +120,16 @@ export function buildThemePalette(themeSpec, visualIdentity = null) {
   const muted = dark ? "#94a3b8" : "#57534e";
   const surface = dark ? "rgba(15,23,42,0.72)" : "rgba(255,255,255,0.82)";
   const hairline = dark ? "rgba(148,163,184,0.28)" : "rgba(28,25,23,0.20)";
-  const primary = safeCssColor(visualIdentity?.accentPrimary || tl.accentPrimary, dark ? "#38bdf8" : "#0f766e");
-  const secondary = safeCssColor(visualIdentity?.accentSecondary || tl.accentSecondary, "#d97706");
-  const alert = safeCssColor(visualIdentity?.alertColor || tl.alertColor, "#e11d48");
-  const win = safeCssColor(tl.winColor, "#10b981");
+  let primary = safeCssColor(visualIdentity?.accentPrimary || tl.accentPrimary, dark ? "#38bdf8" : "#0f766e");
+  let secondary = safeCssColor(visualIdentity?.accentSecondary || tl.accentSecondary, "#d97706");
+  let alert = safeCssColor(visualIdentity?.alertColor || tl.alertColor, "#e11d48");
+  let win = safeCssColor(tl.winColor, "#10b981");
+  if (!dark) {
+    primary = ensureLegibleOnLight(primary, "#b45309");
+    secondary = ensureLegibleOnLight(secondary, "#b45309");
+    alert = ensureLegibleOnLight(alert, "#be123c");
+    win = ensureLegibleOnLight(win, "#047857");
+  }
   const rawStyle = String(tl.gaugeStyle || "telemetry").trim();
   const gaugeStyle = SAFE_GAUGE_STYLES.has(rawStyle) ? rawStyle : "telemetry";
   return { bg, ink, muted, surface, hairline, primary, secondary, alert, win, dark, gaugeStyle };
@@ -388,7 +403,8 @@ export function normalizeSceneSpec(rawSpec, {
       beat: normBeatIdx(l?.beat, Math.min(2, idx)),
     }));
 
-  const flows = (Array.isArray(spec.flows) ? spec.flows : [])
+  const rawFlows = Array.isArray(spec.flows) ? spec.flows : (Array.isArray(spec.sankey?.flows) ? spec.sankey.flows : []);
+  const flows = rawFlows
     .slice(0, 4)
     .map((f, idx) => ({
       label: clampStr(f?.label || `Flow ${idx + 1}`, 22),
@@ -649,6 +665,12 @@ export function normalizeSceneSpec(rawSpec, {
         case "spatial-atlas":
           lbl += normalized.nodes.reduce((a, n) => a + (n.label ? 1 : 0) + (n.metric ? 1 : 0), 0);
           break;
+        case "sankey-flow":
+          lbl += 2 + normalized.sankey.flows.reduce((a, f) => a + 2 + (f.note ? 1 : 0), 0);
+          break;
+        case "hero-chart":
+          lbl += normalized.series.length * 2 + normalized.beats.reduce((a, b) => a + (b.metric ? 1 : 0) + (b.label ? 1 : 0) + (b.detail ? 1 : 0), 0);
+          break;
         case "chambers":
           lbl += normalized.chambers.reduce((a, c) => a + (c.title ? 1 : 0) + (c.metric ? 1 : 0) + (c.detail ? 1 : 0), 0);
           break;
@@ -706,6 +728,12 @@ export function normalizeSceneSpec(rawSpec, {
         case "media-spotlight":
           normalized.photos.forEach((p) => { total += countWordsIn(p.caption) + countWordsIn(p.subcaption) + countWordsIn(p.badge); });
           sumBeats(normalized.beats);
+          break;
+        case "sankey-flow":
+          lbl += 2 + normalized.sankey.flows.reduce((a, f) => a + 2 + (f.note ? 1 : 0), 0);
+          break;
+        case "hero-chart":
+          lbl += normalized.series.length * 2 + normalized.beats.reduce((a, b) => a + (b.metric ? 1 : 0) + (b.label ? 1 : 0) + (b.detail ? 1 : 0), 0);
           break;
         case "chambers":
           normalized.chambers.forEach((c) => { total += countWordsIn(c.title) + countWordsIn(c.metric) + countWordsIn(c.detail); });
@@ -1377,6 +1405,9 @@ export function compileSceneSpecToJs({
           api.travel(shaft, pk, (S.clock * 0.45) % 1, { opacity: b0 });
         }
       } else if (lay === "before-after") {
+        const uIntro = api.easeOut(S.beat(0, 1.35));
+        const pIntro = S.p < 0.28 ? api.easeOut(Math.max(0, Math.min(1, S.p / 0.24))) : 1;
+        const eBeat = Math.min(uIntro, pIntro);
         const gap = mob ? 18 : 26;
         const pw = mob ? bodyW : (bodyW - gap) / 2;
         const ph = mob ? (bodyH - gap) / 2 : bodyH;
@@ -1411,7 +1442,8 @@ export function compileSceneSpecToJs({
             const bh = Math.min(34, (sd.y + ph - curY - 36) / d.bars.length);
             d.bars.forEach((br, bi) => {
               const by = curY + bi * bh;
-              const bw = Math.max(0, (pw - 32) * (br.pct / 100) * api.easeOut(S.beat(sd.beat, 0.95)));
+              const uBar = idx === 0 ? eBeat : api.easeOut(S.beat(sd.beat, 0.95));
+              const bw = Math.max(0, (pw - 32) * (br.pct / 100) * uBar);
               g.appendChild(api.el("rect", { x: sd.x + 16, y: by + 12, width: pw - 32, height: 10, rx: 2, fill: PAL.hairline }));
               if (bw > 0.5) g.appendChild(api.el("rect", { x: sd.x + 16, y: by + 12, width: bw.toFixed(1), height: 10, rx: 2, fill: d.color }));
               const bl = api.el("text", { x: sd.x + 16, y: by + 9, "font-size": 11, "font-weight": 700, fill: PAL.muted }, br.label + (br.val ? " · " + br.val : ""));
@@ -1423,7 +1455,7 @@ export function compileSceneSpecToJs({
             const areaTop = curY + 8;
             const areaH = Math.max(64, sd.y + ph - areaTop - (d.note ? 28 : 16));
             const midY = areaTop + areaH * 0.52;
-            const uSide = api.easeOut(S.beat(sd.beat, 0.95));
+            const uSide = idx === 0 ? eBeat : api.easeOut(S.beat(sd.beat, 0.95));
             const trackW = pw - 40;
             const barW = trackW * (idx === 0 ? 0.72 : 0.94) * uSide;
             // Subtle calibrated measurement ticks above track
@@ -1486,7 +1518,9 @@ export function compileSceneSpecToJs({
           });
         } else {
           const srcW = 148, dstX = bodyX + bodyW - 220, dstW = 220;
+          const uFlow = api.easeOut(Math.max(b0 * 0.45, b1));
           bodyG.appendChild(api.el("rect", { x: bodyX, y: bodyY + 24, width: srcW, height: bodyH - 48, rx: 3, fill: PAL.surface, stroke: PAL.primary, "stroke-width": 1.8 }));
+          bodyG.appendChild(api.el("rect", { x: bodyX, y: bodyY + 24, width: 5, height: bodyH - 48, rx: 1, fill: PAL.primary }));
           const s1 = api.el("text", { x: bodyX + srcW / 2, y: bodyY + bodyH / 2 - 8, "text-anchor": "middle", "font-size": 14, "font-weight": 800, fill: PAL.muted }, SP.sankey.sourceLabel);
           const s2 = api.el("text", { x: bodyX + srcW / 2, y: bodyY + bodyH / 2 + 18, "text-anchor": "middle", "font-size": 20, "font-weight": 900, fill: PAL.primary }, SP.sankey.unitPrefix + SP.sankey.totalValue + SP.sankey.unitSuffix);
           bodyG.append(s1, s2);
@@ -1502,21 +1536,28 @@ export function compileSceneSpecToJs({
             srcCur += bandH;
             const dy = bodyY + idx * (rh + gap) + rh / 2;
             const xm = (bodyX + srcW + dstX) / 2;
-            const p = api.el("path", { d: "M " + (bodyX + srcW) + " " + sy.toFixed(1) + " C " + xm.toFixed(1) + " " + sy.toFixed(1) + ", " + xm.toFixed(1) + " " + dy.toFixed(1) + ", " + dstX + " " + dy.toFixed(1), fill: "none", stroke: f.color, "stroke-width": Math.max(4, bandH * 0.72).toFixed(1), opacity: (0.72 * b1).toFixed(3) });
-            api.drawPath(p, b1);
+            const p = api.el("path", { d: "M " + (bodyX + srcW) + " " + sy.toFixed(1) + " C " + xm.toFixed(1) + " " + sy.toFixed(1) + ", " + xm.toFixed(1) + " " + dy.toFixed(1) + ", " + dstX + " " + dy.toFixed(1), fill: "none", stroke: f.color, "stroke-width": Math.max(4, bandH * 0.72).toFixed(1), opacity: (0.72 * uFlow).toFixed(3) });
+            api.drawPath(p, uFlow);
             bodyG.appendChild(p);
+            bodyG.appendChild(api.el("circle", { cx: (bodyX + srcW).toFixed(1), cy: sy.toFixed(1), r: 3.5, fill: f.color, opacity: uFlow.toFixed(3) }));
+            bodyG.appendChild(api.el("circle", { cx: dstX.toFixed(1), cy: dy.toFixed(1), r: 3.5, fill: f.color, opacity: uFlow.toFixed(3) }));
             const dot = api.el("circle", { r: 4.5, fill: f.color });
             bodyG.appendChild(dot);
-            api.travel(p, dot, (S.clock * 0.36 + idx * 0.23) % 1, { opacity: b1 });
+            api.travel(p, dot, (S.clock * 0.36 + idx * 0.23) % 1, { opacity: uFlow });
             const cg = api.el("g");
             bodyG.appendChild(cg);
-            cg.appendChild(api.el("rect", { x: dstX, y: bodyY + idx * (rh + gap), width: dstW, height: rh, rx: 3, fill: PAL.surface, stroke: f.color, "stroke-width": 1.4 }));
-            const fl = api.el("text", { x: dstX + 12, y: dy - 4, "font-size": 13.5, "font-weight": 800, fill: PAL.ink }, f.label);
+            const cyTop = bodyY + idx * (rh + gap);
+            cg.appendChild(api.el("rect", { x: dstX, y: cyTop, width: dstW, height: rh, rx: 3, fill: PAL.surface, stroke: f.color, "stroke-width": 1.4 }));
+            cg.appendChild(api.el("rect", { x: dstX, y: cyTop, width: 4, height: rh, rx: 1, fill: f.color }));
+            const barW = Math.max(8, (dstW - 24) * (f.val / tot) * uFlow);
+            cg.appendChild(api.el("rect", { x: dstX + 12, y: cyTop + rh - 10, width: dstW - 24, height: 4, rx: 2, fill: PAL.hairline }));
+            cg.appendChild(api.el("rect", { x: dstX + 12, y: cyTop + rh - 10, width: barW.toFixed(1), height: 4, rx: 2, fill: f.color }));
+            const fl = api.el("text", { x: dstX + 14, y: dy - 4, "font-size": 13.5, "font-weight": 800, fill: PAL.ink }, f.label);
             const fv = api.el("text", { x: dstX + dstW - 12, y: dy - 4, "text-anchor": "end", "font-size": 14.5, "font-weight": 900, fill: f.color }, SP.sankey.unitPrefix + f.val + SP.sankey.unitSuffix);
-            const fn = api.el("text", { x: dstX + 12, y: dy + 15, "font-size": 11, fill: PAL.muted }, f.note || "");
+            const fn = api.el("text", { x: dstX + 14, y: dy + 14, "font-size": 11, fill: PAL.muted }, f.note || "");
             cg.append(fl, fv, fn);
-            api.fitText(fl, dstW - 76, 10);
-            api.fitText(fn, dstW - 24, 9.5);
+            api.fitText(fl, dstW - 78, 10);
+            api.fitText(fn, dstW - 26, 9.5);
           });
         }
       } else if (lay === "spatial-atlas") {
@@ -1526,7 +1567,14 @@ export function compileSceneSpecToJs({
         ];
         const sx = (nx) => bodyX + 36 + ((nx - 80) / 840) * (bodyW - 72);
         const sy = (ny) => bodyY + 34 + ((ny - 80) / 340) * (bodyH - 86);
-        bodyG.appendChild(api.el("rect", { x: bodyX, y: bodyY, width: bodyW, height: bodyH, rx: 3, fill: PAL.surface, stroke: PAL.hairline, "stroke-width": 1.1 }));
+        const atlasIntro = S.p < 0.28 ? api.easeOut(Math.max(0, Math.min(1, S.p / 0.22))) : 1;
+        bodyG.appendChild(api.el("rect", { x: bodyX, y: bodyY, width: bodyW, height: bodyH, rx: 3, fill: PAL.surface, stroke: PAL.hairline, "stroke-width": 1.1, opacity: (0.35 + 0.65 * atlasIntro).toFixed(3) }));
+        // Subtle geographic graticule sweep across atlas during opening beat
+        const gratW = Math.max(0, (bodyW - 24) * atlasIntro);
+        for (let gy = 1; gy <= 3; gy++) {
+          const ly = bodyY + (bodyH * gy) / 4;
+          bodyG.appendChild(api.el("line", { x1: bodyX + 12, y1: ly.toFixed(1), x2: (bodyX + 12 + gratW).toFixed(1), y2: ly.toFixed(1), stroke: PAL.hairline, "stroke-width": 0.9, "stroke-dasharray": "4 6", opacity: (0.55 * atlasIntro).toFixed(3) }));
+        }
         // 3-pass relaxation enforcing minimum label separation without rebounding into prior nodes
         const minY = bodyY + 30, maxY = bodyY + bodyH - 54;
         const placed = nodes.map((nd) => ({ nd, x: sx(nd.x), y: Math.min(maxY, Math.max(minY, sy(nd.y))) }));
@@ -1549,7 +1597,7 @@ export function compileSceneSpecToJs({
           if (!a || !b) return;
           const x1 = a.x, y1 = a.y, x2 = b.x, y2 = b.y;
           const cx = (x1 + x2) / 2, cy = Math.min(y1, y2) - 42;
-          const u = S.beat(rt.beat ?? 1, 0.95);
+          const u = idx === 0 ? Math.max(atlasIntro * 0.85, S.beat(rt.beat ?? 0, 0.95)) : S.beat(rt.beat ?? 1, 0.95);
           const p = api.el("path", { d: "M " + x1.toFixed(1) + " " + y1.toFixed(1) + " Q " + cx.toFixed(1) + " " + cy.toFixed(1) + " " + x2.toFixed(1) + " " + y2.toFixed(1), fill: "none", stroke: rt.color, "stroke-width": 2.8, "stroke-linecap": "round" });
           api.drawPath(p, u);
           bodyG.appendChild(p);
