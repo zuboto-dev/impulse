@@ -297,6 +297,7 @@ async function main() {
       voice: argVal("--voice", "cedar"),
       defaultViewport: argVal("--viewport", "auto"),
       shareChromePool: !hasFlag("--no-shared-chrome"),
+      noCache: hasFlag("--no-cache"),
     });
     console.log(JSON.stringify(res.summary, null, 2));
     const failedBuilds = Number(res.failedCount ?? res.summary?.failed ?? 0);

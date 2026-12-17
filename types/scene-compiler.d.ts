@@ -71,6 +71,7 @@ export function normalizeSceneSpec(
     visualIdentity?: VisualIdentitySpec | null;
     availableAssets?: string[];
     vibe?: ImpulseVibeId | string;
+    intakeBudget?: string;
     isFinalScene?: boolean;
   }
 ): DeclarativeSceneSpec;

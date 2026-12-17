@@ -3,11 +3,14 @@
  * Single-Process Batched Parakeet Alignment & Unicode Silence-Clamped Subtitles (Apache-2.0)
  */
 import crypto from "node:crypto";
-import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+const execFileAsync = promisify(execFile);
 
 import {
   VOICE_STYLE_INSTRUCTIONS,
@@ -736,15 +739,17 @@ export async function ttsKokoroBatch(jobs, { model = "", audioDaemonUrl = "", au
       if (res.ok) {
         const body = await res.json();
         if (body && body.ok) {
-          for (const j of preparedJobs) {
-            if (!fsSync.existsSync(j.wavPath)) {
-              throw new Error(`Warm audio daemon missing output: ${j.wavPath}`);
-            }
-            if (!j.isWav) {
-              execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", j.wavPath, "-c:a", "libmp3lame", "-b:a", "128k", j.outPath]);
-              await fs.rm(j.wavPath, { force: true }).catch(() => {});
-            }
-          }
+          await Promise.all(
+            preparedJobs.map(async (j) => {
+              if (!fsSync.existsSync(j.wavPath)) {
+                throw new Error(`Warm audio daemon missing output: ${j.wavPath}`);
+              }
+              if (!j.isWav) {
+                await execFileAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", j.wavPath, "-c:a", "libmp3lame", "-b:a", "128k", j.outPath]);
+                await fs.rm(j.wavPath, { force: true }).catch(() => {});
+              }
+            })
+          );
           return;
         }
       }
@@ -1085,7 +1090,7 @@ export async function startLocalAudioDaemon({
   }
 
   const py = `
-import hmac, json, os, sys, threading, time
+import hmac, json, os, queue, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np, soundfile as sf
 
@@ -1099,7 +1104,8 @@ ALLOWED_ROOTS = [os.path.realpath(r) for r in json.loads(os.environ.get("IMPULSE
 MAX_BODY = 4 * 1024 * 1024
 ALLOWED_AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg")
 
-state = {"tts": {}, "pk": None, "last": time.time(), "lock": threading.Lock(), "shutting_down": False}
+state = {"tts": {}, "pk": None, "last": time.time(), "busy": False, "shutting_down": False}
+mlx_q = queue.Queue()
 
 def is_safe_audio_path(p):
     if not isinstance(p, str) or not p.strip():
@@ -1115,7 +1121,6 @@ def is_safe_audio_path(p):
     return False
 
 def get_tts(model_id):
-    # Restrict model loading to configured default model to prevent arbitrary path/repo loading
     target = DEFAULT_TTS if (not model_id or model_id == DEFAULT_TTS) else DEFAULT_TTS
     if target not in state["tts"]:
         from mlx_audio.tts.utils import load_model
@@ -1127,6 +1132,46 @@ def get_pk():
         import parakeet_mlx
         state["pk"] = parakeet_mlx.from_pretrained("mlx-community/parakeet-tdt-0.6b-v2")
     return state["pk"]
+
+# Single dedicated MLX worker thread so Apple MLX CPU/GPU streams stay bound to ONE thread across all requests
+def mlx_worker_loop():
+    if PRELOAD:
+        state["busy"] = True
+        try:
+            get_tts(DEFAULT_TTS)
+        except Exception as e:
+            sys.stderr.write(f"[audio-daemon] tts preload warn: {e}\\n")
+        try:
+            get_pk()
+        except Exception as e:
+            sys.stderr.write(f"[audio-daemon] parakeet preload warn: {e}\\n")
+        state["busy"] = False
+        state["last"] = time.time()
+    while True:
+        item = mlx_q.get()
+        if item is None:
+            mlx_q.task_done()
+            break
+        fn, ev, box = item
+        state["busy"] = True
+        try:
+            box["res"] = fn()
+        except Exception as e:
+            box["err"] = e
+        finally:
+            state["busy"] = False
+            state["last"] = time.time()
+            ev.set()
+            mlx_q.task_done()
+
+def run_on_mlx(fn):
+    ev = threading.Event()
+    box = {}
+    mlx_q.put((fn, ev, box))
+    ev.wait()
+    if "err" in box:
+        raise box["err"]
+    return box["res"]
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -1178,8 +1223,8 @@ class Handler(BaseHTTPRequestHandler):
                 state["shutting_down"] = True
                 self._send(200, {"ok": True})
                 def _graceful_stop():
-                    with state["lock"]:
-                        pass
+                    mlx_q.put(None)
+                    mlx_q.join()
                     httpd.shutdown()
                 threading.Thread(target=_graceful_stop, daemon=True).start()
                 return
@@ -1190,9 +1235,10 @@ class Handler(BaseHTTPRequestHandler):
                 for job in jobs:
                     if not is_safe_audio_path(job.get("wavPath", "")):
                         return self._send(403, {"ok": False, "error": "disallowed wavPath"})
-                with state["lock"]:
+                model_req = body.get("model") or DEFAULT_TTS
+                def _do_tts():
                     t0 = time.perf_counter()
-                    mdl = get_tts(body.get("model") or DEFAULT_TTS)
+                    mdl = get_tts(model_req)
                     for job in jobs:
                         chunks, sr = [], 24000
                         for res in mdl.generate(text=str(job.get("text", "")), voice=str(job.get("voice", "af_heart")), speed=float(job.get("speed", 1.0))):
@@ -1205,8 +1251,8 @@ class Handler(BaseHTTPRequestHandler):
                                 g = int(sr * 0.025)
                                 audio = audio[max(0, int(active[0]) - g):min(len(audio), int(active[-1]) + g)]
                         sf.write(job["wavPath"], audio, sr)
-                    state["last"] = time.time()
-                    return self._send(200, {"ok": True, "sec": round(time.perf_counter() - t0, 3)})
+                    return {"ok": True, "sec": round(time.perf_counter() - t0, 3)}
+                return self._send(200, run_on_mlx(_do_tts))
             if self.path == "/align-batch":
                 paths = body.get("wavPaths", [])
                 if not isinstance(paths, list) or len(paths) > 64:
@@ -1214,7 +1260,7 @@ class Handler(BaseHTTPRequestHandler):
                 for p in paths:
                     if not is_safe_audio_path(p):
                         return self._send(403, {"ok": False, "error": "disallowed wavPath"})
-                with state["lock"]:
+                def _do_align():
                     t0 = time.perf_counter()
                     pk = get_pk()
                     out = {}
@@ -1232,39 +1278,25 @@ class Handler(BaseHTTPRequestHandler):
                                     cur["e"] = round(float(tok.end), 3)
                         if cur: words.append(cur)
                         out[p] = [w for w in words if w["w"]]
-                    state["last"] = time.time()
-                    return self._send(200, {"ok": True, "sec": round(time.perf_counter() - t0, 3), "results": out})
+                    return {"ok": True, "sec": round(time.perf_counter() - t0, 3), "results": out}
+                return self._send(200, run_on_mlx(_do_align))
             return self._send(404, {"ok": False})
         except Exception as e:
             state["last"] = time.time()
             return self._send(500, {"ok": False, "error": str(e)})
 
 httpd = ThreadingHTTPServer((HOST, PORT), Handler)
-def preload_bg():
-    with state["lock"]:
-        try:
-            get_tts(DEFAULT_TTS)
-        except Exception as e:
-            sys.stderr.write(f"[audio-daemon] tts preload warn: {e}\\n")
-        try:
-            get_pk()
-        except Exception as e:
-            sys.stderr.write(f"[audio-daemon] parakeet preload warn: {e}\\n")
-        state["last"] = time.time()
-
 def watchdog():
     while not state["shutting_down"]:
         time.sleep(10)
-        if IDLE_SEC > 0 and time.time() - state["last"] > IDLE_SEC:
-            if state["lock"].acquire(blocking=False):
-                state["shutting_down"] = True
-                state["lock"].release()
-                httpd.shutdown()
-                break
+        if IDLE_SEC > 0 and not state["busy"] and time.time() - state["last"] > IDLE_SEC:
+            state["shutting_down"] = True
+            mlx_q.put(None)
+            httpd.shutdown()
+            break
 
+threading.Thread(target=mlx_worker_loop, daemon=True).start()
 threading.Thread(target=watchdog, daemon=True).start()
-if PRELOAD:
-    threading.Thread(target=preload_bg, daemon=True).start()
 print(f"__IMP_DAEMON_READY__:{httpd.server_port}", flush=True)
 httpd.serve_forever()
 `;
@@ -1348,29 +1380,26 @@ httpd.serve_forever()
   };
 }
 
-function normalizeAudioFiles(rawAudioPath, wav44k, wav16k, mp3Path, { pauseAfterSec = 0.55 } = {}) {
+async function normalizeAudioFiles(rawAudioPath, wav44k, wav16k, mp3Path, { pauseAfterSec = 0.55 } = {}) {
   const padDur = Math.max(0.16, Math.min(2.5, Number(pauseAfterSec) || 0.55)).toFixed(2);
-  execFileSync("ffmpeg", [
+  await execFileAsync("ffmpeg", [
     "-y", "-loglevel", "error", "-i", rawAudioPath,
     "-af", `highpass=f=75,equalizer=f=2800:t=q:w=1.2:g=1.8,acompressor=threshold=-20dB:ratio=2.4:attack=10:release=120,adelay=160|160,apad=pad_dur=${padDur}`,
     "-ar", "44100", "-ac", "2", wav44k,
   ]);
-  execFileSync("ffmpeg", [
-    "-y", "-loglevel", "error", "-i", wav44k,
-    "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "libmp3lame", "-b:a", "128k", mp3Path,
+  const [, , probeRes] = await Promise.all([
+    execFileAsync("ffmpeg", [
+      "-y", "-loglevel", "error", "-i", wav44k,
+      "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "libmp3lame", "-b:a", "128k", mp3Path,
+    ]),
+    execFileAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", wav44k, "-ar", "16000", "-ac", "1", wav16k]),
+    execFileAsync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", wav44k], { encoding: "utf8" }),
   ]);
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wav44k, "-ar", "16000", "-ac", "1", wav16k]);
-
-  const durationSec = Number(
-    execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", wav44k], {
-      encoding: "utf8",
-    }).trim()
-  );
-
-  const silProc = spawnSync("ffmpeg", ["-i", wav16k, "-af", "silencedetect=noise=-35dB:d=0.22", "-f", "null", "-"], {
+  const durationSec = Number(String(probeRes.stdout || "").trim());
+  const silProc = await execFileAsync("ffmpeg", ["-i", wav16k, "-af", "silencedetect=noise=-35dB:d=0.22", "-f", "null", "-"], {
     encoding: "utf8",
-  });
-  const silences = parseFfmpegSilences(silProc.stderr);
+  }).catch((e) => ({ stderr: e?.stderr || "" }));
+  const silences = parseFfmpegSilences(silProc.stderr || "");
   return { durationSec: Number(durationSec.toFixed(3)), silences };
 }
 
@@ -1657,12 +1686,14 @@ export async function synthesizeAndAlignScenes({
     );
   }
 
-  // Step 1C: Normalize uncached audio files to 44.1k stereo WAV, 16k mono WAV, and 128k MP3
-  const prepared = plans.map((p) => {
-    if (p.cacheHit) return p;
-    const { durationSec, silences } = normalizeAudioFiles(p.rawAudio, p.wav44k, p.wav16k, p.mp3Path, { pauseAfterSec: p.effectivePadSec });
-    return { ...p, durationSec, silences };
-  });
+  // Step 1C: Parallel normalize uncached audio files to 44.1k stereo WAV, 16k mono WAV, and 128k MP3
+  const prepared = await Promise.all(
+    plans.map(async (p) => {
+      if (p.cacheHit) return p;
+      const { durationSec, silences } = await normalizeAudioFiles(p.rawAudio, p.wav44k, p.wav16k, p.mp3Path, { pauseAfterSec: p.effectivePadSec });
+      return { ...p, durationSec, silences };
+    })
+  );
 
   // Step 2: Single batched Parakeet-MLX alignment for all uncached scenes
   const needAlign = prepared.filter((p) => !p.cacheHit);

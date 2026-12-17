@@ -190,7 +190,7 @@ export async function buildImpulseBatch(items, opts = {}) {
         const ov = loaded.overrides;
         const agentPool = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents : null;
         const assignedAgent = ov.agent ?? (agentPool ? agentPool[idx % agentPool.length] : opts.agent);
-        const innerSceneConcurrency = ov.sceneConcurrency ?? opts.sceneConcurrency ?? (concurrency >= 2 ? 1 : 2);
+        const innerSceneConcurrency = ov.sceneConcurrency ?? opts.sceneConcurrency ?? (opts.fast ? (concurrency >= 2 ? 2 : 4) : (concurrency >= 2 ? 1 : 2));
         const buildOpts = stripUndefined({
           outDir: loaded.outDir,
           inputDir: loaded.inputDir,

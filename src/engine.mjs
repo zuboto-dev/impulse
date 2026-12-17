@@ -647,7 +647,7 @@ Return ONLY raw valid JSON (no markdown fences):
   const t0 = performance.now();
   const res = await callImpulseModel(prompt, directorSpec, `unified_dir_${slug}`);
   if (perf) perf.recordLlmCall({ stage: "stage1a_story", agentSpec: directorSpec, promptChars: prompt.length, responseChars: (res.text || "").length, sec: res.sec });
-  let bpRaw = parseJsonLoose(res.text);
+  let bpRaw = parseJsonResilient(res.text);
   if (!Array.isArray(bpRaw?.scenes) || bpRaw.scenes.length < 2) {
     throw new Error("Unified Fast Director returned invalid scenes array");
   }
@@ -666,7 +666,7 @@ ${JSON.stringify(bpRaw)}`;
     try {
       const fixRes = await callImpulseModel(fixPrompt, directorSpec, `unified_fix_${slug}`);
       if (perf) perf.recordLlmCall({ stage: "stage1a_story", agentSpec: directorSpec, promptChars: fixPrompt.length, responseChars: (fixRes.text || "").length, sec: fixRes.sec });
-      const patched = parseJsonLoose(fixRes.text);
+      const patched = parseJsonResilient(fixRes.text);
       if (Array.isArray(patched?.scenes) && patched.scenes.length === bpRaw.scenes.length) {
         bpRaw = patched;
         storyAudit = auditScriptAntiSlop(bpRaw, topicSpec, { vibe, themeId: effThemeId, intakeBudget });
@@ -727,7 +727,7 @@ async function authorDeclarativeScene({
     const res = await callImpulseModel(prompt, sceneAgentSpec, `spec_${slug}_${sc.id}_try${attempt}`);
     if (perf) perf.recordLlmCall({ stage: "stage3_author", agentSpec: sceneAgentSpec, promptChars: prompt.length, responseChars: (res.text || "").length, sec: res.sec });
     try {
-      const rawSpec = parseJsonLoose(res.text);
+      const rawSpec = parseJsonResilient(res.text);
       const spec = normalizeSceneSpec(rawSpec, {
         layout: layoutId,
         sc,
@@ -735,6 +735,7 @@ async function authorDeclarativeScene({
         visualIdentity,
         availableAssets,
         vibe,
+        intakeBudget,
         isFinalScene,
       });
       const code = compileSceneSpecToJs({
@@ -1245,7 +1246,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
         const rep = await callImpulseModel(repPrompt, repairSpec, `rep_${slug}_${sc.id}_r${round}`);
         perf.recordLlmCall({ stage: "stage4a_chrome_qa", agentSpec: repairSpec, promptChars: repPrompt.length, responseChars: (rep.text || "").length, sec: rep.sec });
         if (isDecl) {
-          const patchedRaw = parseJsonLoose(rep.text);
+          const patchedRaw = parseJsonResilient(rep.text);
           const nextSpec = normalizeSceneSpec(patchedRaw, {
             layout: layoutId,
             sc,
@@ -1253,6 +1254,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             visualIdentity: blueprint.visualIdentity,
             availableAssets,
             vibe: blueprint.vibe || vibe,
+            intakeBudget,
             isFinalScene: i === totalScenes - 1,
           });
           const fixed = compileSceneSpecToJs({
@@ -1330,7 +1332,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             let candidate;
             let candidateSpec = sceneSpec;
             if (isDecl) {
-              const patchedRaw = parseJsonLoose(pol.text);
+              const patchedRaw = parseJsonResilient(pol.text);
               candidateSpec = normalizeSceneSpec(patchedRaw, {
                 layout: layoutId,
                 sc,
@@ -1338,6 +1340,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
                 visualIdentity: blueprint.visualIdentity,
                 availableAssets,
                 vibe: blueprint.vibe || vibe,
+                intakeBudget,
                 isFinalScene: i === totalScenes - 1,
               });
               candidate = compileSceneSpecToJs({

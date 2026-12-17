@@ -316,6 +316,7 @@ export function normalizeSceneSpec(rawSpec, {
   visualIdentity = null,
   availableAssets = [],
   vibe = "editorial",
+  intakeBudget = "balanced",
   isFinalScene = false,
 } = {}) {
   const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
@@ -614,6 +615,153 @@ export function normalizeSceneSpec(rawSpec, {
     }
   }
 
+  // Cognitive Intake Word + Label Budget Guard (prevents Round 0 OVERLOAD repairs while preserving every mustShowExact anchor!)
+  const budgetKey = String(intakeBudget || "balanced").toLowerCase();
+  if (budgetKey !== "off") {
+    const wordCap = budgetKey === "strict" ? 18 : 23;
+    const labelCap = budgetKey === "strict" ? 6 : 8;
+    const countWordsIn = (str) => String(str || "").trim().split(/\s+/).filter(Boolean).length;
+    const holdsAnchor = (str) => {
+      if (!str || mustShow.length === 0) return false;
+      const low = String(str).toLowerCase();
+      return mustShow.some((a) => hasAnchorToken(low, a));
+    };
+    const countRenderedLabels = () => {
+      let lbl = (normalized.kicker ? 1 : 0) + (normalized.title ? 1 : 0) + (normalized.subtitle ? 1 : 0);
+      if (normalized.verdict) lbl += (normalized.verdict.left ? 1 : 0) + (normalized.verdict.right ? 1 : 0);
+      if (normalized.stamp && !normalized.gauge) lbl += 1;
+      if (normalized.gauge) lbl += 2;
+      switch (normalized.layout) {
+        case "before-after":
+          for (const sd of [normalized.before, normalized.after]) {
+            lbl += (sd.title ? 1 : 0) + (sd.metric ? 1 : 0) + (sd.note && !sd.photoKey ? 1 : 0) + (sd.bars ? sd.bars.length : 0);
+          }
+          break;
+        case "editorial-poster":
+          lbl += (normalized.heroMetric ? 1 : 0) + normalized.beats.reduce((a, b) => a + (b.metric ? 1 : 0) + (b.label ? 1 : 0) + (b.detail ? 1 : 0), 0);
+          break;
+        case "canvas-sim":
+          lbl += (normalized.sim?.resultEquation ? 1 : 0) + normalized.beats.reduce((a, b) => a + (b.metric ? 1 : 0) + (b.label ? 1 : 0) + (b.detail ? 1 : 0), 0);
+          break;
+        case "depth-cutaway":
+          lbl += (normalized.layers?.length ? normalized.layers : normalized.beats).length * 2;
+          break;
+        case "spatial-atlas":
+          lbl += normalized.nodes.reduce((a, n) => a + (n.label ? 1 : 0) + (n.metric ? 1 : 0), 0);
+          break;
+        case "chambers":
+          lbl += normalized.chambers.reduce((a, c) => a + (c.title ? 1 : 0) + (c.metric ? 1 : 0) + (c.detail ? 1 : 0), 0);
+          break;
+        default:
+          break;
+      }
+      return lbl;
+    };
+    const overBudget = () => countRenderedWords() > wordCap || countRenderedLabels() > labelCap;
+    const countRenderedWords = () => {
+      let total = countWordsIn(normalized.kicker) + countWordsIn(normalized.title) + countWordsIn(normalized.subtitle);
+      if (normalized.verdict) total += countWordsIn(normalized.verdict.left) + countWordsIn(normalized.verdict.right);
+      if (normalized.stamp) total += countWordsIn(normalized.stamp.text);
+      if (normalized.gauge) total += countWordsIn(normalized.gauge.label) + countWordsIn(normalized.gauge.valueText) + 1;
+      const sumBeats = (arr) => (arr || []).forEach((b) => { total += countWordsIn(b.label) + countWordsIn(b.metric) + countWordsIn(b.detail); });
+      switch (normalized.layout) {
+        case "editorial-poster":
+          total += countWordsIn(normalized.heroMetric);
+          sumBeats(normalized.beats);
+          break;
+        case "canvas-sim":
+          total += countWordsIn(normalized.sim?.resultEquation);
+          sumBeats(normalized.beats);
+          break;
+        case "depth-cutaway":
+          (normalized.layers?.length ? normalized.layers : normalized.beats).forEach((l) => {
+            total += countWordsIn(l.label) + countWordsIn(l.metric) + countWordsIn(l.note || l.detail);
+          });
+          break;
+        case "before-after":
+          for (const sd of [normalized.before, normalized.after]) {
+            total += countWordsIn(sd.title) + countWordsIn(sd.metric) + countWordsIn(sd.note);
+            (sd.bars || []).forEach((br) => { total += countWordsIn(br.label) + countWordsIn(br.val); });
+          }
+          break;
+        case "sankey-flow":
+          total += countWordsIn(normalized.sankey.sourceLabel) + 1;
+          normalized.sankey.flows.forEach((f) => { total += countWordsIn(f.label) + countWordsIn(f.note) + 1; });
+          break;
+        case "spatial-atlas":
+          normalized.nodes.forEach((n) => { total += countWordsIn(n.label) + countWordsIn(n.metric); });
+          break;
+        case "clause-redline":
+          total += countWordsIn(normalized.docTitle);
+          normalized.lines.forEach((l) => { total += countWordsIn(l.text) + countWordsIn(l.note) + countWordsIn(l.highlight); });
+          break;
+        case "hero-chart":
+          normalized.series.forEach((sr) => { total += countWordsIn(sr.label) + countWordsIn(sr.display); });
+          sumBeats(normalized.beats);
+          break;
+        case "incident-diff":
+          total += countWordsIn(normalized.diffTitle);
+          normalized.spans.forEach((sp) => { total += countWordsIn(sp.name) + 2; });
+          break;
+        case "media-spotlight":
+          normalized.photos.forEach((p) => { total += countWordsIn(p.caption) + countWordsIn(p.subcaption) + countWordsIn(p.badge); });
+          sumBeats(normalized.beats);
+          break;
+        case "chambers":
+          normalized.chambers.forEach((c) => { total += countWordsIn(c.title) + countWordsIn(c.metric) + countWordsIn(c.detail); });
+          break;
+        default:
+          sumBeats(normalized.beats);
+      }
+      return total;
+    };
+
+    if (overBudget() && normalized.subtitle && !holdsAnchor(normalized.subtitle)) {
+      normalized.subtitle = "";
+    }
+    if (overBudget()) {
+      for (const b of normalized.beats) {
+        if (!overBudget()) break;
+        if (b.detail && !holdsAnchor(b.detail)) b.detail = "";
+      }
+      for (const l of normalized.layers) {
+        if (!overBudget()) break;
+        if (l.note && !holdsAnchor(l.note)) l.note = "";
+      }
+      for (const c of normalized.chambers) {
+        if (!overBudget()) break;
+        if (c.detail && !holdsAnchor(c.detail)) c.detail = "";
+      }
+      for (const f of normalized.sankey.flows) {
+        if (!overBudget()) break;
+        if (f.note && !holdsAnchor(f.note)) f.note = "";
+      }
+      for (const sd of [normalized.before, normalized.after]) {
+        if (!overBudget()) break;
+        if (sd.note && !holdsAnchor(sd.note)) sd.note = "";
+        if (overBudget() && sd.bars.length > 0) {
+          sd.bars = sd.bars.filter((br) => holdsAnchor(br.label) || holdsAnchor(br.val)).slice(0, 1);
+        }
+        for (const br of sd.bars) {
+          if (!overBudget()) break;
+          if (br.val && !holdsAnchor(br.val)) br.val = "";
+        }
+      }
+    }
+    if (overBudget() && normalized.stamp && !holdsAnchor(normalized.stamp.text)) {
+      normalized.stamp = null;
+    }
+    if (overBudget() && normalized.gauge && normalized.layout === "before-after" && !holdsAnchor(normalized.gauge.label) && !holdsAnchor(normalized.gauge.valueText)) {
+      normalized.gauge = null;
+    }
+    if (overBudget() && normalized.verdict && normalized.verdict.left && normalized.verdict.right && !holdsAnchor(normalized.verdict.left) && !holdsAnchor(normalized.verdict.right)) {
+      normalized.verdict = { left: "", right: `${normalized.verdict.left} → ${normalized.verdict.right}`, leftBad: false, rightGood: true };
+    }
+    if (overBudget() && normalized.kicker && !holdsAnchor(normalized.kicker)) {
+      normalized.kicker = "";
+    }
+  }
+
   // Provide clean default heroArt if editorial-poster has neither art nor photos nor cutout
   if (resolvedLayout === "editorial-poster" && normalized.heroArt.length === 0 && normalized.photos.length === 0 && !normalized.cutoutKey) {
     normalized.heroArt = [
@@ -673,8 +821,8 @@ export function buildDeclarativeScenePrompt({
     : `Omit "gauge" unless this scene tracks a clear live metric.`;
 
   const finalLine = isFinal
-    ? `FINAL SCENE (archetype="${endingArchetype}"): Land ONE unforgettable unified closing payoff echoing "${coreThesis || topicSpec.title}". Include a crisp "verdict": { "left": "...", "right": "..." } so the closing hold resolves with 100% clarity and zero ghosting.`
-    : `Keep cognitive density calm (${intakeBudget}): <= 18 visible words per beat, short punchy labels (<= 26 chars).`;
+    ? `FINAL SCENE (archetype="${endingArchetype}"): Land ONE unforgettable unified closing payoff echoing "${coreThesis || topicSpec.title}". Include a crisp "verdict": { "left": "2-3 words", "right": "2-3 words" }. Keep TOTAL visible labels <= 8 and words <= 22! For before-after, ALWAYS supply bespoke "art" (3-5 topic-authentic vector primitives in 0..400x0..240 — e.g. wave/path/symbol/circle/scale!) rather than extra text bars so both panels look visually lush and balanced.`
+    : `Keep cognitive density calm (${intakeBudget}): STRICTLY <= 22 visible words and <= 8 labels TOTAL across kicker + title + all cards/layers/bars! Leave "subtitle": "" unless essential, keep "detail"/"note" to 0-4 words (omit when metric + label already say it).`;
 
   const durLabel = aud && Number.isFinite(Number(aud.durationSec)) ? `${aud.durationSec}s` : "~15s";
   return `Return ONLY a compact JSON SceneSpec for Scene ${i + 1}/${totalScenes} of "${topicSpec.title}".
@@ -1271,14 +1419,25 @@ export function compileSceneSpecToJs({
               api.fitText(bl, pw - 32, 9);
             });
           } else {
-            const waveP = [];
-            for (let k = 0; k <= 36; k++) {
-              const f = k / 36;
-              const wx = sd.x + 20 + f * (pw - 40);
-              const wy = curY + 54 - (idx === 0 ? Math.sin(f * 16 + S.clock * 2) * 20 : Math.exp(-Math.pow((f - 0.65) * 9, 2)) * 52);
-              waveP.push((k === 0 ? "M " : "L ") + wx.toFixed(1) + " " + wy.toFixed(1));
+            // Balanced architectural proportion meter with calibrated ticks (domain-neutral, visually anchored!)
+            const areaTop = curY + 8;
+            const areaH = Math.max(64, sd.y + ph - areaTop - (d.note ? 28 : 16));
+            const midY = areaTop + areaH * 0.52;
+            const uSide = api.easeOut(S.beat(sd.beat, 0.95));
+            const trackW = pw - 40;
+            const barW = trackW * (idx === 0 ? 0.72 : 0.94) * uSide;
+            // Subtle calibrated measurement ticks above track
+            for (let tk = 0; tk <= 4; tk++) {
+              const tx = sd.x + 20 + (trackW * tk) / 4;
+              g.appendChild(api.el("line", { x1: tx.toFixed(1), y1: (midY - 22).toFixed(1), x2: tx.toFixed(1), y2: (midY - 12).toFixed(1), stroke: PAL.hairline, "stroke-width": 1.2 }));
             }
-            g.appendChild(api.el("path", { d: waveP.join(" "), fill: "none", stroke: d.color, "stroke-width": 2.8, "stroke-linecap": "round" }));
+            g.appendChild(api.el("rect", { x: sd.x + 20, y: (midY - 8).toFixed(1), width: trackW.toFixed(1), height: 16, rx: 3, fill: PAL.hairline }));
+            g.appendChild(api.el("rect", { x: sd.x + 20, y: (midY - 8).toFixed(1), width: Math.max(8, barW).toFixed(1), height: 16, rx: 3, fill: d.color, opacity: (idx === 0 ? 0.56 : 0.90).toFixed(2) }));
+            const tipX = sd.x + 20 + Math.max(8, barW);
+            g.appendChild(api.el("circle", { cx: tipX.toFixed(1), cy: midY.toFixed(1), r: (idx === 0 ? 6 : 8), fill: d.color, stroke: PAL.bg, "stroke-width": 2, opacity: uSide.toFixed(3) }));
+            if (idx === 1) {
+              g.appendChild(api.el("circle", { cx: tipX.toFixed(1), cy: midY.toFixed(1), r: (18 + Math.sin(S.clock * 2.6) * 3).toFixed(1), fill: "none", stroke: d.color, "stroke-width": 1.6, opacity: (0.42 * uSide).toFixed(3) }));
+            }
           }
           if (d.note && !d.photoKey) {
             const tNote = api.el("text", { x: sd.x + 16, y: sd.y + ph - 14, "font-size": 12.5, "font-weight": 600, fill: PAL.muted }, d.note);
@@ -1663,8 +1822,8 @@ export function compileSceneSpecToJs({
           });
         } else if (fx.kind === "sweep") {
           api.vfxSweep(fxBackG, {
-            id: "sw_" + vi, x: pad, y: headTop + 22, w: Math.min(320, titleMaxW), h: 24,
-            u: fxU, color: fx.color, mode: fx.mode, opacity: 0.22,
+            id: "sw_" + vi, x: pad, y: headTop + 46, w: Math.min(240, titleMaxW), h: 4,
+            u: fxU, color: fx.color, mode: fx.mode, opacity: 0.42,
           });
         }
       }
