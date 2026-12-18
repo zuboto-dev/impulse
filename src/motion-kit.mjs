@@ -1491,6 +1491,42 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     };
   }
 
+  /**
+   * Local-Coordinate Responsive Art Panel:
+   * Draw a rich bespoke illustration ONCE inside panel.g using fixed local coordinates (0..vbW x 0..vbH),
+   * then place it across Desktop 16:9, Tablet 4:3, and Mobile 9:16 in 1 line via panel.place({ x, y, w, h, u }).
+   * Eliminates 300+ lines of per-element setAttribute viewport reflow while keeping panel.g free for api.focusLayer!
+   */
+  function artPanel(parentG, { vbW = 400, vbH = 300, align = "center" } = {}) {
+    const wrap = el("g", { class: "imp-art-panel" });
+    const content = el("g", { class: "imp-art-content" });
+    wrap.appendChild(content);
+    if (parentG) parentG.appendChild(wrap);
+    const w0 = Math.max(1, Number(vbW) || 400);
+    const h0 = Math.max(1, Number(vbH) || 300);
+
+    function place({ x = 0, y = 0, w = w0, h: ch = h0, u = 1, dy = 12, scaleFrom = 0.96, back = false } = {}) {
+      const scFit = Math.min(Math.max(1, w) / w0, Math.max(1, ch) / h0);
+      const drawnW = w0 * scFit;
+      const drawnH = h0 * scFit;
+      const ox = align === "left" ? x : align === "right" ? (x + w - drawnW) : (x + (w - drawnW) * 0.5);
+      const oy = align === "top" ? y : align === "bottom" ? (y + ch - drawnH) : (y + (ch - drawnH) * 0.5);
+      const c = clamp(u, 0, 1);
+      const e = back ? easeOutBack(c, back === true ? 1.2 : back) : easeOut(c);
+      const sc = scFit * lerp(scaleFrom, 1.0, e);
+      const shiftY = lerp(dy, 0, e);
+      const cx = ox + drawnW * 0.5;
+      const cy = oy + drawnH * 0.5;
+      const tx = cx - (w0 * sc) * 0.5;
+      const ty = cy - (h0 * sc) * 0.5 + shiftY;
+      wrap.setAttribute("transform", "translate(" + tx.toFixed(2) + "," + ty.toFixed(2) + ") scale(" + sc.toFixed(4) + ")");
+      wrap.setAttribute("opacity", clamp(c * 1.4, 0, 1).toFixed(3));
+      return { x: tx, y: ty, w: w0 * sc, h: h0 * sc, scale: sc };
+    }
+
+    return { wrap, g: content, vbW: w0, vbH: h0, place };
+  }
+
   function simCanvas(stageOrParent, { x, y, w, h: ch, bg = "#0f172a", border = "1px solid #1e293b", draw }) {
     const parent = stageOrParent.canvasLayer || stageOrParent;
     let cv = parent.__impCanvas;
@@ -2896,7 +2932,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     NS: SVG_NS, VIEWPORTS: IMP_VIEWPORTS, LAYOUTS: IMP_LAYOUTS, sfx: sfxRef,
     el, h, getVp, assetUrl, fitText, symbol,
     clamp, lerp, invLerp, ease: easeInOut, easeOut, easeInOut, easeOutBack, spring, pulse, stagger,
-    createStage, composeScene, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
+    createStage, composeScene, artPanel, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
     casualGauge, stampSlam, microPunch, liveTicker,
     vfxParticles, vfxRipple, vfxSweep, vfxAtmosphere, vfxParallax, _beginFrame,
     mountBackdrop, placeSlot, placeZone, placeTitle, placeFooter, connectSlots, connectZones,

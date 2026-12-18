@@ -2535,45 +2535,33 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
     gauge: { label: "BLUE DEPTH", states: ["FADED", "RICH", "VIVID"], style: "telemetry", dark: false },
     verdict: { text: "Berlin, 1706 — synthetic iron blue reached Nagasaki", accent: "#0f3d6e" },
   });
-  const gWave = api.el("g"), gFlask = api.el("g"), gRoute = api.el("g");
-  const wavePath = api.el("path", { fill: "none", stroke: "#0f3d6e", "stroke-width": 5, "stroke-linecap": "round" });
-  const crestSub = api.el("path", { fill: "rgba(15,61,110,0.14)", stroke: "#0f3d6e", "stroke-width": 2 });
-  const flaskBody = api.el("path", { fill: "rgba(15,61,110,0.22)", stroke: "#1c1917", "stroke-width": 2.4 });
-  const flaskTag = api.el("text", { "text-anchor": "middle", "font-size": 14, "font-weight": 800, fill: "#0f3d6e" }, "Berlin, 1706");
-  const drop = api.el("circle", { r: 7, fill: "#0f3d6e" });
-  const routePath = api.el("path", { fill: "none", stroke: "#b7832f", "stroke-width": 3, "stroke-dasharray": "6 5" });
-  const routeLbl = api.el("text", { "text-anchor": "middle", "font-size": 13, "font-weight": 800, fill: "#1c1917" }, "Prussian Blue");
-  gWave.append(crestSub, wavePath);
-  gFlask.append(flaskBody, flaskTag);
-  gRoute.append(routePath, drop, routeLbl);
-  sc.bodyG.append(gWave, gFlask, gRoute);
+  const pWave = api.artPanel(sc.bodyG, { vbW: 360, vbH: 220 });
+  const pFlask = api.artPanel(sc.bodyG, { vbW: 240, vbH: 220 });
+  const wavePath = api.el("path", { d: "M 18 148 Q 130 22, 248 76 T 342 138", fill: "none", stroke: "#0f3d6e", "stroke-width": 5, "stroke-linecap": "round" });
+  const crestSub = api.el("path", { d: "M 18 148 Q 130 22, 248 76 T 342 138 L 342 184 L 18 184 Z", fill: "rgba(15,61,110,0.14)", stroke: "#0f3d6e", "stroke-width": 2 });
+  const waveLbl = api.el("text", { x: 180, y: 206, "text-anchor": "middle", "font-size": 14, "font-weight": 800, fill: "#1c1917" }, "Prussian Blue");
+  pWave.g.append(crestSub, wavePath, waveLbl);
+  const flaskBody = api.el("path", { d: "M 108 42 L 108 78 L 76 138 Q 120 156, 164 138 L 132 78 L 132 42 Z", fill: "rgba(15,61,110,0.22)", stroke: "#1c1917", "stroke-width": 2.4 });
+  const flaskTag = api.el("text", { x: 120, y: 184, "text-anchor": "middle", "font-size": 15, "font-weight": 800, fill: "#0f3d6e" }, "Berlin, 1706");
+  const drop = api.el("circle", { cx: 120, cy: 112, r: 7, fill: "#0f3d6e" });
+  pFlask.g.append(flaskBody, drop, flaskTag);
   return {
     update(S) {
       const { mob, body, b0, b1, b2 } = sc.update(S, {
         gauge: { value01: api.lerp(0.25, 0.92, api.easeInOut(S.p)), valueText: "1706" },
       });
       sc.stamp({ text: "BY ACCIDENT", x: mob ? body.cx : body.right - 98, y: mob ? body.bottom - 26 : body.y + 34, u: b1, color: "#b23a2a" });
-      const wx = body.x + (mob ? 20 : 28), wy = body.y + body.h * (mob ? 0.24 : 0.56);
-      const ww = mob ? body.w - 40 : body.w * 0.48;
-      const swell = Math.sin(S.clock * 1.9) * 6;
-      const wd = "M " + wx + " " + (wy + 34) + " Q " + (wx + ww * 0.35).toFixed(1) + " " + (wy - 56 + swell).toFixed(1) + ", " + (wx + ww * 0.72).toFixed(1) + " " + (wy - 18 - swell).toFixed(1) + " T " + (wx + ww).toFixed(1) + " " + (wy + 26);
-      wavePath.setAttribute("d", wd);
-      crestSub.setAttribute("d", wd + " L " + (wx + ww).toFixed(1) + " " + (wy + 54) + " L " + wx + " " + (wy + 54) + " Z");
+      pWave.place(mob
+        ? { x: body.x, y: body.y + 8, w: body.w, h: body.h * 0.44, u: b0 }
+        : { x: body.x, y: body.y + 12, w: body.w * 0.56, h: body.h - 24, u: b0 });
+      pFlask.place(mob
+        ? { x: body.x, y: body.y + body.h * 0.48, w: body.w, h: body.h * 0.42, u: b1 }
+        : { x: body.x + body.w * 0.58, y: body.y + 18, w: body.w * 0.40, h: body.h - 30, u: b1 });
       api.drawPath(wavePath, b0);
-      const fx = mob ? body.cx : body.x + body.w * 0.74;
-      const fy = mob ? body.y + body.h * 0.56 : body.y + body.h * 0.54;
-      flaskBody.setAttribute("d", "M " + (fx - 12) + " " + (fy - 44) + " L " + (fx - 12) + " " + (fy - 14) + " L " + (fx - 38) + " " + (fy + 32) + " Q " + fx + " " + (fy + 46) + ", " + (fx + 38) + " " + (fy + 32) + " L " + (fx + 12) + " " + (fy - 14) + " L " + (fx + 12) + " " + (fy - 44) + " Z");
-      flaskTag.setAttribute("x", fx); flaskTag.setAttribute("y", fy + 64);
-      const rd = "M " + (wx + ww * 0.7).toFixed(1) + " " + (wy - 8).toFixed(1) + " Q " + ((wx + ww * 0.7 + fx) / 2).toFixed(1) + " " + (Math.min(wy, fy) - 48).toFixed(1) + ", " + fx.toFixed(1) + " " + (fy - 48).toFixed(1);
-      routePath.setAttribute("d", rd);
-      api.drawPath(routePath, b2);
-      api.travel(routePath, drop, (S.clock * 0.45) % 1, { opacity: b1 });
-      routeLbl.setAttribute("x", mob ? body.cx : (wx + ww * 0.45));
-      routeLbl.setAttribute("y", mob ? (body.y + body.h * 0.84) : (body.y + body.h * 0.86));
-      api.focusLayer(gWave, S, 0, { dimOpacity: 0.22, dy: 0 });
-      api.focusLayer(gFlask, S, 1, { dimOpacity: 0.22, dy: 0 });
-      api.focusLayer(gRoute, S, 2, { dimOpacity: 0.22, dy: 0 });
-      api.vfxParticles(sc.fxBackG, { id: "motes", x: body.cx, y: body.cy, w: body.w * 0.8, h: body.h * 0.7, count: 10, color: "#0f3d6e", u: b0, clock: S.clock });
+      drop.setAttribute("cy", (112 + Math.sin(S.clock * 2.4) * 5).toFixed(1));
+      api.focusLayer(pWave.g, S, 0, { dimOpacity: 0.22, dy: 0 });
+      api.focusLayer(pFlask.g, S, 1, { dimOpacity: 0.22, dy: 0 });
+      api.vfxParticles(sc.fxBackG, { id: "motes", x: body.cx, y: body.cy, w: body.w * 0.8, h: body.h * 0.7, count: 10, color: "#0f3d6e", u: b2, clock: S.clock });
     }
   };
 }`;
