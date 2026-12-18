@@ -172,6 +172,10 @@ export interface BuildImpulseOptions {
   sceneAgent?: string;
   repairAgent?: string | null;
   fast?: boolean;
+  split?: "auto" | "single" | "series";
+  splitMode?: "auto" | "single" | "series";
+  maxEpisodes?: number;
+  seriesConcurrency?: number;
   authorMode?: ImpulseAuthorMode;
   directorMode?: ImpulseDirectorMode;
   concurrency?: number;
@@ -317,6 +321,10 @@ export interface BatchTopicItem {
   sceneAgent?: string;
   repairAgent?: string | null;
   fast?: boolean;
+  split?: "auto" | "single" | "series";
+  splitMode?: "auto" | "single" | "series";
+  maxEpisodes?: number;
+  seriesConcurrency?: number;
   authorMode?: ImpulseAuthorMode;
   directorMode?: ImpulseDirectorMode;
   sceneConcurrency?: number;
@@ -546,6 +554,15 @@ export {
   compileSceneSpecToJs,
 } from "./scene-compiler.js";
 export { startLocalAudioDaemon } from "./audio-align.js";
+export {
+  SPLIT_MODES,
+  normalizeSplitMode,
+  analyzeStoryScope,
+  buildContextRebuilderPrompt,
+  buildDeterministicSeriesPlan,
+  rebuildContextAndPlanSeries,
+} from "./context-rebuilder.js";
+export { compileSeriesPlayerHtml } from "./player-compiler.js";
 
 export function resolveFastSceneAgent(agentSpec?: string): string;
 export function resolveBuildFastDefaults(opts?: BuildImpulseOptions): {
@@ -566,6 +583,10 @@ export function buildImpulseVideo(
   topicSpec: TopicSpec,
   opts?: BuildImpulseOptions
 ): Promise<ImpulseManifest>;
+export function buildImpulseSeries(
+  topicSpec: TopicSpec,
+  opts?: BuildImpulseOptions & { offline?: boolean }
+): Promise<Record<string, unknown>>;
 export function buildImpulseBatch(
   items: Array<string | BatchTopicItem>,
   opts?: BuildImpulseBatchOptions

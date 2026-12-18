@@ -11,6 +11,7 @@
  */
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -39,10 +40,18 @@ import {
   buildCinematographerPrompt,
 } from "./story-craft.mjs";
 import { critiqueSceneFrames, resolveCriticProviders } from "./film-critic.mjs";
-import { synthesizeAndAlignScenes, stitchMasterNarration, validateTtsProvider } from "./audio-align.mjs";
+import { synthesizeAndAlignScenes, stitchMasterNarration, validateTtsProvider, startLocalAudioDaemon } from "./audio-align.mjs";
 import { callImpulseModel, normalizeAgentSpec, resolveRepairAgentSpec } from "./adapters.mjs";
 import { createChromeAuditPool, countDomIssues } from "./chrome-gate.mjs";
-import { compilePharosEmbedBundle, compileStandalonePlayerHtml } from "./player-compiler.mjs";
+import { compilePharosEmbedBundle, compileStandalonePlayerHtml, compileSeriesPlayerHtml } from "./player-compiler.mjs";
+import {
+  SPLIT_MODES,
+  normalizeSplitMode,
+  analyzeStoryScope,
+  buildContextRebuilderPrompt,
+  buildDeterministicSeriesPlan,
+  rebuildContextAndPlanSeries,
+} from "./context-rebuilder.mjs";
 import { IMPULSE_SYMBOLS, suggestSymbolsForTopic } from "./symbols.mjs";
 import { generateImpulseThumbnails } from "./thumbnails.mjs";
 import { createPerfTracker } from "./perf-telemetry.mjs";
@@ -63,6 +72,15 @@ export {
   compileSceneSpecToJs,
 } from "./scene-compiler.mjs";
 export { startLocalAudioDaemon } from "./audio-align.mjs";
+export {
+  SPLIT_MODES,
+  normalizeSplitMode,
+  analyzeStoryScope,
+  buildContextRebuilderPrompt,
+  buildDeterministicSeriesPlan,
+  rebuildContextAndPlanSeries,
+} from "./context-rebuilder.mjs";
+export { compileSeriesPlayerHtml } from "./player-compiler.mjs";
 export {
   INTAKE_BUDGETS,
   normalizeIntakeBudget,
@@ -632,8 +650,10 @@ export function resolveBuildFastDefaults(opts = {}) {
     opts.repairAgent || (fastMode ? resolveFastSceneAgent(agentSpec) : undefined),
     agentSpec
   );
+  // Two-Pass Writers' Room (Story Architect -> Cinematographer || Audio) delivers far higher spatial craft
+  // for only ~30s over unified single-pass; keep writers-room as default for bespoke code even under --fast!
   const rawDirectorMode = opts.directorMode === undefined || opts.directorMode === null || opts.directorMode === ""
-    ? (fastMode ? "unified" : "writers-room")
+    ? (fastMode && authorMode === "declarative" ? "unified" : "writers-room")
     : String(opts.directorMode).trim().toLowerCase();
   if (!["writers-room", "unified", "single-pass"].includes(rawDirectorMode)) {
     throw new Error(`Unsupported directorMode "${opts.directorMode}". Use "writers-room", "unified", or "single-pass".`);
@@ -985,6 +1005,18 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const onlyScene = opts.onlyScene ? String(opts.onlyScene).toLowerCase() : null;
   const mountId = opts.mountId || "imp";
   const slug = String(topicSpec.id || "video").replace(/[^a-z0-9_]/gi, "_").toLowerCase();
+
+  // Stage 0: Context Rebuilding & Multi-Part Series Auto-Splitter (runs before Director unless forced single / resuming / already inside a series)
+  const splitMode = normalizeSplitMode(opts.split ?? opts.splitMode ?? topicSpec?.splitMode ?? "auto");
+  if (!opts._insideSeries && !onlyScene && !resume && splitMode !== "single") {
+    const scope = analyzeStoryScope(topicSpec, {
+      splitMode,
+      maxEpisodes: opts.maxEpisodes ?? topicSpec?.maxEpisodes ?? 3,
+    });
+    if (scope.shouldSplit) {
+      return buildImpulseSeries(topicSpec, { ...opts, split: splitMode, _preScope: scope });
+    }
+  }
 
   const qaDir = path.join(outDir, "qa");
   const tmpDir = path.join(outDir, ".tmp");
@@ -2061,4 +2093,202 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
   await fs.writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
   console.log(`[Impulse:${slug}] COMPLETE (${manifest.totalWallSec}s${perfSummary.overlapSavedSec > 0 ? ` | overlapSaved=${perfSummary.overlapSavedSec}s` : ""} | est=$${perfSummary.totalEstimatedCostUsd} | apiEquiv=$${perfSummary.apiEquivalentCostUsd}) -> passed=${manifest.verification.passed} | D/T/M=${totalDeskBad}/${totalTabBad}/${totalMobBad} | missingFacts=${totalMissingFacts} | intake=${intakeBudget} (maxW=${maxActiveWords}, over=${cognitiveOverloadScenes}) | critic=${avgCriticScore ?? "off"} | leaks=${totalLeaks}/${totalChecks} | repairs=${totalRepairs}`);
   return manifest;
+}
+
+/**
+ * Build a linked Multi-Part Impulse Series via Stage 0 Context Rebuilding.
+ * Runs episodes concurrently with 1 shared Headless Chrome QA pool and 1 optional warm local audio daemon,
+ * then writes series_manifest.json, series.html, and root player.html for seamless multi-episode playback.
+ */
+export async function buildImpulseSeries(topicSpec, opts = {}) {
+  const outDir = path.resolve(opts.outDir || "./impulse_series_out");
+  await fs.mkdir(outDir, { recursive: true });
+  const tSeries0 = performance.now();
+  const slug = String(topicSpec?.id || "series").replace(/[^a-z0-9_]/gi, "_").toLowerCase();
+  const splitMode = normalizeSplitMode(opts.split ?? opts.splitMode ?? topicSpec?.splitMode ?? "series");
+  const maxEpisodes = Math.max(2, Math.min(4, Number(opts.maxEpisodes ?? topicSpec?.maxEpisodes) || 3));
+  const { agentSpec, directorSpec, storySpec } = resolveBuildFastDefaults(opts);
+  const ttsProvider = opts.ttsFn ? (opts.ttsProvider || "openai") : validateTtsProvider(opts.ttsProvider || "openai");
+
+  console.log(`[Impulse:${slug}] Stage 0 — Context Rebuilder & Series Planner (split=${splitMode}, maxEpisodes=${maxEpisodes})...`);
+  const plan = opts._seriesPlan || await rebuildContextAndPlanSeries(topicSpec, {
+    splitMode,
+    maxEpisodes,
+    agent: agentSpec,
+    directorAgent: directorSpec,
+    storyAgent: storySpec,
+    vibe: opts.vibe || topicSpec?.vibe || "editorial",
+    themeId: opts.theme || topicSpec?.preferredThemeId,
+    offline: Boolean(opts.offline),
+    _preScope: opts._preScope || null,
+  });
+
+  if (plan.mode !== "series" || !Array.isArray(plan.episodes) || plan.episodes.length < 2) {
+    console.log(`[Impulse:${slug}] Stage 0 confirmed single unified film (${plan.rationale})`);
+    return buildImpulseVideo(plan.episodes?.[0] || topicSpec, { ...opts, outDir, split: "single", _insideSeries: true });
+  }
+
+  const seriesPlanPath = path.join(outDir, "series_plan.json");
+  await fs.writeFile(seriesPlanPath, JSON.stringify(plan, null, 2), "utf8");
+  console.log(
+    `[Impulse:${slug}] Stage 0 split into ${plan.episodes.length} episodes (${plan.plannerSec}s) | world="${plan.seriesBible?.themeId}" | ${plan.episodes.map((e, i) => `Ep${i + 1}: "${e.title}" (${e.facts.length} facts)`).join(" · ")}`
+  );
+
+  const seriesConcurrency = Math.max(1, Math.min(plan.episodes.length, Number(opts.seriesConcurrency) || 2));
+  const ownsChromePool = !opts.sharedChromePool && !opts._episodeBuilder;
+  let sharedChromePool = opts.sharedChromePool || null;
+  let ownedAudioDaemon = null;
+  let audioDaemonUrl = opts.audioDaemonUrl || "";
+  let audioDaemonToken = opts.audioDaemonToken || "";
+
+  try {
+    if (ownsChromePool) {
+      sharedChromePool = await createChromeAuditPool();
+    }
+    if (!audioDaemonUrl && ttsProvider === "kokoro" && !opts._episodeBuilder && opts.warmAudio !== false) {
+      try {
+        const daemonRoots = [process.cwd(), outDir, os.tmpdir(), path.join(os.homedir(), ".cache", "impulse")].filter(Boolean);
+        ownedAudioDaemon = await startLocalAudioDaemon({ port: 0, idleSec: 600, preload: true, allowedRoots: daemonRoots });
+        audioDaemonUrl = ownedAudioDaemon.url;
+        audioDaemonToken = ownedAudioDaemon.token || "";
+        console.log(`[Impulse:${slug}] Warm local audio daemon active for parallel episodes (${audioDaemonUrl})`);
+      } catch (dErr) {
+        console.warn(`[Impulse:${slug}] Warm audio daemon unavailable (${dErr.message}); continuing without daemon.`);
+      }
+    }
+
+    const episodeManifests = new Array(plan.episodes.length);
+    let nextEp = 0;
+    let seriesAbort = false;
+    const epBuilder = typeof opts._episodeBuilder === "function" ? opts._episodeBuilder : buildImpulseVideo;
+    const perEpConcurrency = seriesConcurrency >= 2
+      ? Math.max(1, Math.min(4, Math.ceil((Number(opts.concurrency) || 4) / seriesConcurrency)))
+      : (opts.concurrency || 4);
+
+    async function epWorker() {
+      while (!seriesAbort && nextEp < plan.episodes.length) {
+        const idx = nextEp++;
+        const epTopic = plan.episodes[idx];
+        const epDir = path.join(outDir, `ep${idx + 1}`);
+        try {
+          episodeManifests[idx] = await epBuilder(epTopic, {
+            ...opts,
+            outDir: epDir,
+            concurrency: perEpConcurrency,
+            split: "single",
+            _insideSeries: true,
+            sharedChromePool: sharedChromePool || undefined,
+            audioDaemonUrl: audioDaemonUrl || undefined,
+            audioDaemonToken: audioDaemonToken || undefined,
+            mountId: `${opts.mountId || "imp"}_ep${idx + 1}`,
+          });
+        } catch (err) {
+          seriesAbort = true;
+          throw err;
+        }
+      }
+    }
+
+    // Wait for ALL running workers to settle BEFORE finally tears down shared Chrome pool & audio daemon!
+    const workerResults = await Promise.allSettled(Array.from({ length: seriesConcurrency }, () => epWorker()));
+    const failures = workerResults.filter((r) => r.status === "rejected").map((r) => r.reason);
+    if (failures.length > 0) {
+      if (failures.length === 1) throw failures[0];
+      throw new AggregateError(failures, `${failures.length} episode workers failed during series build`);
+    }
+
+    const themeSpec = IMPULSE_THEMES[plan.seriesBible?.themeId] || IMPULSE_THEMES.illustrated_field_manual;
+    const seriesHtml = compileSeriesPlayerHtml({
+      seriesTitle: plan.seriesBible?.seriesTitle || topicSpec.title,
+      rationale: plan.rationale,
+      themeAccent: themeSpec?.toneLock?.accentPrimary || "#0f766e",
+      dark: Boolean(themeSpec?.toneLock?.dark),
+      rebuiltContext: plan.rebuiltContext,
+      seriesBible: plan.seriesBible,
+      episodes: episodeManifests.map((m, idx) => ({
+        episodeNumber: idx + 1,
+        id: m.id,
+        title: m.title,
+        subtitle: plan.episodes[idx]?.seriesContext?.subtitle || `Part ${idx + 1} of ${plan.episodes.length}`,
+        coreQuestion: plan.episodes[idx]?.seriesContext?.coreQuestion || "",
+        prerequisiteFromPrev: plan.episodes[idx]?.seriesContext?.prerequisiteFromPrev || "",
+        bridgeToNext: plan.episodes[idx]?.seriesContext?.bridgeToNext || "",
+        durationSec: m.durationSec || 0,
+        playerSrc: `./ep${idx + 1}/player.html`,
+        posterSrc: m.outputs?.thumbnail16x9Path ? `./ep${idx + 1}/thumbnail_16x9.jpg` : "",
+      })),
+    });
+
+    const seriesHtmlPath = path.join(outDir, "series.html");
+    const rootPlayerPath = path.join(outDir, "player.html");
+    await fs.writeFile(seriesHtmlPath, seriesHtml, "utf8");
+    await fs.writeFile(rootPlayerPath, seriesHtml, "utf8");
+
+    const totalWallSec = Number(((performance.now() - tSeries0) / 1000).toFixed(1));
+    const totalDurationSec = Number(episodeManifests.reduce((s, m) => s + (Number(m?.durationSec) || 0), 0).toFixed(2));
+    const episodesPassed = episodeManifests.filter((m) => m?.verification?.passed === true).length;
+    const episodesFailed = episodeManifests.length - episodesPassed;
+    const desktopIssues = episodeManifests.reduce((s, m) => s + (m?.verification?.desktopIssues || 0), 0);
+    const tabletIssues = episodeManifests.reduce((s, m) => s + (m?.verification?.tabletIssues || 0), 0);
+    const mobileIssues = episodeManifests.reduce((s, m) => s + (m?.verification?.mobileIssues || 0), 0);
+    const missingFacts = episodeManifests.reduce((s, m) => s + (m?.verification?.missingFacts || 0), 0);
+
+    const seriesManifest = {
+      engine: "impulse-video",
+      version: IMPULSE_VERSION,
+      license: "Apache-2.0",
+      mode: "series",
+      id: slug,
+      outDir,
+      title: plan.seriesBible?.seriesTitle || topicSpec.title,
+      rationale: plan.rationale,
+      rebuiltContext: plan.rebuiltContext,
+      seriesBible: plan.seriesBible,
+      plannerSec: plan.plannerSec || 0,
+      episodeCount: episodeManifests.length,
+      durationSec: totalDurationSec,
+      totalWallSec,
+      verification: {
+        episodesPassed,
+        episodesFailed,
+        desktopIssues,
+        tabletIssues,
+        mobileIssues,
+        missingFacts,
+        passed: episodesFailed === 0,
+      },
+      episodes: episodeManifests.map((m, idx) => ({
+        episodeNumber: idx + 1,
+        id: m.id,
+        title: m.title,
+        dir: `ep${idx + 1}`,
+        durationSec: m.durationSec,
+        totalWallSec: m.totalWallSec,
+        coreQuestion: plan.episodes[idx]?.seriesContext?.coreQuestion || "",
+        prerequisiteFromPrev: plan.episodes[idx]?.seriesContext?.prerequisiteFromPrev || "",
+        bridgeToNext: plan.episodes[idx]?.seriesContext?.bridgeToNext || "",
+        verification: m.verification,
+        outputs: m.outputs,
+      })),
+      outputs: {
+        seriesHtml: seriesHtmlPath,
+        playerHtml: rootPlayerPath,
+        seriesManifestPath: path.join(outDir, "series_manifest.json"),
+        seriesPlanPath,
+        episodeDirs: episodeManifests.map((_, idx) => path.join(outDir, `ep${idx + 1}`)),
+      },
+    };
+    await fs.writeFile(seriesManifest.outputs.seriesManifestPath, JSON.stringify(seriesManifest, null, 2), "utf8");
+    console.log(
+      `[Impulse:${slug}] SERIES COMPLETE (${totalWallSec}s | ${episodeManifests.length} eps | ${totalDurationSec}s total runtime) -> passed=${seriesManifest.verification.passed} (${episodesPassed}/${episodeManifests.length}) | D/T/M=${desktopIssues}/${tabletIssues}/${mobileIssues}`
+    );
+    return seriesManifest;
+  } finally {
+    if (ownsChromePool && sharedChromePool) {
+      await sharedChromePool.close().catch(() => {});
+    }
+    if (ownedAudioDaemon && typeof ownedAudioDaemon.stop === "function") {
+      await ownedAudioDaemon.stop().catch(() => {});
+    }
+  }
 }

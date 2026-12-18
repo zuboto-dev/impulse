@@ -172,7 +172,7 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
         const b = toBox(el);
         if (!b) continue;
         const effOp = +effectiveOpacity(el).toFixed(3);
-        const item = { kind: "svg", blockId: 0, text: txt.slice(0, 36), fullText: txt, effOp, ...b };
+        const item = { kind: "svg", el, blockId: 0, text: txt.slice(0, 36), fullText: txt, effOp, ...b };
         boxes.push(item);
         svgBoxes.push(item);
       }
@@ -221,11 +221,13 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       }
     }
 
-    // 2. SVG Text vs small foreground SVG shapes (dots, checkmarks, markers, icons — skip atmospheric/fx/ground layers & <35% background opacity)
+    // 2. SVG Text vs foreground SVG shapes (small icons/markers <=44px + ANY foreground open stroke/curve slashing through text!)
     const primarySvg = svgs[0] || null;
+    const isIgnoredLayer = (el) =>
+      Boolean(el.closest && el.closest('[data-imp-vfx="1"], .imp-fx-back, .imp-fx-front, .imp-backdrop, .imp-bg, .imp-ground'));
+
     const shapes = primarySvg ? [...primarySvg.querySelectorAll("circle, ellipse, polygon, path, polyline")].map((el) => {
-      if (!isVisible(el)) return null;
-      if (el.closest && el.closest('[data-imp-vfx="1"], .imp-fx-back, .imp-fx-front, .imp-backdrop, .imp-bg, .imp-ground')) return null;
+      if (!isVisible(el) || isIgnoredLayer(el)) return null;
       if (effectiveOpacity(el) < 0.35) return null;
       const b = toBox(el);
       if (!b) return null;
@@ -237,9 +239,101 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       return { tag: el.tagName.toLowerCase(), ...b };
     }).filter(Boolean) : [];
 
+    // 2B. Open foreground strokes/curves/lines of ANY size (>44px voyage paths, connectors, dividers) sampled along visible geometry
+    // Restrict opaque occluders to <rect> whose bounding box equals its exact painted area (no curved-shape false occlusions).
+    const opaqueOccluders = primarySvg ? [...primarySvg.querySelectorAll("rect")].map((el) => {
+      if (!isVisible(el) || isIgnoredLayer(el)) return null;
+      if (effectiveOpacity(el) < 0.85) return null;
+      const cs = getComputedStyle(el);
+      if (!cs.fill || cs.fill === "none" || cs.fill === "transparent" || cs.fill === "rgba(0, 0, 0, 0)" || cs.fill.startsWith("url(")) return null;
+      if (parseFloat(cs.fillOpacity || "1") < 0.85) return null;
+      const alphaMatch = cs.fill.match(/rgba\([^)]*,\s*([0-9.]+)\s*\)/);
+      if (alphaMatch && parseFloat(alphaMatch[1]) < 0.85) return null;
+      const b = toBox(el);
+      if (!b || b.w < 20 || b.h < 14) return null;
+      return { el, ...b };
+    }).filter(Boolean) : [];
+
+    function isStrokeOccludedFromText(strokeEl, textItem) {
+      if (!textItem.el || !strokeEl) return false;
+      // Bit 4 = DOCUMENT_POSITION_FOLLOWING: if stroke comes AFTER text, it paints ON TOP of text (never occluded!)
+      if (textItem.el.compareDocumentPosition(strokeEl) & 4) return false;
+      for (const occ of opaqueOccluders) {
+        if (occ.el === strokeEl || occ.el === textItem.el) continue;
+        if (occ.x <= textItem.x + 1 && occ.right >= textItem.right - 1 && occ.y <= textItem.y + 1 && occ.bottom >= textItem.bottom - 1) {
+          const afterStroke = Boolean(strokeEl.compareDocumentPosition(occ.el) & 4);
+          const beforeText = Boolean(occ.el.compareDocumentPosition(textItem.el) & 4);
+          if (afterStroke && beforeText) return true;
+        }
+      }
+      return false;
+    }
+
+    const strokeEls = primarySvg ? [...primarySvg.querySelectorAll("path, line, polyline")].map((el) => {
+      if (!isVisible(el) || isIgnoredLayer(el)) return null;
+      if (el.getAttribute("data-imp-strike") === "1" || (el.classList && el.classList.contains("imp-strike"))) return null;
+      if (effectiveOpacity(el) < 0.35) return null;
+      const cs = getComputedStyle(el);
+      const sw = parseFloat(cs.strokeWidth || "0");
+      if (!cs.stroke || cs.stroke === "none" || sw < 1.1) return null;
+      const tag = el.tagName.toLowerCase();
+      const hasFill = cs.fill && cs.fill !== "none" && cs.fill !== "transparent" && cs.fill !== "rgba(0, 0, 0, 0)";
+      if (tag === "path" && hasFill) return null;
+      const b = toBox(el);
+      if (!b || (b.w < 10 && b.h < 10)) return null;
+      return { el, tag, b, cs };
+    }).filter(Boolean) : [];
+
+    function sampleStrokeHitsText(entry, t) {
+      const { el, tag, b, cs } = entry;
+      if (b.right <= t.x + 2 || b.x >= t.right - 2 || b.bottom <= t.y + 2.5 || b.y >= t.bottom - 2.5) return null;
+      // Exempt intentional horizontal strikethrough <line> spanning a single text label (e.g. clause-redline)
+      if (tag === "line" && b.h <= 3.5 && b.x >= t.x - 6 && b.right <= t.right + 6 && b.w >= t.w * 0.72) return null;
+      const ctm = typeof el.getScreenCTM === "function" ? el.getScreenCTM() : null;
+      if (!ctm) return null;
+      let totalLen = 0;
+      try { totalLen = typeof el.getTotalLength === "function" ? el.getTotalLength() : 0; } catch { totalLen = 0; }
+      if (!(totalLen > 1) || typeof el.getPointAtLength !== "function") return null;
+
+      // Respect drawPath(el, u) reveal progress: do not sample undrawn invisible tail beyond visible dash span
+      let visibleLen = totalLen;
+      const dashRaw = String(cs.strokeDasharray || "").trim();
+      const dashOff = parseFloat(cs.strokeDashoffset || "0");
+      if (dashRaw && dashRaw !== "none" && Number.isFinite(dashOff) && dashOff > 0) {
+        const dashNums = dashRaw.split(/[\s,]+/).map(parseFloat).filter(Number.isFinite);
+        if (dashNums.length >= 1 && dashNums[0] >= totalLen * 0.85) {
+          visibleLen = Math.max(0, totalLen - dashOff);
+        }
+      }
+      if (visibleLen < 2) return null;
+
+      const steps = Math.max(12, Math.min(128, Math.ceil(visibleLen / 6)));
+      let interiorHits = 0;
+      let midBandHits = 0;
+      let hitX = 0, hitY = 0;
+      const midTop = t.y + t.h * 0.22;
+      const midBot = t.bottom - t.h * 0.22;
+      for (let k = 0; k <= steps; k++) {
+        let pt;
+        try { pt = el.getPointAtLength((visibleLen * k) / steps); } catch { continue; }
+        const sx = (pt.x * ctm.a + pt.y * ctm.c + ctm.e - sr.left) * scaleX;
+        const sy = (pt.x * ctm.b + pt.y * ctm.d + ctm.f - sr.top) * scaleY;
+        if (sx > t.x + 2 && sx < t.right - 2 && sy > t.y + 2.5 && sy < t.bottom - 2.5) {
+          interiorHits++;
+          if (sy >= midTop && sy <= midBot) midBandHits++;
+          if (interiorHits === 1) { hitX = sx; hitY = sy; }
+        }
+      }
+      if (interiorHits >= 2 || midBandHits >= 1) {
+        return { hits: interiorHits, x: +hitX.toFixed(1), y: +hitY.toFixed(1) };
+      }
+      return null;
+    }
+
     const textShapeCollisions = [];
     for (const t of svgBoxes) {
       if (OPEN_PAN && (t.right <= 2 || t.x >= W - 2 || t.bottom <= 2 || t.y >= H - 2)) continue;
+      let matched = false;
       for (const s of shapes) {
         const enclosesText = s.x <= t.x + 1.5 && s.right >= t.right - 1.5 && s.y <= t.y + 1.5 && s.bottom >= t.bottom - 1.5;
         if (enclosesText) continue;
@@ -247,23 +341,42 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
         const iy = Math.max(0, Math.min(t.bottom, s.bottom) - Math.max(t.y, s.y));
         if (ix > 1.5 && iy > 3.0) {
           textShapeCollisions.push({ text: t.text, shape: s.tag, ix: +ix.toFixed(1), iy: +iy.toFixed(1), x: s.x, y: s.y });
+          matched = true;
+          break;
+        }
+      }
+      if (matched) continue;
+      for (const se of strokeEls) {
+        if (isStrokeOccludedFromText(se.el, t)) continue;
+        const hit = sampleStrokeHitsText(se, t);
+        if (hit) {
+          textShapeCollisions.push({ kind: "stroke-through-text", text: t.text, shape: se.tag, hits: hit.hits, x: hit.x, y: hit.y });
           break;
         }
       }
     }
 
-    // 3. SVG Text or small stamp crossing a stroked container <rect> border (skip atmospheric/fx/ground layers & <35% background opacity)
-    const strokedRects = primarySvg ? [...primarySvg.querySelectorAll("rect")].map((el) => {
-      if (!isVisible(el)) return null;
-      if (el.closest && el.closest('[data-imp-vfx="1"], .imp-fx-back, .imp-fx-front, .imp-backdrop, .imp-bg, .imp-ground')) return null;
+    // 3. SVG Text or small stamp crossing a stroked container <rect>, <polygon>, or closed badge <path> border
+    const strokedRects = primarySvg ? [...primarySvg.querySelectorAll("rect, polygon, path")].map((el) => {
+      if (!isVisible(el) || isIgnoredLayer(el)) return null;
       if (effectiveOpacity(el) < 0.35) return null;
+      const tag = el.tagName.toLowerCase();
+      if (tag === "path") {
+        const dAttr = String(el.getAttribute("d") || "").trim();
+        if (!/[zZ]\s*$/.test(dAttr)) return null;
+      }
       const cs = getComputedStyle(el);
       const sw = parseFloat(cs.strokeWidth || "0");
       if (!cs.stroke || cs.stroke === "none" || sw <= 0) return null;
       const b = toBox(el);
       if (!b) return null;
-      if (b.w < 12 || b.h < 12 || (b.w > W - 40 && b.h > H - 40)) return null;
-      return b;
+      if (tag === "rect") {
+        if (b.w < 12 || b.h < 12 || (b.w > W - 40 && b.h > H - 40)) return null;
+      } else {
+        // Closed polygon/path tags, flags, pills, badges (exclude tiny icons & giant art illustrations)
+        if (b.w < 24 || b.h < 14 || b.w > 420 || b.h > 140) return null;
+      }
+      return { tag, ...b };
     }).filter(Boolean) : [];
 
     const borderCrossings = [];
@@ -273,15 +386,18 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
         const ix = Math.max(0, Math.min(t.right, r.right) - Math.max(t.x, r.x));
         const iy = Math.max(0, Math.min(t.bottom, r.bottom) - Math.max(t.y, r.y));
         if (ix < 3 || iy < 3) continue;
+        if (r.tag !== "rect" && (ix < 6 || iy < Math.max(5, t.h * 0.45) || r.h < t.h * 0.85)) continue;
         const maxOut = Math.max(0, r.x - t.x, t.right - r.right, r.y - t.y, t.bottom - r.bottom);
-        if (maxOut >= 2.5 && ix >= 4 && iy >= 4) {
-          borderCrossings.push({ kind: "text-rect-border", text: t.text, pokePx: +maxOut.toFixed(1), rectW: r.w, rectH: r.h });
+        const minPoke = r.tag === "rect" ? 2.5 : 3.0;
+        if (maxOut >= minPoke && ix >= 4 && iy >= 4) {
+          borderCrossings.push({ kind: r.tag === "rect" ? "text-rect-border" : "text-badge-border", text: t.text, tag: r.tag, pokePx: +maxOut.toFixed(1), rectW: r.w, rectH: r.h });
           break;
         }
       }
     }
-    const largePanels = strokedRects.filter((r) => r.w >= 180 && r.h >= 100);
-    const smallStamps = strokedRects.filter((r) => r.w < 180 && r.h >= 18 && r.h <= 46);
+    const rectOnlyContainers = strokedRects.filter((r) => r.tag === "rect");
+    const largePanels = rectOnlyContainers.filter((r) => r.w >= 180 && r.h >= 100);
+    const smallStamps = rectOnlyContainers.filter((r) => r.w < 180 && r.h >= 18 && r.h <= 46);
     for (const st of smallStamps) {
       for (const p of largePanels) {
         const ix = Math.max(0, Math.min(st.right, p.right) - Math.max(st.x, p.x));
@@ -297,10 +413,36 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
 
     const subZoneHits = activeBoxes.filter((t) => t.bottom > FENCE).map((t) => ({ text: t.text, bottom: t.bottom, fence: FENCE }));
     const outOfBounds = OPEN_PAN
-      ? activeBoxes.filter((t) => t.y < 4 || t.bottom > H - 4)
-          .map((t) => ({ text: t.text, x: t.x, y: t.y, right: t.right, bottom: t.bottom }))
-      : boxes.filter((t) => t.x < 4 || t.right > W - 4 || t.y < 4 || t.bottom > H - 4)
+      ? activeBoxes
+          .filter((t) => (t.effOp ?? 1) >= 0.45 && (t.x < 4 || t.right > W - 4 || t.y < 4 || t.bottom > H - 4))
+          .map((t) => ({ kind: "pan-text-clip", text: t.text, x: t.x, y: t.y, right: t.right, bottom: t.bottom }))
+      : boxes
+          .filter((t) => t.x < 4 || t.right > W - 4 || t.y < 4 || t.bottom > H - 4)
           .map((t) => ({ text: t.text, x: t.x, y: t.y, right: t.right, bottom: t.bottom }));
+
+    // 4B. Open-pan / custom-viewBox camera void check (catches panning into blank space outside world bounds!)
+    if (OPEN_PAN && primarySvg) {
+      const vbStr = String(primarySvg.getAttribute("viewBox") || "").trim();
+      const vb = vbStr.split(/[\s,]+/).map(Number);
+      if (vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 10 && vb[3] > 10) {
+        const [vx, vy, vw, vh] = vb;
+        if (vx < -4 || vy < -4) {
+          outOfBounds.push({ kind: "camera-world-void", text: "viewBox panned past origin", x: +vx.toFixed(1), y: +vy.toFixed(1), right: +(vx + vw).toFixed(1), bottom: +(vy + vh).toFixed(1) });
+        }
+        const artEls = [...primarySvg.querySelectorAll("path, rect, circle, ellipse, polygon, polyline")].filter((el) => isVisible(el) && !isIgnoredLayer(el));
+        let maxArtBot = -Infinity;
+        let minArtTop = Infinity;
+        for (const el of artEls) {
+          const b = toBox(el);
+          if (!b || b.w < 12 || b.h < 12) continue;
+          if (b.bottom > maxArtBot) maxArtBot = b.bottom;
+          if (b.y < minArtTop) minArtTop = b.y;
+        }
+        if (Number.isFinite(maxArtBot) && maxArtBot > 40 && maxArtBot < H * 0.91 && minArtTop < H * 0.25 && vh > 600) {
+          outOfBounds.push({ kind: "camera-bottom-void", text: "world bottom cropped early (blank void below)", x: 0, y: +maxArtBot.toFixed(1), right: W, bottom: H });
+        }
+      }
+    }
 
     return {
       viewport: "${vp.id}",

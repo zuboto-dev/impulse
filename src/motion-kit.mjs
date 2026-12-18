@@ -1495,15 +1495,35 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
    * Local-Coordinate Responsive Art Panel:
    * Draw a rich bespoke illustration ONCE inside panel.g using fixed local coordinates (0..vbW x 0..vbH),
    * then place it across Desktop 16:9, Tablet 4:3, and Mobile 9:16 in 1 line via panel.place({ x, y, w, h, u }).
-   * Eliminates 300+ lines of per-element setAttribute viewport reflow while keeping panel.g free for api.focusLayer!
+   * Use panel.toStage(lx, ly) to project any local anchor (spout, port, arrow tip) into exact stage coords
+   * across all 3 viewports so cross-panel connectors NEVER misalign! Pass clip: true to prevent bleed.
    */
-  function artPanel(parentG, { vbW = 400, vbH = 300, align = "center" } = {}) {
+  let nextArtClipId = 1;
+  function artPanel(parentG, { vbW = 400, vbH = 300, align = "center", clip = false, clipPrefix = "imp_ap_" } = {}) {
     const wrap = el("g", { class: "imp-art-panel" });
     const content = el("g", { class: "imp-art-content" });
     wrap.appendChild(content);
     if (parentG) parentG.appendChild(wrap);
     const w0 = Math.max(1, Number(vbW) || 400);
     const h0 = Math.max(1, Number(vbH) || 300);
+
+    if (clip && parentG) {
+      const rootSvg = parentG.ownerSVGElement || (parentG.tagName && parentG.tagName.toLowerCase() === "svg" ? parentG : null);
+      if (rootSvg) {
+        let defs = rootSvg.querySelector("defs");
+        if (!defs) {
+          defs = el("defs");
+          rootSvg.insertBefore(defs, rootSvg.firstChild);
+        }
+        const cid = String(clipPrefix || "imp_ap_") + "clip_" + (nextArtClipId++);
+        const cp = el("clipPath", { id: cid });
+        cp.appendChild(el("rect", { x: 0, y: 0, width: w0, height: h0 }));
+        defs.appendChild(cp);
+        wrap.setAttribute("clip-path", "url(#" + cid + ")");
+      }
+    }
+
+    let lastBox = { x: 0, y: 0, w: w0, h: h0, scale: 1 };
 
     function place({ x = 0, y = 0, w = w0, h: ch = h0, u = 1, dy = 12, scaleFrom = 0.96, back = false } = {}) {
       const scFit = Math.min(Math.max(1, w) / w0, Math.max(1, ch) / h0);
@@ -1521,10 +1541,18 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
       const ty = cy - (h0 * sc) * 0.5 + shiftY;
       wrap.setAttribute("transform", "translate(" + tx.toFixed(2) + "," + ty.toFixed(2) + ") scale(" + sc.toFixed(4) + ")");
       wrap.setAttribute("opacity", clamp(c * 1.4, 0, 1).toFixed(3));
-      return { x: tx, y: ty, w: w0 * sc, h: h0 * sc, scale: sc };
+      lastBox = { x: tx, y: ty, w: w0 * sc, h: h0 * sc, scale: sc };
+      return lastBox;
     }
 
-    return { wrap, g: content, vbW: w0, vbH: h0, place };
+    function toStage(lx = 0, ly = 0) {
+      return {
+        x: Number((lastBox.x + (Number(lx) || 0) * lastBox.scale).toFixed(2)),
+        y: Number((lastBox.y + (Number(ly) || 0) * lastBox.scale).toFixed(2)),
+      };
+    }
+
+    return { wrap, g: content, vbW: w0, vbH: h0, place, toStage, box: () => lastBox };
   }
 
   function simCanvas(stageOrParent, { x, y, w, h: ch, bg = "#0f172a", border = "1px solid #1e293b", draw }) {
@@ -2326,20 +2354,23 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     const worldH = spec.worldH || 540;
     const cx = clamp(spec.cx ?? worldW / 2, 0, worldW);
     const cy = clamp(spec.cy ?? worldH / 2, 0, worldH);
-    const desktopZoom = clamp(spec.zoom ?? 1.0, 0.95, 2.2);
+    const desktopZoom = clamp(spec.zoom ?? 1.0, 1.0, 2.2);
     let vw, vh, vx, vy;
     if (vp.id === "mobile") {
       const mZoom = clamp(spec.mobileZoom ?? 1.0, 0.85, 2.0);
-      vw = (worldW * 0.375) / mZoom;
-      vh = vw * (vp.h / vp.w);
-      vx = clamp(cx - vw / 2, -24, Math.max(-24, worldW - vw + 24));
-      vy = clamp(cy - vh * 0.44, -64, Math.max(-64, worldH - vh + 120));
+      const maxVw = Math.min(worldW, worldH * (vp.w / vp.h));
+      vw = Math.min(maxVw, (worldW * 0.375) / mZoom);
+      vh = Math.min(worldH, vw * (vp.h / vp.w));
+      vw = vh * (vp.w / vp.h);
+      vx = clamp(cx - vw / 2, 0, Math.max(0, worldW - vw));
+      vy = clamp(cy - vh * 0.46, 0, Math.max(0, worldH - vh));
     } else if (vp.id === "tablet") {
       const tZoom = clamp(spec.tabletZoom ?? Math.max(1.0, desktopZoom * 0.96), 0.95, 2.0);
-      vh = worldH / tZoom;
-      vw = vh * (vp.w / vp.h);
-      vx = clamp(cx - vw / 2, -12, Math.max(-12, worldW - vw + 12));
-      vy = clamp(cy - vh / 2, -12, Math.max(-12, worldH - vh + 12));
+      vh = Math.min(worldH, worldH / tZoom);
+      vw = Math.min(worldW, vh * (vp.w / vp.h));
+      vh = vw * (vp.h / vp.w);
+      vx = clamp(cx - vw / 2, 0, Math.max(0, worldW - vw));
+      vy = clamp(cy - vh / 2, 0, Math.max(0, worldH - vh));
     } else {
       vw = worldW / desktopZoom;
       vh = worldH / desktopZoom;

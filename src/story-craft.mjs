@@ -583,6 +583,12 @@ export function auditScriptAntiSlop(
     if (sceneWordCounts[i] < 14) issues.push(`Scene ${i + 1} is too thin (${sceneWordCounts[i]} words): add concrete detail.`);
     if (sceneWordCounts[i] > 76) issues.push(`Scene ${i + 1} is overloaded (${sceneWordCounts[i]} words): tighten or split details cleanly across scenes.`);
   }
+  const minFinalWords = scenes.length >= 4 ? 24 : 15;
+  if (scenes.length >= 3 && sceneWordCounts[scenes.length - 1] < minFinalWords) {
+    issues.push(
+      `Final scene is rushed (${sceneWordCounts[scenes.length - 1]} words): give the closing scene >= ${minFinalWords} words across 2-3 unhurried beats (evidence -> realization -> closing payoff) so the story never cuts off abruptly.`
+    );
+  }
 
   if (cap) {
     const sceneMustShowIssueLimit = budgetKey === "strict" ? cap.maxMustShowPerScene : cap.maxMustShowPerScene + 1;
@@ -851,10 +857,19 @@ EDITORIAL DOCUMENTARY GAUGE POLICY:
   const pacingBullets = cap
     ? `     * Opening Hook scene: crisp & clear (2-3 beats, ~30-40 words) — hooks curiosity and frames the single stakes contrast!
      * Middle Mechanism scene(s): lucid & focused (2-3 beats, ~38-48 words) — explains the ONE core mechanism cleanly with exact numbers and visual cause-and-effect!
-     * Closing Proof / Verdict scene: decisive, quotable payoff (2-3 beats, ~28-38 words) — close Scene 1's open loop explicitly and finish on ONE punchy, self-contained takeaway sentence (<= 14 words) that lands like a period, NEVER trailing off ambiguously!`
+     * Closing Proof / Verdict scene: earned, unhurried payoff (2-3 beats, ~30-42 words, NEVER cut off in 1 rushed line!) — synthesize the real-world consequence first, close Scene 1's open loop explicitly, and finish on ONE punchy, self-contained takeaway sentence (8-16 words) that lands like a period, NEVER trailing off ambiguously!`
     : `     * Opening Hook scene: crisp & punchy (2-3 beats, ~20-30 words) — hooks curiosity and states the exact stakes!
      * Middle Mechanism / Deep-Dive scene(s): RICH, substantive, detailed (3-4 beats, ~40-58 words) — explains HOW and WHY with exact numbers, named components, real trade-offs, and intermediate causal steps!
-     * Closing Proof / Verdict scene: decisive, concrete payoff (2-3 beats, ~22-36 words) — lands the measured delta and takeaway!`;
+     * Closing Proof / Verdict scene: decisive, concrete payoff (2-3 beats, ~24-38 words) — lands the measured delta and takeaway!`;
+
+  const sc = topicSpec.seriesContext || null;
+  const seriesBlock = sc
+    ? `\nSERIES CONTINUITY & CONTEXT REBUILDING (EPISODE ${sc.episodeNumber} OF ${sc.episodeCount} — "${sc.seriesTitle}"):
+- VIEWER PREREQUISITE (ALREADY KNOWN — DO NOT RE-EXPLAIN FROM SCRATCH!): ${sc.prerequisiteFromPrev}
+- THIS EPISODE'S SOLE QUESTION: ${sc.coreQuestion}
+- SHARED RECURRING VISUAL MOTIF: ${sc.seriesMotif || "Carry the series visual motif visibly across every scene."}
+- ENDING COMPLETENESS RULE: Deliver a 100% satisfying, unhurried resolution to THIS episode's own question (NEVER leave the viewer feeling cut off abruptly!).${sc.bridgeToNext ? ` In the final beat, after landing this episode's complete takeaway, leave ONE natural forward spark toward Episode ${sc.episodeNumber + 1}: ${sc.bridgeToNext}` : " This is the FINAL episode of the series — close both this episode AND the overarching series arc cleanly!"}\n`
+    : "";
 
   return `You are an Award-Winning Short-Form Story Architect (Pass 1A of Impulse's Writers' Room · Vibe = "${vSpec.id}" — ${vSpec.name}).
 Your ONLY job right now is **extraordinary storytelling, effortless 60-second comprehension, narrative tension, style-tone congruence, human pacing, and concrete factual craft** — do NOT mention layouts, SVGs, aspect ratios, or UI mechanics in narration!
@@ -862,7 +877,7 @@ Your ONLY job right now is **extraordinary storytelling, effortless 60-second co
 TOPIC: ${topicSpec.title}
 DOMAIN: ${topicSpec.domain || "Technical & Analytical Brief"}
 SOURCE: ${topicSpec.sourceLabel || topicSpec.title}
-${topicSpec.learnerContext ? `AUDIENCE & GOAL: ${topicSpec.learnerContext}\n` : ""}${availableAssets.length ? `REAL CAPTURED MEDIA ASSETS AVAILABLE TO SHOW: ${availableAssets.join(", ")}\n` : ""}
+${topicSpec.learnerContext ? `AUDIENCE & GOAL: ${topicSpec.learnerContext}\n` : ""}${availableAssets.length ? `REAL CAPTURED MEDIA ASSETS AVAILABLE TO SHOW: ${availableAssets.join(", ")}\n` : ""}${seriesBlock}
 ${factHeader}
 ${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
 
@@ -1012,7 +1027,7 @@ CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
 3. MATCH-CUT CONTINUITY & DECISIVE FINAL-SCENE VISUAL CLOSURE ("${resolvedEnding.id}" — ${resolvedEnding.name}):
    - CORE THESIS LOCK: "${storyPlan.coreThesis || topicSpec.title}" — keep EVERY scene visually unified around this ONE thesis!
    - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!
-   - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS & ZERO VISUAL TOPIC DRIFT!): Visually close Scene 1's exact opening subject & "${storyPlan.closingPayoff || "closing payoff"}" — ${resolvedEnding.autoUnDim ? "on the final scene's closing beat, UNIFY all key visual zones back to 100% balanced clarity (never leave earlier panels stranded at 20% opacity!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "on the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "on the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}
+   - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS, ZERO 2-BOX FALLBACKS & ZERO VISUAL TOPIC DRIFT!): Visually close Scene 1's exact opening subject & "${storyPlan.closingPayoff || "closing payoff"}" — ${resolvedEnding.autoUnDim ? "on the final scene's closing beat, dissolve any split comparison boxes into ONE unified, full-bleed composed closing illustration at 100% clarity (never leave earlier panels stranded at 20% opacity or trapped inside two stiff boxes!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "on the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "on the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}
 
 Return STRICT JSON ONLY (no markdown fences):
 {

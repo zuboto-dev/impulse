@@ -23,7 +23,7 @@ function esc(s) {
 }
 
 function safeJson(obj) {
-  return JSON.stringify(obj).replace(/<\/script/gi, "<\\/script");
+  return JSON.stringify(obj).replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--");
 }
 
 function playerIconSvg(kind, cls = "imp-pl-ic") {
@@ -1022,6 +1022,24 @@ html.dark .${mountId}-wrap {
     }
     clock.pause();
     syncPlayUi(false);
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "impulse:ended", mountId: "${mountId}" }, "*");
+      }
+    } catch {}
+  });
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window.parent) return;
+    const d = ev && ev.data;
+    if (!d || typeof d !== "object") return;
+    if (d.type === "impulse:play" && !clock.isPlaying()) {
+      if (clock.currentTime() >= Math.max(0.2, DATA.durationSec - 0.15)) replayFromStart();
+      else togglePlay();
+    } else if (d.type === "impulse:pause" && clock.isPlaying()) {
+      clock.pause();
+      syncPlayUi(false);
+      syncBgm(false);
+    }
   });
   scrubEl.oninput = () => { dismissCover(); clock.seek(Number(scrubEl.value)); };
 
@@ -1262,6 +1280,241 @@ export function compileStandalonePlayerHtml(opts) {
       ${bundle.markup}
     </main>
     <script>${bundle.script}</script>
+  </body>
+</html>`;
+}
+
+/**
+ * Compile a zero-dependency, 100% CSP-safe Multi-Episode Series Playlist Player (series.html).
+ * Connects linked Impulse episodes (./ep1/player.html, ./ep2/player.html, ...) with episode tabs,
+ * calm outside-stage Up-Next auto-advance, keyboard shortcuts (N/P), and rebuilt prerequisite context.
+ */
+export function compileSeriesPlayerHtml({
+  seriesTitle = "Impulse Series",
+  rationale = "",
+  themeAccent = "#0f766e",
+  dark = false,
+  rebuiltContext = null,
+  seriesBible = null,
+  episodes = [],
+} = {}) {
+  const safeEps = (Array.isArray(episodes) ? episodes : []).map((ep, idx) => ({
+    index: idx,
+    episodeNumber: ep.episodeNumber || idx + 1,
+    id: String(ep.id || `ep${idx + 1}`),
+    title: String(ep.title || `Episode ${idx + 1}`),
+    subtitle: String(ep.subtitle || `Part ${idx + 1}`),
+    coreQuestion: String(ep.coreQuestion || ""),
+    prerequisiteFromPrev: String(ep.prerequisiteFromPrev || ""),
+    bridgeToNext: String(ep.bridgeToNext || ""),
+    durationSec: Number(ep.durationSec) || 0,
+    playerSrc: String(ep.playerSrc || `./ep${idx + 1}/player.html`),
+    posterSrc: String(ep.posterSrc || ""),
+  }));
+  const totalSec = safeEps.reduce((sum, e) => sum + (e.durationSec || 0), 0);
+  const fmtSec = (s) => {
+    const n = Math.max(0, Math.round(Number(s) || 0));
+    const m = Math.floor(n / 60);
+    const r = n % 60;
+    return `${m}:${r < 10 ? "0" : ""}${r}`;
+  };
+  const dataJson = safeJson({
+    seriesTitle,
+    episodes: safeEps,
+    totalSec,
+  });
+
+  return `<!doctype html>
+<html lang="en"${dark ? ' class="dark"' : ""}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${esc(seriesTitle)} — Impulse Series</title>
+    <style>
+      :root {
+        --bg: #ffffff; --ink: #111111; --mute: #555555; --rule: #e5e5e5;
+        --rule-strong: #cccccc; --tint: #fafafa; --accent: ${esc(themeAccent || "#0f766e")};
+      }
+      html.dark {
+        --bg: #0d1117; --ink: #ededed; --mute: #a3a3a3; --rule: #212b3a;
+        --rule-strong: #334155; --tint: #131924; --accent: #2dd4bf;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 14px 16px 28px; background: var(--tint); color: var(--ink);
+        font-family: "Helvetica Neue", Helvetica, Inter, system-ui, -apple-system, sans-serif;
+      }
+      .wrap { width: 100%; max-width: 1120px; margin: 0 auto; }
+      .head {
+        display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+        gap: 8px 16px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); margin-bottom: 12px;
+      }
+      .head h1 { margin: 0; font-size: 1.2rem; font-weight: 650; letter-spacing: -0.015em; }
+      .meta { display: flex; align-items: center; gap: 12px; font-size: 12.5px; color: var(--mute); }
+      .meta label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+      .rail {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 8px; margin-bottom: 12px;
+      }
+      .ep-btn {
+        appearance: none; text-align: left; cursor: pointer; background: var(--bg); color: var(--ink);
+        border: 1px solid var(--rule-strong); border-radius: 3px; padding: 9px 11px;
+        transition: border-color 140ms ease, background 140ms ease;
+      }
+      .ep-btn:hover { border-color: var(--accent); }
+      .ep-btn.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+      .ep-top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--mute); margin-bottom: 3px; }
+      .ep-title { font-size: 13px; font-weight: 600; line-height: 1.3; }
+      .stage-box {
+        background: var(--bg); border: 1px solid var(--rule); border-radius: 3px; overflow: hidden;
+      }
+      .stage-frame {
+        display: block; width: 100%; height: min(76vh, 720px); min-height: 460px; border: 0; background: var(--tint);
+      }
+      .upnext {
+        display: none; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 9px 12px; border-top: 1px solid var(--rule); background: var(--bg); font-size: 13px;
+      }
+      .upnext.show { display: flex; }
+      .upnext-acts { display: flex; gap: 8px; }
+      .btn-sm {
+        appearance: none; cursor: pointer; border-radius: 3px; padding: 5px 10px; font-size: 12px; font-weight: 600;
+        border: 1px solid var(--rule-strong); background: var(--bg); color: var(--ink);
+      }
+      .btn-sm.pri { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+      .ctx-card {
+        margin-top: 12px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--rule);
+        border-radius: 3px; font-size: 12.5px; color: var(--mute); line-height: 1.45;
+      }
+      .ctx-card strong { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="head">
+        <h1>${esc(seriesTitle)}</h1>
+        <div class="meta">
+          <span>${safeEps.length} Episodes · ${fmtSec(totalSec)} total</span>
+          <label><input type="checkbox" id="impAutoNext" checked /> Auto-play next</label>
+        </div>
+      </header>
+      <nav class="rail" id="impEpRail" aria-label="Series episodes"></nav>
+      <section class="stage-box">
+        <iframe id="impEpFrame" class="stage-frame" title="${esc(seriesTitle)}" src="${esc(safeEps[0]?.playerSrc || "")}" allow="autoplay; fullscreen"></iframe>
+        <div class="upnext" id="impUpNext" role="status" aria-live="polite">
+          <span id="impUpNextMsg">Up next</span>
+          <div class="upnext-acts">
+            <button type="button" class="btn-sm" id="impCancelNext">Stay here</button>
+            <button type="button" class="btn-sm pri" id="impPlayNextNow">Play next now</button>
+          </div>
+        </div>
+      </section>
+      <section class="ctx-card" id="impCtxCard">
+        <div><strong>Active episode focus:</strong> <span id="impCtxQuestion">${esc(safeEps[0]?.coreQuestion || "")}</span></div>
+        <div id="impCtxPrereqRow" style="margin-top:4px;"><strong>Builds on:</strong> <span id="impCtxPrereq">${esc(safeEps[0]?.prerequisiteFromPrev || "")}</span></div>
+        ${rationale ? `<div style="margin-top:4px;"><strong>Why split:</strong> ${esc(rationale)}</div>` : ""}
+        ${seriesBible?.recurringMotif ? `<div style="margin-top:4px;"><strong>Shared motif:</strong> ${esc(seriesBible.recurringMotif)}</div>` : ""}
+      </section>
+    </main>
+    <script>
+(function(){
+  const SERIES = ${dataJson};
+  const rail = document.getElementById("impEpRail");
+  const frame = document.getElementById("impEpFrame");
+  const autoNextEl = document.getElementById("impAutoNext");
+  const upNextEl = document.getElementById("impUpNext");
+  const upNextMsg = document.getElementById("impUpNextMsg");
+  const cancelBtn = document.getElementById("impCancelNext");
+  const playNowBtn = document.getElementById("impPlayNextNow");
+  const qEl = document.getElementById("impCtxQuestion");
+  const pEl = document.getElementById("impCtxPrereq");
+  let activeIdx = 0;
+  let nextTimer = null;
+  let autoPlayOnLoad = false;
+
+  function fmt(s) {
+    const n = Math.max(0, Math.round(Number(s) || 0));
+    const m = Math.floor(n / 60), r = n % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  function clearNext() {
+    if (nextTimer) { clearInterval(nextTimer); nextTimer = null; }
+    upNextEl.classList.remove("show");
+  }
+
+  function selectEpisode(idx, autoPlay) {
+    if (idx < 0 || idx >= SERIES.episodes.length) return;
+    clearNext();
+    activeIdx = idx;
+    autoPlayOnLoad = Boolean(autoPlay);
+    const ep = SERIES.episodes[idx];
+    frame.src = ep.playerSrc;
+    if (qEl) qEl.textContent = ep.coreQuestion || ep.title;
+    if (pEl) pEl.textContent = ep.prerequisiteFromPrev || "Standalone opening chapter.";
+    rail.querySelectorAll(".ep-btn").forEach((b, i) => {
+      const act = i === idx;
+      b.classList.toggle("active", act);
+      b.setAttribute("aria-current", act ? "true" : "false");
+    });
+  }
+
+  frame.addEventListener("load", () => {
+    if (!autoPlayOnLoad) return;
+    autoPlayOnLoad = false;
+    try { frame.contentWindow.postMessage({ type: "impulse:play" }, "*"); } catch {}
+  });
+
+  SERIES.episodes.forEach((ep, idx) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ep-btn" + (idx === 0 ? " active" : "");
+    b.setAttribute("aria-current", idx === 0 ? "true" : "false");
+    const top = document.createElement("div");
+    top.className = "ep-top";
+    const num = document.createElement("span");
+    num.textContent = "EP " + (ep.episodeNumber < 10 ? "0" + ep.episodeNumber : ep.episodeNumber);
+    const dur = document.createElement("span");
+    dur.textContent = fmt(ep.durationSec);
+    top.append(num, dur);
+    const ttl = document.createElement("div");
+    ttl.className = "ep-title";
+    ttl.textContent = ep.title;
+    b.append(top, ttl);
+    b.onclick = () => selectEpisode(idx, false);
+    rail.appendChild(b);
+  });
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== frame.contentWindow) return;
+    const d = ev && ev.data;
+    if (!d || d.type !== "impulse:ended") return;
+    if (!autoNextEl.checked || activeIdx + 1 >= SERIES.episodes.length) return;
+    const nextEp = SERIES.episodes[activeIdx + 1];
+    let left = 3;
+    clearNext();
+    upNextMsg.textContent = "Up next in " + left + "s · Ep " + nextEp.episodeNumber + ": " + nextEp.title;
+    upNextEl.classList.add("show");
+    nextTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        selectEpisode(activeIdx + 1, true);
+      } else {
+        upNextMsg.textContent = "Up next in " + left + "s · Ep " + nextEp.episodeNumber + ": " + nextEp.title;
+      }
+    }, 1000);
+  });
+
+  cancelBtn.onclick = clearNext;
+  playNowBtn.onclick = () => selectEpisode(activeIdx + 1, true);
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) return;
+    if (ev.key === "n" || ev.key === "N") selectEpisode(activeIdx + 1, false);
+    else if (ev.key === "p" || ev.key === "P") selectEpisode(activeIdx - 1, false);
+  });
+})();
+    </script>
   </body>
 </html>`;
 }

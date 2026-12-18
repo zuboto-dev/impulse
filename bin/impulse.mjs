@@ -18,7 +18,10 @@ import { IMPULSE_THEMES, PRECISION_THEME_IDS, CASUAL_THEME_IDS, normalizeThemeId
 import { SYMBOL_DOMAINS, listSymbolsByDomain } from "../src/symbols.mjs";
 import {
   buildImpulseVideo,
+  buildImpulseSeries,
   buildImpulseBatch,
+  normalizeSplitMode,
+  SPLIT_MODES,
   exportImpulseVideo,
   exportImpulsePptx,
   exportImpulsePdf,
@@ -110,6 +113,7 @@ Usage:
   impulse symbols [bio|finance|property|craft|music|general]
   impulse build --input <topic.json> --out <dir> [options]
   impulse build --from <report.md|html|pdf> --out <dir> [options]
+  impulse series --input <topic.json> --out <dir> [options] (force multi-part Context-Rebuilt series)
   impulse render --input <topic.json> --out <dir> [options]  (alias of build)
   impulse ingest --from <report.md|html|pdf> [--out topic.json] [--assets-dir <dir>] [options]
   impulse export --dir <buildDir> --format <slides|mp4|webm|gif|pptx|pdf|all> [--out <path>] [options]
@@ -163,7 +167,10 @@ Build Options:
                                     openai:gpt-4.1, ollama:gemma4:12b
   --director <spec>       Optional separate Director agent (Cinematographer & default Story Architect; defaults to --agent)
   --story-agent <spec>    Optional dedicated agent for Stage 1A Story Architect (defaults to --director)
-  --fast                  Lossless fast mode: Unified Director + bespoke composeScene code + streaming Stage 2||3->4A + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
+  --fast                  Lossless fast mode: Two-Pass Writers' Room + bespoke composeScene/artPanel code + parallel Stage 1B||2 + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
+  --split <mode>          Stage 0 Context Rebuilding & story split: auto (default, splits dense multi-arc topics into 2-4 linked episodes) | single (force 1 video) | series (force multi-part series)
+  --max-episodes <n>      Maximum episodes when splitting via Stage 0 Context Rebuilder (2..4, default: 3)
+  --series-concurrency <n> Parallel episodes rendered simultaneously in series mode (default: 2)
   --author-mode <mode>    Scene authoring engine: code (default, 100% bespoke SVG/Canvas art) | declarative (opt-in compact JSON spec -> deterministic template JS)
   --scene-agent <spec>    Optional separate agent for Stage 3 scene authoring (defaults to --agent; or sonnet when --fast --author-mode declarative)
   --repair-agent <spec>   Optional fast model for Stage 4A surgical diff-patch repairs (e.g. claude:sonnet:low, ollama:qwen2.5-coder:14b; defaults to sonnet under --fast with Opus)
@@ -509,7 +516,7 @@ async function main() {
     throw new Error(`Unsupported export format "${format}". Use: slides | mp4 | webm | gif | pptx | pdf | all`);
   }
 
-  if (cmd === "build" || cmd === "render") {
+  if (cmd === "build" || cmd === "render" || cmd === "series") {
     const inputPath = argVal("--input");
     const fromPath = argVal("--from");
     const outDir = argVal("--out");
@@ -539,9 +546,16 @@ async function main() {
       topicSpec = JSON.parse(await fs.readFile(absInput, "utf8"));
       inputDir = path.dirname(absInput);
     }
-    const manifest = await buildImpulseVideo(topicSpec, {
+    const splitOpt = cmd === "series"
+      ? "series"
+      : (argVal("--split") ? normalizeSplitMode(argVal("--split")) : "auto");
+    const buildRunner = cmd === "series" ? buildImpulseSeries : buildImpulseVideo;
+    const manifest = await buildRunner(topicSpec, {
       outDir,
       inputDir,
+      split: splitOpt,
+      maxEpisodes: argVal("--max-episodes") ? Number(argVal("--max-episodes")) : undefined,
+      seriesConcurrency: argVal("--series-concurrency") ? Number(argVal("--series-concurrency")) : undefined,
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
       storyAgent: argVal("--story-agent") ? normalizeAgentSpec(argVal("--story-agent")) : undefined,

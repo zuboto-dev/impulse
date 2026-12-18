@@ -86,9 +86,15 @@ import { extractThumbnailHook, generateImpulseThumbnails } from "../src/thumbnai
 import {
   IMPULSE_VERSION,
   buildImpulseVideo,
+  buildImpulseSeries,
   resolveFastSceneAgent,
   resolveBuildFastDefaults,
   applySurgicalPatches,
+  normalizeSplitMode,
+  analyzeStoryScope,
+  buildContextRebuilderPrompt,
+  rebuildContextAndPlanSeries,
+  compileSeriesPlayerHtml,
   DECLARATIVE_FORMAT_IDS,
   CANVAS_SIM_PRESETS,
   normalizeSceneSpec,
@@ -2433,10 +2439,10 @@ await test("10x Fast Engine: all 11 declarative formats compile CSP-safe, pass C
 });
 
 await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak reuse + surgical diff patches + fast defaults", async () => {
-  // 1. --fast defaults MUST preserve bespoke code authoring (never silently downgrade to declarative box templates!)
+  // 1. --fast defaults MUST preserve bespoke code authoring AND Two-Pass Writers' Room quality!
   const fastOpus = resolveBuildFastDefaults({ fast: true, agent: "claude:opus:low" });
   assert.equal(fastOpus.authorMode, "code", "--fast must default to bespoke code authoring");
-  assert.equal(fastOpus.directorMode, "unified", "--fast must use single-pass unified director");
+  assert.equal(fastOpus.directorMode, "writers-room", "--fast bespoke code must keep Two-Pass Writers' Room default");
   assert.equal(fastOpus.sceneAgentSpec, "claude:opus:low", "--fast must keep Opus for bespoke scene art");
   assert.equal(fastOpus.repairSpec, "claude:sonnet:low", "--fast must use Sonnet for fast surgical diff repairs");
 
@@ -2446,6 +2452,7 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
 
   const optInDecl = resolveBuildFastDefaults({ fast: true, agent: "claude:opus:low", authorMode: "declarative" });
   assert.equal(optInDecl.authorMode, "declarative");
+  assert.equal(optInDecl.directorMode, "unified", "opt-in declarative --fast may use unified director");
   assert.equal(optInDecl.sceneAgentSpec, "claude:sonnet:low");
 
   const standard = resolveBuildFastDefaults({ agent: "claude:opus:low" });
@@ -2535,8 +2542,10 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
     gauge: { label: "BLUE DEPTH", states: ["FADED", "RICH", "VIVID"], style: "telemetry", dark: false },
     verdict: { text: "Berlin, 1706 — synthetic iron blue reached Nagasaki", accent: "#0f3d6e" },
   });
-  const pWave = api.artPanel(sc.bodyG, { vbW: 360, vbH: 220 });
-  const pFlask = api.artPanel(sc.bodyG, { vbW: 240, vbH: 220 });
+  const pWave = api.artPanel(sc.bodyG, { vbW: 360, vbH: 220, clip: true });
+  const pFlask = api.artPanel(sc.bodyG, { vbW: 240, vbH: 220, clip: true });
+  const linkArc = api.el("path", { fill: "none", stroke: "#0f3d6e", "stroke-width": 2.2, "stroke-dasharray": "5 4" });
+  sc.bodyG.appendChild(linkArc);
   const wavePath = api.el("path", { d: "M 18 148 Q 130 22, 248 76 T 342 138", fill: "none", stroke: "#0f3d6e", "stroke-width": 5, "stroke-linecap": "round" });
   const crestSub = api.el("path", { d: "M 18 148 Q 130 22, 248 76 T 342 138 L 342 184 L 18 184 Z", fill: "rgba(15,61,110,0.14)", stroke: "#0f3d6e", "stroke-width": 2 });
   const waveLbl = api.el("text", { x: 180, y: 206, "text-anchor": "middle", "font-size": 14, "font-weight": 800, fill: "#1c1917" }, "Prussian Blue");
@@ -2557,6 +2566,10 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
       pFlask.place(mob
         ? { x: body.x, y: body.y + body.h * 0.48, w: body.w, h: body.h * 0.42, u: b1 }
         : { x: body.x + body.w * 0.58, y: body.y + 18, w: body.w * 0.40, h: body.h - 30, u: b1 });
+      const ptA = pWave.toStage(mob ? 180 : 340, mob ? 175 : 110);
+      const ptB = pFlask.toStage(mob ? 120 : 88, mob ? 42 : 110);
+      linkArc.setAttribute("d", "M " + ptA.x + " " + ptA.y + " Q " + ((ptA.x + ptB.x) / 2).toFixed(1) + " " + (Math.min(ptA.y, ptB.y) - 18).toFixed(1) + " " + ptB.x + " " + ptB.y);
+      api.drawPath(linkArc, b1);
       api.drawPath(wavePath, b0);
       drop.setAttribute("cy", (112 + Math.sin(S.clock * 2.4) * 5).toFixed(1));
       api.focusLayer(pWave.g, S, 0, { dimOpacity: 0.22, dy: 0 });
@@ -2593,11 +2606,165 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
       assert.equal(qa.missingFacts.length, 0, `composeScene missingFacts: ${JSON.stringify(qa.missingFacts)}`);
       assert.equal(qa.finalFrameGhosted, false, "composeScene final scene must un-dim cleanly");
       assert.ok(qa.avgFrameMs < 3.0, `composeScene avgFrameMs too slow (${qa.avgFrameMs}ms)`);
-      console.log(`  [Test 31] Live Chrome QA verified api.composeScene bespoke scene at 0/0/0 D/T/M, 0 missingFacts (${qa.avgFrameMs}ms/frame)`);
+      console.log(`  [Test 31] Live Chrome QA verified api.composeScene + artPanel.toStage() bespoke scene at 0/0/0 D/T/M, 0 missingFacts (${qa.avgFrameMs}ms/frame)`);
     } finally {
       await pool.close();
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+});
+
+await test("Hardened Chrome QA catches >44px stroke-through-text, polygon badge overflow, open-pan mobile clip & rushed final scenes", async () => {
+  // 1. Rushed final scene guard (<24 words on 3+ scene script)
+  const rushedScript = {
+    coreThesis: "Synthetic Prussian Blue made Hokusai's cheap woodblock print famous worldwide.",
+    scenes: [
+      { id: "s1", narration: "You know this wave, but it isn't a painting. In 1831, seventy-year-old Hokusai stamped five thousand cheap copies for two bowls of noodles. How did a bargain print conquer the world?", mustShowExact: ["1831", "5,000 prints"] },
+      { id: "s2", narration: "Traditional indigo faded fast, while Prussian Blue invented accidentally in Berlin in 1706 sailed through Nagasaki on Dutch ships and stayed electric forever.", mustShowExact: ["1706", "Prussian Blue"] },
+      { id: "s3", narration: "Then the print reached Paris. It changed Western art forever.", mustShowExact: ["Paris"] },
+    ],
+  };
+  const rushedAudit = auditScriptAntiSlop(rushedScript, { facts: ["1831", "1706"] }, { vibe: "editorial", intakeBudget: "balanced" });
+  assert.ok(rushedAudit.issues.some((x) => /Final scene is rushed/i.test(x)), `Expected rushed final scene issue, got: ${JSON.stringify(rushedAudit.issues)}`);
+
+  // 2. cameraFollow mobile viewBox clamp keeps vh <= worldH (zero empty bottom void!)
+  const camCheck = new Function(`
+    const svg = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
+    ${MOTION_KIT_BROWSER_SOURCE}
+    const api = createImpulseApi("svg");
+    const box = api.cameraFollow(svg, { cx: 800, cy: 650, zoom: 1.0, mobileZoom: 1.0, worldW: 1600, worldH: 900, viewport: "mobile" });
+    return box;
+  `)();
+  assert.ok(camCheck.vh <= 900.01 && camCheck.vx >= 0 && camCheck.vy >= 0 && camCheck.vy + camCheck.vh <= 900.01, `Mobile cameraFollow overflowed world bounds: ${JSON.stringify(camCheck)}`);
+
+  // 3. Real Headless Chrome verification of the 3 newly closed QA blind spots
+  if (detectChromeBinary()) {
+    const defectiveCode = `function mount_qa_blindspot_s1(root, api) {
+  const sc = api.composeScene(root, { fill: "#faf5e8", color: "#1c1917", dark: false, title: "QA Blind Spot Probe", kicker: "TEST" });
+  // Defect A: 220px open stroke curve slashing directly across text
+  const banner = api.el("rect", { x: 260, y: 310, width: 420, height: 54, rx: 3, fill: "#1c1917" });
+  const bannerTxt = api.el("text", { x: 470, y: 343, "text-anchor": "middle", "font-size": 16, "font-weight": 700, fill: "#ffffff" }, "Berlin blue went east, returned west");
+  const slashCurve = api.el("path", { d: "M 270 340 Q 380 326 490 342", fill: "none", stroke: "#3b82f6", "stroke-width": 3.5 });
+  // Defect B: Text poking past a stroked <polygon> flag border
+  const flagPoly = api.el("polygon", { points: "120,160 180,160 180,186 120,186 112,173", fill: "#faf5e8", stroke: "#1f3f8f", "stroke-width": 1.8 });
+  const flagTxt = api.el("text", { x: 124, y: 178, "font-size": 14, "font-weight": 700, fill: "#1f3f8f" }, "1706 · Berlin");
+  sc.bodyG.append(banner, bannerTxt, slashCurve, flagPoly, flagTxt);
+  return {
+    update(S) {
+      sc.update(S, {});
+      api.drawPath(slashCurve, S.beat(0, 0.5));
+    }
+  };
+}`;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-qa-blindspots-"));
+    const pool = await createChromeAuditPool();
+    try {
+      const qa = await pool.auditScene({
+        fnName: "mount_qa_blindspot_s1",
+        sceneCode: defectiveCode,
+        durationSec: 6.0,
+        chunks: [],
+        wordMap: {},
+        beatStarts: [0.1, 2.0, 4.0],
+        layoutId: "editorial-poster",
+        mustShowExact: ["1706 · Berlin"],
+        qaDir: tmpDir,
+        tag: "blindspots",
+      });
+      assert.ok(
+        qa.domDesktop.textShapeCollisions.some((x) => x.kind === "stroke-through-text"),
+        `Expected stroke-through-text catch on Desktop, got: ${JSON.stringify(qa.domDesktop.textShapeCollisions)}`
+      );
+      assert.ok(
+        qa.domDesktop.borderCrossings.some((x) => x.kind === "text-badge-border"),
+        `Expected text-badge-border catch on Desktop, got: ${JSON.stringify(qa.domDesktop.borderCrossings)}`
+      );
+    } finally {
+      await pool.close();
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+});
+
+await test("Stage 0 Context Rebuilder & Multi-Part Series Engine: auto-split calibration, parallel build & CSP-safe series.html", async () => {
+  assert.equal(normalizeSplitMode("auto"), "auto");
+  assert.equal(normalizeSplitMode("single"), "single");
+  assert.equal(normalizeSplitMode("parts"), "series");
+
+  // 1. Concise single-mechanism topic stays 1 complete video (zero Stage 0 split overhead)
+  const mortgage = JSON.parse(await fs.readFile(path.resolve("examples/domains/topic_finance_mortgage.json"), "utf8"));
+  const mortgageScope = analyzeStoryScope(mortgage, { splitMode: "auto" });
+  assert.equal(mortgageScope.shouldSplit, false, "Concise mortgage amortization topic should stay 1 video");
+  assert.equal(mortgageScope.recommendedEpisodes, 1);
+
+  // 2. Dense 5-pillar Great Wave topic & long ingested report trigger automatic 2+ episode series split
+  const greatWave = JSON.parse(await fs.readFile(path.resolve("examples/domains/topic_art_great_wave.json"), "utf8"));
+  const gwScope = analyzeStoryScope(greatWave, { splitMode: "auto" });
+  assert.equal(gwScope.shouldSplit, true, "5-pillar Great Wave should trigger auto series split");
+  assert.equal(gwScope.recommendedEpisodes, 2);
+
+  const forcedSingle = analyzeStoryScope(greatWave, { splitMode: "single" });
+  assert.equal(forcedSingle.shouldSplit, false, "--split single must override auto-split");
+
+  const longReportScope = analyzeStoryScope({
+    id: "long_report",
+    title: "Distributed Consensus Architecture",
+    facts: ["Fact 1", "Fact 2", "Fact 3", "Fact 4"],
+    _ingestMeta: { rawWordCount: 1400, sectionCount: 5 },
+  }, { splitMode: "auto" });
+  assert.equal(longReportScope.shouldSplit, true, "Long multi-section ingested report must auto-split");
+
+  // 3. Stage 0 prompt passes clean-room reference-IP hygiene
+  const prompt = buildContextRebuilderPrompt(greatWave, gwScope, { maxEpisodes: 3, splitMode: "auto", vibe: "editorial" });
+  assertReferenceFree(prompt, "test_context_rebuilder_prompt");
+
+  // 4. Offline deterministic Context Rebuilder + buildImpulseSeries parallel orchestrator + CSP-safe series.html
+  const plan = await rebuildContextAndPlanSeries(greatWave, { splitMode: "auto", offline: true });
+  assert.equal(plan.mode, "series");
+  assert.equal(plan.episodes.length, 2);
+  assert.equal(plan.episodes[0].preferredThemeId, plan.episodes[1].preferredThemeId, "All series episodes must lock the same visual world");
+  assert.ok(plan.episodes[0].seriesContext.bridgeToNext.length > 0, "Episode 1 should include a bridgeToNext spark");
+  assert.equal(plan.episodes[1].seriesContext.bridgeToNext, "", "Final episode must not leave a trailing bridge");
+  assert.equal(
+    plan.episodes.reduce((sum, e) => sum + e.facts.length, 0),
+    greatWave.facts.length,
+    "Deterministic series partition must preserve all verified facts without dropping any"
+  );
+
+  const tmpSeriesDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-series-test-"));
+  try {
+    const builtIds = [];
+    const seriesManifest = await buildImpulseSeries(greatWave, {
+      outDir: tmpSeriesDir,
+      split: "series",
+      offline: true,
+      seriesConcurrency: 2,
+      _episodeBuilder: async (epTopic, epOpts) => {
+        builtIds.push(epTopic.id);
+        await fs.mkdir(epOpts.outDir, { recursive: true });
+        const pHtml = path.join(epOpts.outDir, "player.html");
+        await fs.writeFile(pHtml, "<!doctype html><title>ep</title>", "utf8");
+        return {
+          id: epTopic.id,
+          title: epTopic.title,
+          durationSec: 58.4,
+          totalWallSec: 1.2,
+          verification: { passed: true, desktopIssues: 0, tabletIssues: 0, mobileIssues: 0, missingFacts: 0 },
+          outputs: { playerHtml: pHtml, thumbnail16x9Path: null },
+        };
+      },
+    });
+    assert.equal(seriesManifest.mode, "series");
+    assert.equal(seriesManifest.episodeCount, 2);
+    assert.equal(seriesManifest.verification.passed, true);
+    assert.equal(builtIds.length, 2);
+    const seriesHtml = await fs.readFile(seriesManifest.outputs.seriesHtml, "utf8");
+    assert.ok(seriesHtml.includes("./ep1/player.html") && seriesHtml.includes("./ep2/player.html"), "series.html must link both episode players");
+    assert.ok(!/https?:\/\/|fetch\(|XMLHttpRequest/.test(seriesHtml), "series.html must be 100% CSP-safe with zero external URLs");
+    const standaloneCheck = compileSeriesPlayerHtml({ seriesTitle: "Test Series", episodes: [{ episodeNumber: 1, title: "Part 1", durationSec: 50, playerSrc: "./ep1/player.html" }] });
+    assert.ok(standaloneCheck.includes("Test Series") && standaloneCheck.includes("impulse:ended"));
+  } finally {
+    await fs.rm(tmpSeriesDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 

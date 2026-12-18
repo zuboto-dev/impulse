@@ -199,6 +199,8 @@ export async function buildImpulseBatch(items, opts = {}) {
           sceneAgent: ov.sceneAgent ?? opts.sceneAgent,
           repairAgent: ov.repairAgent ?? opts.repairAgent,
           fast: ov.fast ?? opts.fast,
+          split: ov.split ?? opts.split ?? "single",
+          maxEpisodes: ov.maxEpisodes ?? opts.maxEpisodes,
           authorMode: ov.authorMode ?? opts.authorMode,
           directorMode: ov.directorMode ?? opts.directorMode,
           concurrency: innerSceneConcurrency,

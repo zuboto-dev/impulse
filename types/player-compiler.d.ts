@@ -36,3 +36,23 @@ export function compilePharosEmbedBundle(opts: CompilePlayerOptions): {
   script: string;
 };
 export function compileStandalonePlayerHtml(opts: CompilePlayerOptions): string;
+export function compileSeriesPlayerHtml(opts?: {
+  seriesTitle?: string;
+  rationale?: string;
+  themeAccent?: string;
+  dark?: boolean;
+  rebuiltContext?: Record<string, unknown> | null;
+  seriesBible?: Record<string, unknown> | null;
+  episodes?: Array<{
+    episodeNumber?: number;
+    id?: string;
+    title?: string;
+    subtitle?: string;
+    coreQuestion?: string;
+    prerequisiteFromPrev?: string;
+    bridgeToNext?: string;
+    durationSec?: number;
+    playerSrc?: string;
+    posterSrc?: string;
+  }>;
+}): string;
