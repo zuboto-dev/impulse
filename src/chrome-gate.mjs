@@ -178,9 +178,13 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       }
     }
 
-    // B. Collect visible HTML text boxes inside .imp-html (hybrid formats)
-    const htmlLayer = stageRoot.querySelector(".imp-html");
-    if (htmlLayer && isVisible(htmlLayer)) {
+    // B. Collect visible HTML text boxes across ALL top-level .imp-html layers (hybrid formats + detached HUDs)
+    const htmlLayers = [...stageRoot.querySelectorAll(".imp-html")].filter((el) => {
+      const p = el.parentElement;
+      return !(p && p.closest && p.closest(".imp-html"));
+    });
+    for (const htmlLayer of htmlLayers) {
+      if (!isVisible(htmlLayer)) continue;
       const walker = document.createTreeWalker(htmlLayer, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
@@ -373,8 +377,8 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       if (tag === "rect") {
         if (b.w < 12 || b.h < 12 || (b.w > W - 40 && b.h > H - 40)) return null;
       } else {
-        // Closed polygon/path tags, flags, pills, badges (exclude tiny icons & giant art illustrations)
-        if (b.w < 24 || b.h < 14 || b.w > 420 || b.h > 140) return null;
+        // Closed polygon/path tags, flags, pills, badges (exclude tiny icons & large isometric slabs/illustrations)
+        if (b.w < 24 || b.h < 14 || b.w > 240 || b.h > 56) return null;
       }
       return { tag, ...b };
     }).filter(Boolean) : [];
