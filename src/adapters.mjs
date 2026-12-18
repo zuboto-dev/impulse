@@ -19,6 +19,7 @@ import { assertReferenceFree } from "./themes.mjs";
 export const SUPPORTED_PROVIDERS = [
   "claude",
   "codex",
+  "agy",
   "gemini",
   "gemini-cli",
   "gemini-api",
@@ -36,6 +37,7 @@ export function normalizeAgentSpec(raw = "claude:opus:low") {
   if (s === "sonnet" || s === "sonnet-low") return "claude:sonnet:low";
   if (s === "haiku" || s === "haiku-low") return "claude:haiku:low";
   if (s === "codex" || s === "codex-low") return "codex:default:low";
+  if (s === "agy") return "agy:default:low";
   if (s === "gemini" || s === "gemini-pro") return "gemini:gemini-2.5-pro:low";
   if (s === "gemini-flash") return "gemini:gemini-2.5-flash:low";
   if (s === "anthropic" || s === "claude-api") return "anthropic:claude-opus-4-6:low";
@@ -87,6 +89,7 @@ export function detectEnvironmentTools() {
     uv: hasCmd("uv"),
     claudeCli: hasCmd("claude"),
     codexCli: hasCmd("codex"),
+    agyCli: hasCmd("agy"),
     geminiCli: hasCmd("gemini"),
     ollamaCli: hasCmd("ollama"),
     openaiApiKey: Boolean(process.env.OPENAI_API_KEY),
@@ -118,6 +121,43 @@ function killWithFallback(child) {
     } catch {}
   }, 3000);
   if (typeof force.unref === "function") force.unref();
+}
+
+function callAgyCli(prompt, model, effort, spec, label, t0) {
+  const timeoutMs = getModelTimeoutMs();
+  const fullPrompt = `Do NOT invoke any tools, shell commands, or file reads. Respond with raw text only.\n\n${prompt}`;
+  const args = ["--disable-slash-commands", "--output-format", "text"];
+  if (model && model.toLowerCase() !== "default") {
+    args.push("--model", model);
+  }
+  const hasTierSuffix = /-(low|medium|high|xhigh|max)$/i.test(model || "");
+  if (effort && effort !== "default" && effort !== "none" && !hasTierSuffix) {
+    args.push("--effort", effort);
+  }
+  args.push(`--print=${fullPrompt}`);
+  return new Promise((resolve, reject) => {
+    const child = spawn("agy", args, { cwd: os.tmpdir(), stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      killWithFallback(child);
+      reject(new Error(`AGY CLI [${spec}] timeout ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+    child.stdout.on("data", (d) => (stdout += d.toString()));
+    child.stderr.on("data", (d) => (stderr += d.toString()));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
+      if (code !== 0 || !stdout.trim()) {
+        return reject(new Error(`AGY CLI [${spec}:${label}] exit=${code}: ${stderr.slice(0, 260)}`));
+      }
+      resolve({ text: stdout.trim(), sec, spec });
+    });
+  });
 }
 
 function callGeminiCli(prompt, model, spec, label, t0) {
@@ -210,6 +250,10 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  if (provider === "agy") {
+    return callAgyCli(prompt, model || "default", effort, spec, label, t0);
   }
 
   if (provider === "gemini-cli") {

@@ -587,6 +587,7 @@ export function resolveBuildFastDefaults(opts = {}) {
   const fastMode = Boolean(opts.fast);
   const agentSpec = normalizeAgentSpec(opts.agent || "claude:opus:low");
   const directorSpec = normalizeAgentSpec(opts.directorAgent || agentSpec);
+  const storySpec = normalizeAgentSpec(opts.storyAgent || directorSpec);
   const rawAuthorMode = opts.authorMode === undefined || opts.authorMode === null || opts.authorMode === ""
     ? "code"
     : String(opts.authorMode).trim().toLowerCase();
@@ -607,7 +608,7 @@ export function resolveBuildFastDefaults(opts = {}) {
   if (!["writers-room", "unified", "single-pass"].includes(rawDirectorMode)) {
     throw new Error(`Unsupported directorMode "${opts.directorMode}". Use "writers-room", "unified", or "single-pass".`);
   }
-  return { fastMode, agentSpec, directorSpec, authorMode, sceneAgentSpec, repairSpec, directorMode: rawDirectorMode };
+  return { fastMode, agentSpec, directorSpec, storySpec, authorMode, sceneAgentSpec, repairSpec, directorMode: rawDirectorMode };
 }
 
 export function applySurgicalPatches(code, patches) {
@@ -709,8 +710,8 @@ DOMAIN: ${topicSpec.domain || "Technical"}
 ${topicSpec.learnerContext ? `AUDIENCE: ${topicSpec.learnerContext}\n` : ""}VERIFIED FACTS:
 ${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
 ${availableAssets.length > 0 ? `AVAILABLE REAL MEDIA ASSETS: ${JSON.stringify(availableAssets)}\n` : ""}
-CRAFT, BESPOKE ILLUSTRATION & ANTI-SLOP LAWS (STRICT!):
-1. ONE UNIFIED THESIS: Define one crisp \`coreThesis\` and one resonant \`closingPayoff\` that answers Scene 1's opening hook — NEVER introduce a disconnected side-fact in the final sentence or write robotic wrap-ups ("In conclusion", "So remember", "Ultimately", "Thanks for watching").
+CRAFT, CAUSAL STORYTELLING & ANTI-SLOP LAWS (STRICT!):
+1. THE "BUT / THEREFORE" CAUSAL SPINE (ZERO "AND ALSO..." TRIVIA LISTS!): Never make the viewer ask "why are you telling me this?" Scene 1 MUST open ONE sharp burning question/paradox; EVERY next scene MUST connect via **BUT** (reversal/obstacle) or **THEREFORE** (direct consequence) — drop unrelated source bullets that break the causal chain! Define one crisp \`coreThesis\` and one resonant \`closingPayoff\` that answers Scene 1's opening hook — NEVER introduce a disconnected side-fact in the final sentence or write robotic wrap-ups ("In conclusion", "So remember", "Ultimately", "Thanks for watching").
 2. CALM COGNITIVE INTAKE: Keep total spoken script between 110 and 145 words (~28-40 words per scene) with concrete numbers, vivid spoken cadence, and 1-2 \`mustShowExact\` anchors per scene (<= 8 total).
 3. BESPOKE EDITORIAL ART DIRECTION (ZERO GENERIC BOX CARDS & ZERO CORNER METER BOXES!): For EVERY scene, specify 2-3 vivid, concrete, domain-specific bespoke visual illustrations in \`visualDetails\` (e.g., an 18th-century glass flask, carved woodblock press, steaming noodle bowls on a brass scale, snowy volcanic horizon, physical cutaway, live physics wave) plus crisp \`cameraIntent\`, subtle 15-22% \`groundDetails\`, and \`motifBridge\` continuity!${!isGaugeVibe ? " Keep the top-right corner completely clean — never add floating corner gauges or mini-map inset boxes." : ""}
 4. ${endingHint}
@@ -734,6 +735,7 @@ Return ONLY raw valid JSON (no markdown fences):
       "id": "s1",
       "layout": "...",
       "narrativeRole": "Cold-Open Hook | Mechanism | Proof | Verdict",
+      "causalFromPrev": "OPEN_LOOP | BUT: ... | THEREFORE: ...",
       "shortLabel": "1 · Short Title",
       "voiceTone": "hook|mechanism|verdict",${isGaugeVibe ? `
       "gaugeArc": { "from01": 0.4, "to01": 0.85, "valueText": "SHORT STAT" },
@@ -912,6 +914,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
     fastMode,
     agentSpec,
     directorSpec,
+    storySpec,
     authorMode,
     sceneAgentSpec,
     repairSpec,
@@ -1009,7 +1012,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
       if (directorMode === "unified") {
         const { bpRaw, directorSec } = await runUnifiedFastDirector({
           topicSpec,
-          directorSpec,
+          directorSpec: opts.storyAgent ? storySpec : directorSpec,
           targetSceneCount,
           availableAssets,
           mode: opts.mode,
@@ -1082,7 +1085,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         // Stage 1A (Story Architect) locks narration first, then Stage 1B (Cinematographer) || Stage 2 (TTS + Alignment) run in parallel!
         const { storyPlan, storyAudit, effectiveStoryTheme, storySec } = await runStoryArchitectStage({
           topicSpec,
-          directorSpec,
+          directorSpec: storySpec,
           targetSceneCount,
           availableAssets,
           vibe,
@@ -1931,6 +1934,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     title: topicSpec.title,
     agentSpec,
     directorSpec,
+    storySpec,
     sceneAgent: sceneAgentSpec,
     repairAgent: repairSpec,
     authorMode,

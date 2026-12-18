@@ -168,6 +168,7 @@ export interface BuildImpulseOptions {
   inputDir?: string;
   agent?: string;
   directorAgent?: string;
+  storyAgent?: string;
   sceneAgent?: string;
   repairAgent?: string | null;
   fast?: boolean;
@@ -241,6 +242,7 @@ export interface ImpulseManifest {
   title: string;
   agentSpec: string;
   directorSpec: string;
+  storySpec?: string;
   sceneAgent?: string;
   repairAgent?: string;
   authorMode?: ImpulseAuthorMode;
@@ -311,6 +313,7 @@ export interface BatchTopicItem {
   inputDir?: string;
   agent?: string;
   directorAgent?: string;
+  storyAgent?: string;
   sceneAgent?: string;
   repairAgent?: string | null;
   fast?: boolean;
@@ -549,6 +552,7 @@ export function resolveBuildFastDefaults(opts?: BuildImpulseOptions): {
   fastMode: boolean;
   agentSpec: string;
   directorSpec: string;
+  storySpec: string;
   authorMode: ImpulseAuthorMode;
   sceneAgentSpec: string;
   repairSpec: string;

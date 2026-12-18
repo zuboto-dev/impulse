@@ -161,7 +161,8 @@ Build Options:
                           Examples: claude:opus:low (default), codex,
                                     gemini:gemini-2.5-pro:low, anthropic:claude-opus-4-6,
                                     openai:gpt-4.1, ollama:gemma4:12b
-  --director <spec>       Optional separate Director agent (defaults to --agent)
+  --director <spec>       Optional separate Director agent (Cinematographer & default Story Architect; defaults to --agent)
+  --story-agent <spec>    Optional dedicated agent for Stage 1A Story Architect (defaults to --director)
   --fast                  Lossless fast mode: Unified Director + bespoke composeScene code + streaming Stage 2||3->4A + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
   --author-mode <mode>    Scene authoring engine: code (default, 100% bespoke SVG/Canvas art) | declarative (opt-in compact JSON spec -> deterministic template JS)
   --scene-agent <spec>    Optional separate agent for Stage 3 scene authoring (defaults to --agent; or sonnet when --fast --author-mode declarative)
@@ -281,6 +282,7 @@ async function main() {
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       agents: agentsList,
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
+      storyAgent: argVal("--story-agent") ? normalizeAgentSpec(argVal("--story-agent")) : undefined,
       sceneAgent: argVal("--scene-agent") ? normalizeAgentSpec(argVal("--scene-agent")) : undefined,
       repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
       fast: hasFlag("--fast"),
@@ -542,6 +544,7 @@ async function main() {
       inputDir,
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
+      storyAgent: argVal("--story-agent") ? normalizeAgentSpec(argVal("--story-agent")) : undefined,
       sceneAgent: argVal("--scene-agent") ? normalizeAgentSpec(argVal("--scene-agent")) : undefined,
       repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
       fast: hasFlag("--fast"),

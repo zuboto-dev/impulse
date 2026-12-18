@@ -71,6 +71,13 @@ export const MODEL_PRICING_TABLE = Object.freeze({
     tier: "flagship",
     label: "Codex (CLI)",
   }),
+  "agy:default": Object.freeze({
+    inputPer1M: 1.25,
+    outputPer1M: 10.0,
+    billingMode: "subscription-cli",
+    tier: "flagship",
+    label: "Antigravity (CLI)",
+  }),
   "gemini-cli:gemini-2.5-pro": Object.freeze({
     inputPer1M: 1.25,
     outputPer1M: 10.0,
@@ -315,6 +322,10 @@ export function resolveModelPricing(rawSpec = "claude:opus:low") {
 
   if (provider === "codex") {
     return { ...MODEL_PRICING_TABLE["codex:default"], spec, provider, model, effort };
+  }
+
+  if (provider === "agy") {
+    return { ...MODEL_PRICING_TABLE["agy:default"], spec, provider, model, effort };
   }
 
   if (provider === "gemini-cli" || provider === "gemini" || provider === "gemini-api") {

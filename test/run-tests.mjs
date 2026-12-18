@@ -2452,6 +2452,13 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
   assert.equal(standard.authorMode, "code");
   assert.equal(standard.directorMode, "writers-room");
   assert.equal(standard.repairSpec, "claude:opus:low");
+  assert.equal(standard.storySpec, "claude:opus:low");
+
+  const splitStory = resolveBuildFastDefaults({ agent: "claude:opus:low", storyAgent: "agy:gemini-2.5-pro:low" });
+  assert.equal(splitStory.storySpec, "agy:gemini-2.5-pro:low");
+  assert.equal(splitStory.directorSpec, "claude:opus:low");
+  assert.equal(parseAgentSpec("agy").provider, "agy");
+  assert.equal(resolveModelPricing("agy:default").billingMode, "subscription-cli");
 
   // 2. Surgical search/replace diff patching: verbatim unique edits + fail-closed rejection on ambiguous/missing/oversized edits
   const sampleCode = `function mount_demo_s1(root, api) {

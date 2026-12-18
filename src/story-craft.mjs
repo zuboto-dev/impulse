@@ -833,7 +833,7 @@ SCROLL-STOPPING RETENTION & "DOOMSCROLL" VIBE RULES (HOLISTIC STYLE-TONE CONGRUE
 SCROLL-STOPPING RETENTION & "PUNCHY" VIBE RULES (HOLISTIC STYLE-TONE CONGRUENCE):
 - LOSS-AVERSION COLD OPEN (<= ${vSpec.maxHookWords} words in Sentence 1!): Open immediately on a crisp paradox, hidden cost, or sharp human observation.
 - ZEIGARNIK OPEN LOOP: Open a clear unresolved question in Scene 1 that closes decisively in the final scene.
-- SELECTIVE CLIMAX GAUGE (NOT PERMANENTLY DOCKED ON EVERY SCENE!): Define \`casualGaugeSpec\` matched natively to your chosen visual world (e.g., "${sampleGaugeLabel}" with 3 states ${JSON.stringify(sampleGaugeStates)}), and attach \`gaugeArc: { from01, to01, valueText }\` ONLY on 1-2 peak climax/verdict scenes (omit \`gaugeArc\` on calm setup scenes so the visual stage breathes!). Add a crisp 1-3 word \`stampCallout\` (e.g. "${sampleStamp}") only on punchy payoff moments.
+- CLEAN CORNERS (ZERO FLOATING METER BOXES!): OMIT \`casualGaugeSpec\` and \`gaugeArc\` completely so the artwork owns the frame cleanly; add a crisp 1-3 word \`stampCallout\` only on peak payoff moments.
 - ZERO DUMBING DOWN: Keep real concrete numbers and mechanisms — never trade clarity for clutter!
 - Deliberate editorial pauses (\`pauseAfterSec\`: 0.45..0.70 between scenes so punchlines and numbers actually land!).`
       : `
@@ -873,12 +873,16 @@ ${themeWorldBlock}
 ${intakeTriageBlock}
 ${vibeRules}
 
-FILMMAKING, CLARITY & ANTI-SLOP STORYTELLING RULES:
-1. COLD-OPEN HOOK (Scene 1, Sentence 1): Open IMMEDIATELY with a sharp paradox, costly failure, surprising number, or concrete question in <= ${vSpec.maxHookWords} words. NEVER start with "In this video", "Today we'll explore", "Welcome", or a bland feature-list announcement!
+FILMMAKING, CAUSAL STORYTELLING & ANTI-SLOP RULES:
+1. THE "BUT / THEREFORE" CAUSAL SPINE (ZERO "AND ALSO..." TRIVIA LISTS!):
+   - A viewer must NEVER wonder "Wait — why are you telling me this?"
+   - Scene 1 MUST open ONE sharp unresolved mystery, paradox, or stakes contrast in <= ${vSpec.maxHookWords} words (NEVER start with "In this video", "Today we'll explore", "Welcome", or a bland fun-fact!).
+   - EVERY scene transition (s1->s2->s3->s4) MUST be driven by **BUT** (an obstacle, contradiction, or reversal) or **THEREFORE** (a direct causal consequence of the previous scene) — NEVER "Also...", "Now look at...", or a disconnected museum-placard side-fact!
+   - RUTHLESS FACT TRIAGE: You are NOT required to include every bullet from the source facts! If a fact breaks the causal chain or distracts from answering Scene 1's opening mystery, **DROP IT** (or weave it ONLY as direct proof of the active cause-and-effect link).
 2. VARIABLE HUMAN PACING (NEVER 3 IDENTICAL ROBOTIC BLOCKS!):
    - Design ${targetSceneCount} purposeful scenes with CONTRASTING rhythm:
 ${pacingBullets}
-3. SHORT-LONG-SHORT SPOKEN RHYTHM: Vary sentence length naturally! Pair crisp 5-9 word punches with lucid 13-19 word causal explanations.
+3. SHORT-LONG-SHORT SPOKEN RHYTHM: Vary sentence length naturally! Pair crisp 5-9 word punches with lucid 13-19 word causal explanations so every beat feels spoken by a sharp human storyteller, never a Wikipedia summary.
 4. CONCRETE DETAIL WITHOUT OVERLOAD, ZERO AI SLOP:
    - FORBIDDEN CLICHÉS: NEVER use ${AI_SLOP_PHRASES.slice(0, 18).map((p) => `"${p}"`).join(", ")}.
    - SHOW-DON'T-TELL: Never narrate visual layout mechanics unless the topic itself is literally about layouts. Narrate the real-world cause, mechanism, numbers, and consequences!
@@ -902,6 +906,7 @@ Return STRICT JSON ONLY (no markdown fences):
     {
       "id": "s1",
       "narrativeRole": "Cold-Open Hook|Mechanism Deep-Dive|Quantitative Proof|Decisive Verdict",
+      "causalFromPrev": "OPEN_LOOP (for s1) | BUT: <why this complicates prev scene> | THEREFORE: <direct consequence of prev scene>",
       "shortLabel": "1 · Crisp Title",
       "voiceTone": "hook|mechanism|verdict",
       "pauseAfterSec": ${vSpec.defaultPauseSec},${vSpec.useCasualGauge ? `
