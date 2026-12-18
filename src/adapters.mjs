@@ -126,7 +126,7 @@ function killWithFallback(child) {
 function callAgyCli(prompt, model, effort, spec, label, t0) {
   const timeoutMs = getModelTimeoutMs();
   const fullPrompt = `Do NOT invoke any tools, shell commands, or file reads. Respond with raw text only.\n\n${prompt}`;
-  const args = ["--disable-slash-commands", "--output-format", "text"];
+  const args = ["--disable-slash-commands", "--output-format", "json"];
   if (model && model.toLowerCase() !== "default") {
     args.push("--model", model);
   }
@@ -152,10 +152,23 @@ function callAgyCli(prompt, model, effort, spec, label, t0) {
     child.on("close", (code) => {
       clearTimeout(timer);
       const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
-      if (code !== 0 || !stdout.trim()) {
+      const raw = stdout.trim();
+      if (code !== 0 || !raw) {
         return reject(new Error(`AGY CLI [${spec}:${label}] exit=${code}: ${stderr.slice(0, 260)}`));
       }
-      resolve({ text: stdout.trim(), sec, spec });
+      let text = raw;
+      try {
+        const env = JSON.parse(raw);
+        if (env && typeof env.response === "string") {
+          text = env.response.trim();
+        }
+      } catch {
+        // Fallback to raw text if CLI returned plain text
+      }
+      if (!text) {
+        return reject(new Error(`AGY CLI [${spec}:${label}] empty response`));
+      }
+      resolve({ text, sec, spec });
     });
   });
 }

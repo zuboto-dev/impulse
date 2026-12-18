@@ -121,7 +121,37 @@ function parseJsonResilient(raw) {
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
     if (start >= 0 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        // Extract balanced top-level JSON objects (handles providers that emit two JSON blocks)
+        let depth = 0;
+        let inStr = false;
+        let esc = false;
+        let objStart = -1;
+        let lastValid = null;
+        for (let i = 0; i < cleaned.length; i++) {
+          const ch = cleaned[i];
+          if (inStr) {
+            if (esc) esc = false;
+            else if (ch === "\\") esc = true;
+            else if (ch === '"') inStr = false;
+            continue;
+          }
+          if (ch === '"') { inStr = true; continue; }
+          if (ch === "{") {
+            if (depth === 0) objStart = i;
+            depth++;
+          } else if (ch === "}") {
+            depth--;
+            if (depth === 0 && objStart >= 0) {
+              try { lastValid = JSON.parse(cleaned.slice(objStart, i + 1)); } catch {}
+              objStart = -1;
+            }
+          }
+        }
+        if (lastValid !== null) return lastValid;
+      }
     }
     throw new Error("Invalid JSON from Director");
   }
