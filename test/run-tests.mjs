@@ -104,6 +104,13 @@ import {
 } from "../src/engine.mjs";
 import { createPerfTracker, resolveModelPricing } from "../src/perf-telemetry.mjs";
 import { buildImpulseBatch } from "../src/batch-runner.mjs";
+import {
+  EVAL_RUBRIC_AXES,
+  analyzeFrameCraftMetrics,
+  assignBlindAbSlots,
+  buildBlindAbJudgePrompt,
+  evaluateBlindAbVerdict,
+} from "../src/eval-gate.mjs";
 import { pathToFileURL } from "node:url";
 
 let passed = 0;
@@ -2765,6 +2772,94 @@ await test("Stage 0 Context Rebuilder & Multi-Part Series Engine: auto-split cal
     assert.ok(standaloneCheck.includes("Test Series") && standaloneCheck.includes("impulse:ended"));
   } finally {
     await fs.rm(tmpSeriesDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 34. Fail-Closed Blind A/B Multimodal Quality Gate & Pixel Craft Metrics
+await test("Blind A/B Multimodal Eval Gate: slot randomization, median-bg pixel craft metrics & fail-closed verdict rules", async () => {
+  assert.equal(EVAL_RUBRIC_AXES.length, 5);
+
+  // Deterministic seeded assignment & slot symmetry
+  const sA = assignBlindAbSlots({ goldenDir: "/tmp/gold", candidateDir: "/tmp/cand", seed: 101 });
+  const sB = assignBlindAbSlots({ goldenDir: "/tmp/gold", candidateDir: "/tmp/cand", seed: 101 });
+  assert.equal(sA.goldenSlot, sB.goldenSlot);
+  assert.notEqual(sA.goldenSlot, sA.candidateSlot);
+  let sawA = false, sawB = false;
+  for (let i = 0; i < 30; i++) {
+    const a = assignBlindAbSlots({ goldenDir: "/tmp/gold", candidateDir: "/tmp/cand", seed: `seed_${i}` });
+    if (a.goldenSlot === "A") sawA = true;
+    if (a.goldenSlot === "B") sawB = true;
+  }
+  assert.ok(sawA && sawB, "Blind A/B randomization must span both A and B slot orders");
+
+  // Judge prompt must stay 100% blind (never leak 'golden' or 'candidate') & IP-free
+  const prompt = buildBlindAbJudgePrompt({
+    bundleA: { deskSheetPath: "/tmp/a_d.jpg", mobSheetPath: "/tmp/a_m.jpg", durationSec: "77.6", sceneCount: 4, scriptText: "Scene 1: Test" },
+    bundleB: { deskSheetPath: "/tmp/b_d.jpg", mobSheetPath: "/tmp/b_m.jpg", durationSec: "72.4", sceneCount: 4, scriptText: "Scene 1: Test" },
+    topicTitle: "The Great Wave",
+  });
+  assert.ok(!/\bgolden\b|\bcandidate\b/i.test(prompt), "Blind judge prompt must never leak golden/candidate labels");
+  assertReferenceFree(prompt, "test_blind_ab_prompt");
+
+  // Fail-closed rejection when candidate loses, has min axis < 7.0, has critical flaw, or fails Chrome QA
+  const assign = {
+    A: { role: "golden", dir: "/tmp/gold" },
+    B: { role: "candidate", dir: "/tmp/cand" },
+    goldenSlot: "A",
+    candidateSlot: "B",
+  };
+  const loseVerdict = evaluateBlindAbVerdict(
+    {
+      winner: "A",
+      margin: "clear",
+      scores: {
+        A: { visualRichnessAndFullBleed: 8.5, heroSubjectClarity: 9.0, alignmentAndPolish: 8.0, storyAndEnding: 8.2, overallWatchability: 8.4 },
+        B: { visualRichnessAndFullBleed: 3.5, heroSubjectClarity: 4.0, alignmentAndPolish: 6.5, storyAndEnding: 6.0, overallWatchability: 4.2 },
+      },
+      criticalFlaws: { A: [], B: ["Washed-out 20%-opacity ghost wireframe"] },
+      verdictReason: "A is full-bleed and vivid; B is washed out.",
+    },
+    assign,
+    { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
+  );
+  assert.equal(loseVerdict.candidatePassed, false);
+  assert.equal(loseVerdict.winnerRole, "golden");
+  assert.ok(loseVerdict.rejectionReasons.length >= 3);
+
+  const winScores = {
+    winner: "B",
+    margin: "narrow",
+    scores: {
+      A: { visualRichnessAndFullBleed: 8.0, heroSubjectClarity: 8.2, alignmentAndPolish: 7.8, storyAndEnding: 8.0, overallWatchability: 8.0 },
+      B: { visualRichnessAndFullBleed: 8.4, heroSubjectClarity: 8.5, alignmentAndPolish: 8.6, storyAndEnding: 8.2, overallWatchability: 8.5 },
+    },
+    criticalFlaws: { A: [], B: [] },
+    verdictReason: "B matches full-bleed richness with crisper alignment.",
+  };
+  const passVerdict = evaluateBlindAbVerdict(winScores, assign, { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } });
+  assert.equal(passVerdict.candidatePassed, true);
+  assert.equal(passVerdict.winnerRole, "candidate");
+
+  const qaFailVerdict = evaluateBlindAbVerdict(winScores, assign, { candidateQa: { deskIssues: 1, tabIssues: 0, mobIssues: 0 } });
+  assert.equal(qaFailVerdict.candidatePassed, false, "Even a winning blind judge score must fail closed if Chrome QA > 0");
+
+  // Objective pixel craft metrics distinguish saturated artwork from near-blank beige frames
+  const tmpPx = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-eval-px-"));
+  try {
+    const blankImg = path.join(tmpPx, "blank.png");
+    const richImg = path.join(tmpPx, "rich.png");
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=#faf5e8:s=240x135:d=1", "-frames:v", "1", blankImg]);
+    execFileSync("ffmpeg", [
+      "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=#faf5e8:s=240x135:d=1",
+      "-vf", "drawbox=x=30:y=15:w=180:h=85:color=#153b73:t=fill",
+      "-frames:v", "1", richImg,
+    ]);
+    const mBlank = analyzeFrameCraftMetrics([blankImg]);
+    const mRich = analyzeFrameCraftMetrics([richImg]);
+    assert.ok(mBlank.canvasCoveragePct < 2 && mBlank.strongInkPct < 2, `Blank paper frame should have ~0% coverage: ${JSON.stringify(mBlank)}`);
+    assert.ok(mRich.canvasCoveragePct > 45 && mRich.saturatedAccentPct > 45 && mRich.strongInkPct > 45, `Rich saturated frame should score >45%: ${JSON.stringify(mRich)}`);
+  } finally {
+    await fs.rm(tmpPx, { recursive: true, force: true }).catch(() => {});
   }
 });
 

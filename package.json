@@ -69,6 +69,10 @@
       "types": "./types/context-rebuilder.d.ts",
       "default": "./src/context-rebuilder.mjs"
     },
+    "./eval-gate": {
+      "types": "./types/eval-gate.d.ts",
+      "default": "./src/eval-gate.mjs"
+    },
     "./film-critic": {
       "types": "./types/film-critic.d.ts",
       "default": "./src/film-critic.mjs"
