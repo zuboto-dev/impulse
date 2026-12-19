@@ -3324,22 +3324,32 @@ await test("Studio-Ready Pipeline: Natural Story Pacing, Asset-Locked Storyboard
   assert.throws(() => validateImpulseHeroJs(`function hero_demo_wave(api) { return Math.random(); }`, "hero_demo_wave"), /Forbidden token/);
   assert.throws(() => validateImpulseHeroJs(`function wrong_name(api) { return {}; }`, "hero_demo_wave"), /Missing hero factory declaration/);
 
-  // 4b. strict intake stays authoritative even under story pacing
+  // 4b. strict intake stays authoritative even under story pacing (rejects 255w while balanced accepts it)
+  const midStoryDraft = {
+    coreThesis: "Synthetic pigment traveled across oceans and reshaped printmaking.",
+    scenes: Array.from({ length: 5 }, (_, idx) => ({
+      id: `s${idx + 1}`,
+      narration: Array(46).fill(`detail${idx}`).join(" ") + " 1831 synthetic pigment printmaking.",
+      mustShowExact: ["1831", "pigment"],
+    })),
+  };
   const strictOverStory = auditScriptAntiSlop(
-    {
-      coreThesis: "Synthetic Prussian blue traveled from Berlin to Edo and reshaped prints.",
-      scenes: Array.from({ length: 5 }, (_, idx) => ({
-        id: `s${idx + 1}`,
-        narration: Array(55).fill(`word${idx}`).join(" ") + " 1831 Berlin Prussian blue.",
-        mustShowExact: ["1831", "Berlin"],
-      })),
-    },
-    { title: "Strict Story Cap Test", facts: ["1831", "Berlin", "1706", "30 men", "Paris"] },
+    midStoryDraft,
+    { title: "Strict Story Cap Test", facts: ["1831", "pigment", "1706", "30 units", "trade"] },
     { vibe: "editorial", intakeBudget: "strict", pace: "story" }
   );
+  const balancedSameStory = auditScriptAntiSlop(
+    midStoryDraft,
+    { title: "Strict Story Cap Test", facts: ["1831", "pigment", "1706", "30 units", "trade"] },
+    { vibe: "editorial", intakeBudget: "balanced", pace: "story" }
+  );
   assert.ok(
-    strictOverStory.issues.some((x) => /Cognitive intake overload.*27[0-9]|28[0-9]|29[0-9]|300/i.test(x) || /spoken words/i.test(x)),
-    `Strict intake under story pace must cap verbose scripts (got issues: ${JSON.stringify(strictOverStory.issues)})`
+    strictOverStory.issues.some((x) => /Cognitive intake overload: script runs \d+ spoken words \(limit \d+ for "strict\/story" budget\)/.test(x)),
+    `Strict intake under story pace must emit strict/story word overload issue (got: ${JSON.stringify(strictOverStory.issues)})`
+  );
+  assert.ok(
+    !balancedSameStory.issues.some((x) => /Cognitive intake overload: script runs \d+ spoken words/.test(x)),
+    `Balanced intake under story pace must allow the same ~250-word script (got: ${JSON.stringify(balancedSameStory.issues)})`
   );
 
   // 5. Player, Video Export & Slides compilers embed HERO_REGISTRY cleanly with zero CSP leaks

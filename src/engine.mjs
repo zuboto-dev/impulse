@@ -1024,7 +1024,11 @@ async function runUnifiedFastDirector({
     : `Choose the single best theme from: ${ALL_THEME_IDS.join(", ")}.`;
 
   const isGaugeVibe = vibe === "doomscroll";
-  const unifiedWordRange = paceSpec.id === "story" ? `${paceSpec.targetWordsMin}-${paceSpec.targetWordsMax} words (~38-52 words per scene)` : "110-145 words (~28-40 words per scene)";
+  const isStrictIntake = String(intakeBudget || "balanced").toLowerCase() === "strict";
+  const effUnifiedMin = paceSpec.id === "story" ? (isStrictIntake ? 145 : paceSpec.targetWordsMin) : 110;
+  const effUnifiedMax = paceSpec.id === "story" ? (isStrictIntake ? 200 : paceSpec.targetWordsMax) : (isStrictIntake ? 135 : 145);
+  const effUnifiedMustMax = paceSpec.id === "story" ? (isStrictIntake ? 12 : paceSpec.maxTotalMustShow) : 8;
+  const unifiedWordRange = `${effUnifiedMin}-${effUnifiedMax} words (~${Math.round(effUnifiedMin / Math.max(1, targetSceneCount))}-${Math.round(effUnifiedMax / Math.max(1, targetSceneCount))} words per scene)`;
   const prompt = `You are the Impulse v${IMPULSE_VERSION} Unified Fast Director producing a single-pass documentary storyboard + bespoke editorial art-direction blueprint for a ${targetSceneCount}-scene explainer (${paceSpec.targetRuntimeLabel}, pace="${paceSpec.id}", vibe="${vibe}", intakeBudget="${intakeBudget}").
 
 TOPIC: ${topicSpec.title}
@@ -1034,7 +1038,7 @@ ${(topicSpec.facts || []).map((f, i) => `${i + 1}. ${f}`).join("\n")}
 ${availableAssets.length > 0 ? `AVAILABLE REAL MEDIA ASSETS: ${JSON.stringify(availableAssets)}\n` : ""}
 CRAFT, CAUSAL STORYTELLING & ANTI-SLOP LAWS (STRICT!):
 1. THE "BUT / THEREFORE" CAUSAL SPINE (ZERO "AND ALSO..." TRIVIA LISTS!): Never make the viewer ask "why are you telling me this?" Scene 1 MUST open ONE sharp burning question/paradox; EVERY next scene MUST connect via **BUT** (reversal/obstacle) or **THEREFORE** (direct consequence) — drop unrelated source bullets that break the causal chain! Define one crisp \`coreThesis\` and one resonant \`closingPayoff\` that answers Scene 1's opening hook — NEVER introduce a disconnected side-fact in the final sentence or write robotic wrap-ups ("In conclusion", "So remember", "Ultimately", "Thanks for watching").
-2. CALM COGNITIVE INTAKE: Keep total spoken script within ${unifiedWordRange} with concrete numbers, vivid spoken cadence, and 1-2 \`mustShowExact\` anchors per scene (<= ${paceSpec.maxTotalMustShow} total).
+2. CALM COGNITIVE INTAKE: Keep total spoken script within ${unifiedWordRange} with concrete numbers, vivid spoken cadence, and 1-2 \`mustShowExact\` anchors per scene (<= ${effUnifiedMustMax} total).
 3. PAINTERLY BESPOKE EDITORIAL ART DIRECTION (ZERO CLIPART BOXES OR CORPORATE FLOWCHARTS!): For EVERY scene, specify 2-3 vivid, painterly, physical editorial illustrations in \`visualDetails\` (authentic instruments, architectural cross-sections, tactile maps, mechanical cutaways, or hand-inked objects matched to the domain) plus crisp \`cameraIntent\`, subtle 15-22% \`groundDetails\`, and \`motifBridge\` continuity! NEVER ask for plain white boxes with tiny icons or generic before/after flowchart cards.${!isGaugeVibe ? " Keep the top-right corner completely clean — never add floating corner gauges or mini-map inset boxes." : ""}
 4. ${endingHint}
 5. ${themeHint}
@@ -1093,7 +1097,7 @@ Return ONLY raw valid JSON (no markdown fences):
   if (storyAudit.score < 85 || storyAudit.stats.hookCloserLinked === false) {
     const fixPrompt = `Fix ONLY these script issues in the JSON below while preserving exact structure, theme, layouts, and beatVerbs:
 ${storyAudit.issues.map((x, idx) => `${idx + 1}. ${x}`).join("\n")}
-Keep 110-145 total words, <= 8 mustShowExact, and make the final sentence echo Scene 1's opening hook cleanly.
+Keep ${effUnifiedMin}-${effUnifiedMax} total words, <= ${effUnifiedMustMax} mustShowExact, and make the final sentence echo Scene 1's opening hook cleanly.
 Return ONLY the fixed JSON object.
 CURRENT JSON:
 ${JSON.stringify(bpRaw)}`;
@@ -1104,7 +1108,7 @@ ${JSON.stringify(bpRaw)}`;
       const patched = parseJsonResilient(fixRes.text);
       if (Array.isArray(patched?.scenes) && patched.scenes.length === bpRaw.scenes.length) {
         bpRaw = patched;
-        storyAudit = auditScriptAntiSlop(bpRaw, topicSpec, { vibe, themeId: effThemeId, intakeBudget });
+        storyAudit = auditScriptAntiSlop(bpRaw, topicSpec, { vibe, themeId: effThemeId, intakeBudget, pace: paceSpec.id });
         console.log(`  Unified Story Polish: score=${storyAudit.score}/100 | words=${storyAudit.stats.totalWords} | issues=${storyAudit.issues.length} (${fixRes.sec}s)`);
       }
     } catch (fixErr) {
@@ -1992,6 +1996,20 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
         });
     poolPromise.catch(() => { streamAbort = true; });
 
+    // Serialized atomic cache writer so parallel audio + hero rig checkpoints never race
+    let cacheWriteChain = Promise.resolve();
+    let cacheWriteSeq = 0;
+    const writeCacheAtomic = (payloadObj) => {
+      const seq = ++cacheWriteSeq;
+      const serialized = JSON.stringify(payloadObj, null, 2);
+      cacheWriteChain = cacheWriteChain.then(async () => {
+        const tmpCachePath = `${cacheStatePath}.tmp.${process.pid}.${seq}`;
+        await fs.writeFile(tmpCachePath, serialized, "utf8");
+        await fs.rename(tmpCachePath, cacheStatePath);
+      });
+      return cacheWriteChain;
+    };
+
     // Launch Stage 2 audio immediately (in parallel with Stage 2.5 Hero Rig authoring!) when needed
     const audioPromise = needAudio
       ? (async () => {
@@ -2028,7 +2046,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             JSON.stringify({ schemaVersion: "1.2", ttsProvider, voice, endingArchetype: activeEndingId, scenesAudio }, null, 2),
             "utf8"
           );
-          await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, heroAssets: authoredHeroes, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
+          await writeCacheAtomic({ blueprint, scenesAudio, heroAssets: authoredHeroes, finalScenes: prevState?.finalScenes || [] });
           return aSec;
         })()
       : Promise.resolve(0);
@@ -2085,8 +2103,13 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
           ),
           "utf8"
         );
-        // Checkpoint verified heroes immediately so --resume never re-authors them after a mid-Stage-3 failure
-        await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio: scenesAudio || prevState?.scenesAudio || null, heroAssets: authoredHeroes, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
+        // Checkpoint verified heroes atomically (never pair stale prevState.scenesAudio when fresh audio is still rendering)
+        await writeCacheAtomic({
+          blueprint,
+          scenesAudio: scenesAudio || (needAudio ? null : (prevState?.scenesAudio || null)),
+          heroAssets: authoredHeroes,
+          finalScenes: prevState?.finalScenes || [],
+        });
       }
     }
 
