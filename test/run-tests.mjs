@@ -89,6 +89,7 @@ import {
   buildImpulseSeries,
   resolveFastSceneAgent,
   resolveBuildFastDefaults,
+  extractFunctionJs,
   applySurgicalPatches,
   normalizeSplitMode,
   analyzeStoryScope,
@@ -2504,6 +2505,32 @@ await test("Lossless Fast Bespoke Engine: composeScene chrome + HUD zero-leak re
     () => applySurgicalPatches(sampleCode, Array.from({ length: 13 }, () => ({ find: "a", replace: "b" }))),
     /exceeded safety cap/
   );
+
+  // 2b. Balanced-brace extractFunctionJs strips leading prose, markdown fences, trailing commentary, and duplicate copies safely
+  const noisyRaw = [
+    "Here is the scene implementation:",
+    "```javascript",
+    "function mount_demo_s1(root, api) {",
+    '  const a = "brace } in string and \\"quoted\\"";',
+    "  const re = /[\"'{}]/g; // comment with }",
+    "  /* block comment } */",
+    "  const msg = `val=${({ k: '}' }).k}`;",
+    "  return { update(S) { return a + re.source + msg; } };",
+    "}",
+    "```",
+    "JavaScript",
+    "function mount_demo_s1(root, api) { return { update() {} }; }",
+    "Notes: duplicate copy should be stripped.",
+  ].join("\n");
+  const extracted = extractFunctionJs(noisyRaw, "mount_demo_s1");
+  assert.ok(extracted.startsWith("function mount_demo_s1(root, api) {"), "extractFunctionJs should start at target function");
+  assert.ok(extracted.endsWith("}"), "extractFunctionJs should stop at the first balanced closing brace");
+  assert.equal((extracted.match(/function mount_demo_s1\(/g) || []).length, 1, "extractFunctionJs must strip duplicate function copies");
+  assert.ok(!extracted.includes("JavaScript") && !extracted.includes("Notes:"), "extractFunctionJs must strip trailing prose");
+  assert.doesNotThrow(() => new Function(`${extracted}; return mount_demo_s1;`)(), "Extracted function must compile cleanly");
+  // Must not match prefix-similar function name mount_demo_s10 when searching for mount_demo_s1
+  const prefixedRaw = "function mount_demo_s10() { return 10; }\nfunction mount_demo_s1() { return 1; }\nTrailing text";
+  assert.equal(extractFunctionJs(prefixedRaw, "mount_demo_s1"), "function mount_demo_s1() { return 1; }");
 
   // 3. Zero-leak HUD DOM slot reuse in casualGauge, stampSlam, and liveTicker (eliminates 60fps duplicate-node Chrome QA failures!)
   const hudReuseOk = new Function(`

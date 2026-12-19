@@ -131,6 +131,100 @@ function stripFences(raw) {
   return s.replace(/^```(?:javascript|json|js)?\s*/i, "").replace(/```\s*$/i, "").trim();
 }
 
+export function extractFunctionJs(raw, fnName) {
+  const s = stripFences(raw);
+  const declRe = new RegExp(`\\bfunction\\s+${fnName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\(`);
+  const m = declRe.exec(s);
+  if (!m) return s;
+  const start = m.index;
+  // Find closing ')' of parameter list before opening '{'
+  let paramDepth = 0;
+  let braceStart = -1;
+  for (let p = s.indexOf("(", start); p >= 0 && p < s.length; p++) {
+    const c = s[p];
+    if (c === "(") paramDepth++;
+    else if (c === ")") {
+      paramDepth--;
+      if (paramDepth === 0) {
+        braceStart = s.indexOf("{", p + 1);
+        break;
+      }
+    }
+  }
+  if (braceStart < 0) return s.slice(start).trim();
+  let depth = 0;
+  let quote = null;
+  let esc = false;
+  let lineComment = false;
+  let blockComment = false;
+  let regexLit = false;
+  let regexClass = false;
+  let prevSig = "{";
+  const tplExprDepths = [];
+  for (let i = braceStart; i < s.length; i++) {
+    const ch = s[i];
+    const nx = s[i + 1];
+    if (lineComment) {
+      if (ch === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === "*" && nx === "/") {
+        blockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (regexLit) {
+      if (esc) { esc = false; continue; }
+      if (ch === "\\") { esc = true; continue; }
+      if (ch === "[") { regexClass = true; continue; }
+      if (ch === "]") { regexClass = false; continue; }
+      if (ch === "/" && !regexClass) { regexLit = false; prevSig = ")"; }
+      else if (ch === "\n") { regexLit = false; regexClass = false; }
+      continue;
+    }
+    if (quote) {
+      if (esc) { esc = false; continue; }
+      if (ch === "\\") { esc = true; continue; }
+      if (quote === "`" && ch === "$" && nx === "{") {
+        tplExprDepths.push(depth);
+        depth++;
+        quote = null;
+        prevSig = "{";
+        i++;
+        continue;
+      }
+      if (ch === quote) { quote = null; prevSig = ")"; }
+      continue;
+    }
+    if (ch === "/" && nx === "/") { lineComment = true; i++; continue; }
+    if (ch === "/" && nx === "*") { blockComment = true; i++; continue; }
+    if (ch === "/" && /[=([,:;!&|?{}+\-*%^~<>]/.test(prevSig)) {
+      regexLit = true;
+      regexClass = false;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+    if (ch === "{") {
+      depth++;
+      prevSig = "{";
+    } else if (ch === "}") {
+      depth--;
+      if (tplExprDepths.length && depth === tplExprDepths[tplExprDepths.length - 1]) {
+        tplExprDepths.pop();
+        quote = "`";
+        continue;
+      }
+      if (depth === 0) return s.slice(start, i + 1).trim();
+      prevSig = "}";
+    } else if (!/\s/.test(ch)) {
+      prevSig = ch;
+    }
+  }
+  return s.slice(start).trim();
+}
+
 function parseJsonResilient(raw) {
   const cleaned = stripFences(raw);
   try {
@@ -919,17 +1013,20 @@ async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenThe
   const layoutId = sc.layout;
   const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis, openingHook, vibe, intakeBudget, endingArchetype, availableAssets, fnName, prefix });
 
+  let lastErr = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await callImpulseModel(prompt, agentSpec, `svg_${slug}_${sc.id}_try${attempt}`);
-    if (perf) perf.recordLlmCall({ stage: "stage3_author", agentSpec, promptChars: prompt.length, responseChars: (res.text || "").length, sec: res.sec });
-    let code = sanitizeImpulseSceneJs(stripFences(res.text));
-    const i0 = code.indexOf(`function ${fnName}`);
-    if (i0 > 0) code = code.slice(i0);
+    const attemptPrompt = attempt === 0 || !lastErr
+      ? prompt
+      : `${prompt}\n\nPREVIOUS ATTEMPT REJECTED BY VALIDATOR (${lastErr.message}). Return ONLY raw valid JavaScript defining \`function ${fnName}(root, api) { ... }\` with zero prose, zero markdown fences, and zero syntax errors.`;
+    const res = await callImpulseModel(attemptPrompt, agentSpec, `svg_${slug}_${sc.id}_try${attempt}`);
+    if (perf) perf.recordLlmCall({ stage: "stage3_author", agentSpec, promptChars: attemptPrompt.length, responseChars: (res.text || "").length, sec: res.sec });
+    const code = sanitizeImpulseSceneJs(extractFunctionJs(res.text, fnName));
     try {
       validateImpulseSceneJs(code, fnName);
       const craftAudit = auditVisualCraft(code);
       return { fnName, prefix, layoutId, code, craftAudit, sec: res.sec };
     } catch (err) {
+      lastErr = err;
       if (attempt === 1) throw err;
     }
   }

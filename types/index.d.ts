@@ -575,6 +575,7 @@ export function resolveBuildFastDefaults(opts?: BuildImpulseOptions): {
   repairSpec: string;
   directorMode: ImpulseDirectorMode;
 };
+export function extractFunctionJs(raw: string, fnName: string): string;
 export function applySurgicalPatches(
   code: string,
   patches: Array<{ find: string; replace: string }> | { patches: Array<{ find: string; replace: string }> }
