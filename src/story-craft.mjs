@@ -640,14 +640,21 @@ export function auditScriptAntiSlop(
 
   if (cap) {
     const isStoryPace = paceSpec.id === "story";
-    const effWordsMin = isStoryPace ? paceSpec.targetWordsMin : cap.targetWordsMin;
-    const effWordsMax = isStoryPace ? paceSpec.targetWordsMax : cap.targetWordsMax;
-    const effTotalMustShowMax = isStoryPace ? paceSpec.maxTotalMustShow : cap.maxTotalMustShow;
-    const sceneMustShowIssueLimit = budgetKey === "strict" ? cap.maxMustShowPerScene : cap.maxMustShowPerScene + 1;
-    const totalMustShowIssueLimit = budgetKey === "strict" ? effTotalMustShowMax : effTotalMustShowMax + 2;
+    const isStrict = budgetKey === "strict";
+    const effWordsMin = isStoryPace
+      ? (isStrict ? Math.min(paceSpec.targetWordsMin, Math.round(cap.targetWordsMin * 1.45)) : paceSpec.targetWordsMin)
+      : cap.targetWordsMin;
+    const effWordsMax = isStoryPace
+      ? (isStrict ? Math.min(paceSpec.targetWordsMax, Math.round(cap.targetWordsMax * 1.45)) : paceSpec.targetWordsMax)
+      : cap.targetWordsMax;
+    const effTotalMustShowMax = isStoryPace
+      ? (isStrict ? Math.min(paceSpec.maxTotalMustShow, Math.round(cap.maxTotalMustShow * 1.5)) : paceSpec.maxTotalMustShow)
+      : cap.maxTotalMustShow;
+    const sceneMustShowIssueLimit = isStrict ? cap.maxMustShowPerScene : cap.maxMustShowPerScene + 1;
+    const totalMustShowIssueLimit = isStrict ? effTotalMustShowMax : effTotalMustShowMax + 2;
     const totalWordsIssueLimit = isStoryPace
-      ? paceSpec.hardWordsMax
-      : (budgetKey === "strict" ? cap.targetWordsMax + 20 : cap.targetWordsMax + 30);
+      ? (isStrict ? Math.min(paceSpec.hardWordsMax, effWordsMax + 25) : paceSpec.hardWordsMax)
+      : (isStrict ? cap.targetWordsMax + 20 : cap.targetWordsMax + 30);
 
     if (maxSceneMustShow > sceneMustShowIssueLimit) {
       issues.push(
@@ -1092,7 +1099,7 @@ CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
    - Lock the exact paper/backdrop, ink, typography, accent palette, and gauge style ("${gaugeStyleHint}") of the chosen visual world across EVERY scene (no rainbow palettes, no emoji spam, no generic card-soup, and ZERO mood mismatch!).
 3. ASSET-LOCKED STORYBOARD & MATCH-CUT CONTINUITY ("${resolvedEnding.id}" — ${resolvedEnding.name}):
    - CORE THESIS LOCK: "${storyPlan.coreThesis || topicSpec.title}" — keep EVERY scene visually unified around this ONE thesis!
-   - SHARED HERO ASSET BIBLE (CRITICAL — ZERO VISUAL DRIFT ACROSS CUTS!): Whenever a primary visual subject (artwork, machine, molecule, building, map, or physical object) appears in 2 or more scenes, define it ONCE inside \`heroAssets\` with exact \`canonicalSpecs\` (exact item counts, proportions, silhouette, key landmarks — e.g. "exact 3 wooden boats with 30 crouched rowers, never 1 or 2") and named controllable \`layers\` (e.g., \`["sky", "waveBase", "indigoTint", "prussianBlue", "foamClaws", "boats", "fuji", "keyblockGrain"]\`). Impulse authors that canonical master SVG plate ONCE in Stage 2.5 and injects it via \`api.hero(id)\` so every scene mounts the EXACT SAME illustration instead of redrawing conflicting versions!
+   - SHARED HERO ASSET BIBLE (CRITICAL — ZERO VISUAL DRIFT ACROSS CUTS!): Whenever a primary visual subject (artwork, machine, molecule, building, map, or physical object) appears in 2 or more scenes, define it ONCE inside \`heroAssets\` with exact \`canonicalSpecs\` (exact item counts, proportions, silhouette, key landmarks — e.g. "exact 3 concentric rotor stages with 8 blades each, never 2 or 4") and named controllable \`layers\` (e.g., \`["backdrop", "chassis", "fluidPath", "primaryAccent", "fineDetails", "annotations"]\`). Impulse authors that canonical master SVG plate ONCE in Stage 2.5 and injects it via \`api.hero(id)\` so every scene mounts the EXACT SAME illustration instead of redrawing conflicting versions!
    - UNIFORM HEADER LOCK: Choose ONE consistent \`headerLock\` format across ALL scenes (e.g. "PLATE 01 · TITLE" or "01 · TITLE" or "NONE") so prefixes never shift between scenes!
    - ANCHORED MATCH-CUTS: Give each scene explicit \`entryAnchor\` and \`exitAnchor\` (\`{ motif, xPct, yPct, scale }\` in 0..100 stage coordinates) so cuts hand off smoothly across scenes!
    - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS, ZERO 2-BOX FALLBACKS & ZERO VISUAL TOPIC DRIFT!): Visually close Scene 1's exact opening subject & "${storyPlan.closingPayoff || "closing payoff"}" — ${resolvedEnding.autoUnDim ? "on the final scene's closing beat, dissolve any split comparison boxes into ONE unified, full-bleed composed closing illustration at 100% clarity (never leave earlier panels stranded at 20% opacity or trapped inside two stiff boxes!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "on the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "on the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}

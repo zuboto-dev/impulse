@@ -82,7 +82,7 @@ import {
 import { parseFilmCriticJson, resolveCriticProviders, critiqueSceneFrames } from "../src/film-critic.mjs";
 import { IMPULSE_SYMBOLS, SYMBOL_DOMAINS, suggestSymbolsForTopic, SYMBOLS_BROWSER_SOURCE } from "../src/symbols.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { exportImpulseVideo, VIDEO_EXPORT_PRESETS } from "../src/exporter-video.mjs";
+import { exportImpulseVideo, buildVideoExportHarnessHtml, VIDEO_EXPORT_PRESETS } from "../src/exporter-video.mjs";
 import { exportImpulsePptx, exportImpulsePdf, buildMinimalZip } from "../src/exporter-deck.mjs";
 import { exportImpulseSlides, compileSlidesDeckBundle } from "../src/exporter-slides.mjs";
 import { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport } from "../src/ingest.mjs";
@@ -3320,9 +3320,29 @@ await test("Studio-Ready Pipeline: Natural Story Pacing, Asset-Locked Storyboard
     };
   }`;
   assert.doesNotThrow(() => validateImpulseHeroJs(validHeroCode, "hero_demo_wave"));
-  assert.throws(() => validateImpulseHeroJs(`function hero_demo_wave(api) { fetch("x"); }`, "hero_demo_wave"), /Forbidden CSP token/);
+  assert.throws(() => validateImpulseHeroJs(`function hero_demo_wave(api) { fetch("x"); }`, "hero_demo_wave"), /Forbidden token/);
+  assert.throws(() => validateImpulseHeroJs(`function hero_demo_wave(api) { return Math.random(); }`, "hero_demo_wave"), /Forbidden token/);
+  assert.throws(() => validateImpulseHeroJs(`function wrong_name(api) { return {}; }`, "hero_demo_wave"), /Missing hero factory declaration/);
 
-  // 5. Player & Slides compilers embed HERO_REGISTRY cleanly with zero CSP leaks
+  // 4b. strict intake stays authoritative even under story pacing
+  const strictOverStory = auditScriptAntiSlop(
+    {
+      coreThesis: "Synthetic Prussian blue traveled from Berlin to Edo and reshaped prints.",
+      scenes: Array.from({ length: 5 }, (_, idx) => ({
+        id: `s${idx + 1}`,
+        narration: Array(55).fill(`word${idx}`).join(" ") + " 1831 Berlin Prussian blue.",
+        mustShowExact: ["1831", "Berlin"],
+      })),
+    },
+    { title: "Strict Story Cap Test", facts: ["1831", "Berlin", "1706", "30 men", "Paris"] },
+    { vibe: "editorial", intakeBudget: "strict", pace: "story" }
+  );
+  assert.ok(
+    strictOverStory.issues.some((x) => /Cognitive intake overload.*27[0-9]|28[0-9]|29[0-9]|300/i.test(x) || /spoken words/i.test(x)),
+    `Strict intake under story pace must cap verbose scripts (got issues: ${JSON.stringify(strictOverStory.issues)})`
+  );
+
+  // 5. Player, Video Export & Slides compilers embed HERO_REGISTRY cleanly with zero CSP leaks
   const heroEntry = { id: "demo_wave", fnName: "hero_demo_wave", code: validHeroCode };
   const sceneUsingHero = `function mount_hr_s1(root, api) {
     const st = api.createStage(root, { fill: "#f5edd9", color: "#1c1917" });
@@ -3368,6 +3388,31 @@ await test("Studio-Ready Pipeline: Natural Story Pacing, Asset-Locked Storyboard
     heroAssets: [heroEntry],
   });
   assert.ok(slidesBundle.script.includes("function hero_demo_wave(") && slidesBundle.script.includes("HERO_REGISTRY"));
+
+  const videoHarness = buildVideoExportHarnessHtml({
+    viewport: "desktop",
+    renderW: 1280,
+    renderH: 720,
+    logicalW: 960,
+    logicalH: 540,
+    vibe: "editorial",
+    themeBackdrop: "#f5edd9",
+    captionTheme: "precision",
+    themeAccent: "#0f4c81",
+    themeAlert: "#c8402f",
+    themeWin: "#0f766e",
+    includeSubtitles: true,
+    totalDurationSec: 6,
+    timelineScenes: [{ id: "s1", s: 0, e: 6, durationSec: 6, layout: "editorial-poster", fnName: "mount_hr_s1", shortLabel: "1 · Plate", beatStarts: [0.2, 2.0, 4.0] }],
+    mergedChunks: [],
+    wordMaps: [{}],
+    sceneCodes: [sceneUsingHero],
+    fnNames: ["mount_hr_s1"],
+    heroAssets: [heroEntry],
+    assets: {},
+  });
+  assert.ok(videoHarness.includes("function hero_demo_wave(") && videoHarness.includes("HERO_REGISTRY"), "Video export harness must inject HERO_REGISTRY");
+  assert.ok(!/https?:\/\//.test(videoHarness), "Video export harness with heroAssets must remain 100% CSP-safe");
 
   // 6. Live Chrome proof: auditHeroAsset + auditScene with heroAssets passes 0/0/0 D/T/M!
   if (detectChromeBinary()) {

@@ -272,17 +272,17 @@ function stitchGrid(imgPaths, outPath, { cols, tileW, tileH, pad = 3 }) {
     (_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`
   );
   const totalSlots = rows * cols;
-  let needBlank = false;
-  for (let k = n; k < totalSlots; k++) needBlank = true;
-  if (needBlank) {
-    filters.push(`color=c=#1e293b:s=${fullW}x${fullH}:d=1[blank]`);
+  const blanksNeeded = Math.max(0, totalSlots - n);
+  for (let b = 0; b < blanksNeeded; b++) {
+    filters.push(`color=c=#1e293b:s=${fullW}x${fullH}:d=1[blank${b}]`);
   }
   const rowLabels = [];
+  let blankCursor = 0;
   for (let r = 0; r < rows; r++) {
     const inputs = [];
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
-      inputs.push(idx < n ? `[v${idx}]` : "[blank]");
+      inputs.push(idx < n ? `[v${idx}]` : `[blank${blankCursor++}]`);
     }
     if (cols === 1) {
       rowLabels.push(inputs[0]);
@@ -348,6 +348,7 @@ export async function prepareBuildEvalBundle(
         layoutId: s.layout || "editorial-poster",
         mustShowExact: s.mustShowExact || [],
         assets: cache.assets || manifest.assets || {},
+        heroAssets: Array.isArray(cache.heroAssets) ? cache.heroAssets : [],
         intakeBudget: "balanced",
         isFinalScene: i === scenes.length - 1,
         endingArchetype: cache.blueprint?.endingArchetype || "bookend_mirror",

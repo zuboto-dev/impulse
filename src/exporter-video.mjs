@@ -306,6 +306,7 @@ function loadBuildTimeline({ buildDir, manifest, cache }) {
     wordMaps,
     sceneCodes,
     fnNames,
+    heroAssets: Array.isArray(cache?.heroAssets) ? cache.heroAssets : [],
   };
 }
 
@@ -337,8 +338,12 @@ export function buildVideoExportHarnessHtml({
   wordMaps,
   sceneCodes,
   fnNames,
+  heroAssets = [],
   assets,
 }) {
+  const validHeroes = Array.isArray(heroAssets) ? heroAssets.filter((h) => h && h.id && h.fnName && h.code) : [];
+  const heroDefsCode = validHeroes.map((h) => h.code).join("\n\n");
+  const heroRegistryLiteral = `{ ${validHeroes.map((h) => `${JSON.stringify(h.id)}: ${h.fnName}`).join(", ")} }`;
   const isKinetic = vibe === "punchy" || vibe === "doomscroll";
   const capTheme = captionTheme || "precision";
   const capAccent =
@@ -557,7 +562,9 @@ export function buildVideoExportHarnessHtml({
     return "";
   }
   ${MOTION_KIT_BROWSER_SOURCE}
-  const api = createImpulseApi(SVG_NS, DATA.assets || {});
+  ${heroDefsCode}
+  const HERO_REGISTRY = ${heroRegistryLiteral};
+  const api = createImpulseApi(SVG_NS, DATA.assets || {}, null, HERO_REGISTRY);
   ${sceneCodes.join("\n\n")}
   const MOUNTERS = [${fnNames.join(", ")}];
 
@@ -1164,6 +1171,7 @@ async function renderSingleViewport({
     wordMaps: timeline.wordMaps,
     sceneCodes: timeline.sceneCodes,
     fnNames: timeline.fnNames,
+    heroAssets: timeline.heroAssets || [],
     assets,
   });
   await fs.writeFile(harnessPath, harnessHtml, "utf8");

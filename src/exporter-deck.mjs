@@ -485,7 +485,8 @@ async function loadBuildContext(buildDir) {
     dark: Boolean(toneLock?.dark),
   };
 
-  return { meta, scenes, assets };
+  const heroAssets = Array.isArray(scenesCache?.heroAssets) ? scenesCache.heroAssets : [];
+  return { meta, scenes, assets, heroAssets };
 }
 
 function extractBeatSpokenText(scene, beatIdx) {
@@ -780,7 +781,10 @@ async function withChromeSession(fn, { chromeBinary } = {}) {
 // 5. Shared Keyframe Capturer (`captureDeckSlides`) — 100% CSP-Safe HTML/JS
 // ---------------------------------------------------------------------------
 
-function buildCaptureHarnessHtml({ scenes, assets, width, height, backdrop }) {
+function buildCaptureHarnessHtml({ scenes, assets, heroAssets = [], width, height, backdrop }) {
+  const validHeroes = Array.isArray(heroAssets) ? heroAssets.filter((h) => h && h.id && h.fnName && h.code) : [];
+  const heroDefsCode = validHeroes.map((h) => h.code).join("\n\n");
+  const heroRegistryLiteral = `{ ${validHeroes.map((h) => `${JSON.stringify(h.id)}: ${h.fnName}`).join(", ")} }`;
   const sceneMeta = scenes.map((sc) => ({
     id: sc.id,
     durationSec: sc.durationSec,
@@ -831,7 +835,9 @@ function buildCaptureHarnessHtml({ scenes, assets, width, height, backdrop }) {
   const ASSETS = ${safeJsonForScript(assets || {})};
   const SVG_NS = document.getElementById("nsSeed").namespaceURI;
   ${MOTION_KIT_BROWSER_SOURCE}
-  const api = createImpulseApi(SVG_NS, ASSETS);
+  ${heroDefsCode}
+  const HERO_REGISTRY = ${heroRegistryLiteral};
+  const api = createImpulseApi(SVG_NS, ASSETS, null, HERO_REGISTRY);
   ${sceneCodeBlock}
   const MOUNTERS = [${fnNames}];
   const root = document.getElementById("stageRoot");
@@ -1150,7 +1156,7 @@ export async function captureDeckSlides({
           clip: { x: 0, y: 0, width: geom.cssW, height: geom.cssH, scale: geom.clipScale },
         };
 
-  const { meta, scenes, assets } = await loadBuildContext(buildDir);
+  const { meta, scenes, assets, heroAssets } = await loadBuildContext(buildDir);
 
   const runCapture = async (session) => {
     const { sendTab, navigateAndWait, waitForImagesAndPaint, tmpDir } = session;
@@ -1228,6 +1234,7 @@ export async function captureDeckSlides({
       buildCaptureHarnessHtml({
         scenes,
         assets,
+        heroAssets,
         width: geom.cssW,
         height: geom.cssH,
         backdrop: meta.backdrop,

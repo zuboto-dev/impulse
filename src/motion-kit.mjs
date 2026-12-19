@@ -2967,19 +2967,24 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null, heroRegist
 
   function hero(id, opts = {}) {
     const rawKey = String(id || "").trim();
-    const normKey = rawKey.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+    const normKey = rawKey.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
     const factory = _heroReg[rawKey] || _heroReg[normKey];
     if (typeof factory !== "function") {
       throw new Error("Unknown Impulse hero asset \\"" + rawKey + "\\". Available: " + (Object.keys(_heroReg).join(", ") || "(none)"));
     }
-    const prefix = (opts && opts.prefix) ? String(opts.prefix) : ("hr_" + (++_heroSeq) + "_");
+    const gScope = typeof globalThis !== "undefined" ? globalThis : (typeof window !== "undefined" ? window : null);
+    const globalSeq = gScope ? (gScope.__impHeroGlobalSeq = (gScope.__impHeroGlobalSeq || 0) + 1) : (++_heroSeq);
+    const prefix = (opts && opts.prefix) ? String(opts.prefix) : ("hr_" + (normKey || "a").slice(0, 10) + "_" + globalSeq + "_");
     const built = factory(apiSelf, { ...(opts || {}), prefix });
     const rootNode = built && built.root ? built.root : (built && built.nodeType === 1 ? built : el("g"));
     try { rootNode.setAttribute("data-imp-hero", rawKey || normKey); } catch (_) {}
     const layers = (built && built.layers && typeof built.layers === "object") ? built.layers : {};
-    const bounds = (built && built.bounds && typeof built.bounds === "object")
-      ? { w: Number(built.bounds.w) || 960, h: Number(built.bounds.h) || 540 }
-      : { w: 960, h: 540 };
+    const rawW = Number(built?.bounds?.w);
+    const rawH = Number(built?.bounds?.h);
+    const bounds = {
+      w: Number.isFinite(rawW) && rawW > 0 ? rawW : 960,
+      h: Number.isFinite(rawH) && rawH > 0 ? rawH : 540,
+    };
     const setState = typeof built?.setState === "function"
       ? built.setState
       : function defaultHeroSetState(st = {}) {
@@ -2989,11 +2994,15 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null, heroRegist
           }
         };
     function fitToBox(x, y, w, h, mode = "contain") {
-      const sx = w / Math.max(1, bounds.w);
-      const sy = h / Math.max(1, bounds.h);
+      const fx = Number.isFinite(Number(x)) ? Number(x) : 0;
+      const fy = Number.isFinite(Number(y)) ? Number(y) : 0;
+      const fw = Number.isFinite(Number(w)) && Number(w) > 0 ? Number(w) : bounds.w;
+      const fh = Number.isFinite(Number(h)) && Number(h) > 0 ? Number(h) : bounds.h;
+      const sx = fw / Math.max(1, bounds.w);
+      const sy = fh / Math.max(1, bounds.h);
       const sc = mode === "cover" ? Math.max(sx, sy) : Math.min(sx, sy);
-      const dx = x + (w - bounds.w * sc) / 2;
-      const dy = y + (h - bounds.h * sc) / 2;
+      const dx = fx + (fw - bounds.w * sc) / 2;
+      const dy = fy + (fh - bounds.h * sc) / 2;
       rootNode.setAttribute("transform", "translate(" + dx.toFixed(1) + "," + dy.toFixed(1) + ") scale(" + sc.toFixed(4) + ")");
       return { x: dx, y: dy, scale: sc };
     }

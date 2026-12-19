@@ -579,16 +579,28 @@ export function validateImpulseSceneJs(code, fnName) {
 }
 
 export function validateImpulseHeroJs(code, fnName) {
-  new Function("api", "opts", code + `\nif (typeof ${fnName} !== "function") throw new Error("Missing ${fnName}");`);
+  const safeFn = String(fnName || "").trim();
+  if (!safeFn || !/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(safeFn)) {
+    throw new Error(`Invalid hero function name: ${fnName}`);
+  }
+  const fnRe = new RegExp(`\\bfunction\\s+${safeFn}\\s*\\(`);
+  if (!fnRe.test(String(code || ""))) {
+    throw new Error(`Missing hero factory declaration: function ${safeFn}(api, opts)`);
+  }
+  new Function("api", "opts", code + `\nif (typeof ${safeFn} !== "function") throw new Error("Missing ${safeFn}");`);
   const forbidden = [
     { name: "fetch(", re: /\bfetch\s*\(/ },
     { name: "XMLHttpRequest", re: /\bXMLHttpRequest\b/ },
     { name: "new WebSocket(", re: /\bnew\s+WebSocket\s*\(/ },
+    { name: "setTimeout(", re: /\bsetTimeout\s*\(/ },
+    { name: "setInterval(", re: /\bsetInterval\s*\(/ },
+    { name: "requestAnimationFrame(", re: /\brequestAnimationFrame\s*\(/ },
+    { name: "Math.random(", re: /\bMath\.random\s*\(/ },
     { name: "http://", re: /http:\/\// },
     { name: "https://", re: /https:\/\// },
     { name: "data-theme=", re: /data-theme=/ },
   ];
   for (const fp of forbidden) {
-    if (fp.re.test(code)) throw new Error(`Forbidden CSP token in hero rig: ${fp.name}`);
+    if (fp.re.test(code)) throw new Error(`Forbidden token in hero rig: ${fp.name}`);
   }
 }
