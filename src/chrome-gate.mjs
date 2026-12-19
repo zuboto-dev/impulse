@@ -245,9 +245,12 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
 
     // 2B. Open foreground strokes/curves/lines of ANY size (>44px voyage paths, connectors, dividers) sampled along visible geometry
     // Restrict opaque occluders to <rect> whose bounding box equals its exact painted area (no curved-shape false occlusions).
+    // Include rects with solid fillOpacity >= 0.85 even during a parent <g> crossfade (effectiveOpacity >= 0.35),
+    // verifying occ.op >= textOp - 0.05 in isStrokeOccludedFromText so a shared fading callout card accurately occludes strokes behind it.
     const opaqueOccluders = primarySvg ? [...primarySvg.querySelectorAll("rect")].map((el) => {
       if (!isVisible(el) || isIgnoredLayer(el)) return null;
-      if (effectiveOpacity(el) < 0.85) return null;
+      const op = effectiveOpacity(el);
+      if (op < 0.35) return null;
       const cs = getComputedStyle(el);
       if (!cs.fill || cs.fill === "none" || cs.fill === "transparent" || cs.fill === "rgba(0, 0, 0, 0)" || cs.fill.startsWith("url(")) return null;
       if (parseFloat(cs.fillOpacity || "1") < 0.85) return null;
@@ -255,15 +258,17 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
       if (alphaMatch && parseFloat(alphaMatch[1]) < 0.85) return null;
       const b = toBox(el);
       if (!b || b.w < 20 || b.h < 14) return null;
-      return { el, ...b };
+      return { el, op, ...b };
     }).filter(Boolean) : [];
 
     function isStrokeOccludedFromText(strokeEl, textItem) {
       if (!textItem.el || !strokeEl) return false;
       // Bit 4 = DOCUMENT_POSITION_FOLLOWING: if stroke comes AFTER text, it paints ON TOP of text (never occluded!)
       if (textItem.el.compareDocumentPosition(strokeEl) & 4) return false;
+      const textOp = effectiveOpacity(textItem.el);
       for (const occ of opaqueOccluders) {
         if (occ.el === strokeEl || occ.el === textItem.el) continue;
+        if (occ.op < Math.min(0.85, textOp - 0.05)) continue;
         if (occ.x <= textItem.x + 1 && occ.right >= textItem.right - 1 && occ.y <= textItem.y + 1 && occ.bottom >= textItem.bottom - 1) {
           const afterStroke = Boolean(strokeEl.compareDocumentPosition(occ.el) & 4);
           const beforeText = Boolean(occ.el.compareDocumentPosition(textItem.el) & 4);
@@ -676,12 +681,14 @@ export async function createChromeAuditPool() {
       buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets, isFinalScene, endingArchetype, autoUnDim }),
       "utf8"
     );
-    return auditHarnessFile({ htmlPath, chunks, layoutId, mustShowExact, intakeBudget, isFinalScene, autoUnDim, qaDir, tag });
+    return auditHarnessFile({ htmlPath, chunks, durationSec, beatStarts, layoutId, mustShowExact, intakeBudget, isFinalScene, autoUnDim, qaDir, tag });
   }
 
   async function auditHarnessFile({
     htmlPath,
     chunks = [],
+    durationSec = 0,
+    beatStarts = [],
     layoutId = "chambers",
     mustShowExact = [],
     intakeBudget = "balanced",
@@ -873,7 +880,20 @@ export async function createChromeAuditPool() {
         computeFrameMotionPct(deskImgs[3], deskImgs[5]).changedAreaPct
       );
 
-      const missingFacts = checkMustShowCoverage(mustShowExact, renderedTexts);
+      let missingFacts = checkMustShowCoverage(mustShowExact, renderedTexts);
+      // If a fact landed briefly mid-beat between the 6 standard probe fracs (e.g. Beat 0 second half),
+      // do a lightweight DOM-only check at each beat midpoint (zero screenshots, <10ms) before flagging it missing.
+      if (missingFacts.length > 0 && durationSec > 0 && Array.isArray(beatStarts) && beatStarts.length > 0) {
+        for (let bi = 0; bi < beatStarts.length && missingFacts.length > 0; bi++) {
+          const b0 = Number(beatStarts[bi]) || 0;
+          const b1 = bi + 1 < beatStarts.length ? Number(beatStarts[bi + 1]) || durationSec : durationSec;
+          const midFrac = Math.max(0.05, Math.min(0.95, (b0 + Math.max(0.6, (b1 - b0) * 0.65)) / durationSec));
+          await send("Runtime.evaluate", { expression: `window.__qaStep(${midFrac.toFixed(4)}, "desktop")`, returnByValue: true });
+          const dr = await send("Runtime.evaluate", { expression: deskDomExpr, returnByValue: true });
+          if (dr.result?.value?.renderedText) renderedTexts.push(dr.result.value.renderedText);
+          missingFacts = checkMustShowCoverage(mustShowExact, renderedTexts);
+        }
+      }
       const avgActiveWords = activeWordSamples.length
         ? Number((activeWordSamples.reduce((a, b) => a + b, 0) / activeWordSamples.length).toFixed(1))
         : 0;

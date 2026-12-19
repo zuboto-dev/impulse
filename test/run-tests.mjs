@@ -105,10 +105,15 @@ import {
 import { createPerfTracker, resolveModelPricing } from "../src/perf-telemetry.mjs";
 import { buildImpulseBatch } from "../src/batch-runner.mjs";
 import {
+  EVAL_VISUAL_AXES,
+  EVAL_STORY_AXES,
+  EVAL_MOTION_AUDIO_AXES,
   EVAL_RUBRIC_AXES,
   analyzeFrameCraftMetrics,
+  analyzeVideoAudioMetrics,
   assignBlindAbSlots,
   buildBlindAbJudgePrompt,
+  buildBlindMp4JudgePrompt,
   evaluateBlindAbVerdict,
 } from "../src/eval-gate.mjs";
 import { pathToFileURL } from "node:url";
@@ -2775,9 +2780,12 @@ await test("Stage 0 Context Rebuilder & Multi-Part Series Engine: auto-split cal
   }
 });
 
-// 34. Fail-Closed Blind A/B Multimodal Quality Gate & Pixel Craft Metrics
-await test("Blind A/B Multimodal Eval Gate: slot randomization, median-bg pixel craft metrics & fail-closed verdict rules", async () => {
-  assert.equal(EVAL_RUBRIC_AXES.length, 5);
+// 34. Fail-Closed 5-Gate Blind A/B Multimodal Eval Gate (Visual + Storyline + MP4 Video/Audio + Pixel/Audio Telemetry)
+await test("Blind A/B Multimodal Eval Gate: independent Visual, Storyline & MP4 Video/Audio gates + pixel/audio telemetry", async () => {
+  assert.equal(EVAL_VISUAL_AXES.length, 3);
+  assert.equal(EVAL_STORY_AXES.length, 3);
+  assert.equal(EVAL_MOTION_AUDIO_AXES.length, 2);
+  assert.equal(EVAL_RUBRIC_AXES.length, 7);
 
   // Deterministic seeded assignment & slot symmetry
   const sA = assignBlindAbSlots({ goldenDir: "/tmp/gold", candidateDir: "/tmp/cand", seed: 101 });
@@ -2792,72 +2800,169 @@ await test("Blind A/B Multimodal Eval Gate: slot randomization, median-bg pixel 
   }
   assert.ok(sawA && sawB, "Blind A/B randomization must span both A and B slot orders");
 
-  // Judge prompt must stay 100% blind (never leak 'golden' or 'candidate') & IP-free
-  const prompt = buildBlindAbJudgePrompt({
-    bundleA: { deskSheetPath: "/tmp/a_d.jpg", mobSheetPath: "/tmp/a_m.jpg", durationSec: "77.6", sceneCount: 4, scriptText: "Scene 1: Test" },
-    bundleB: { deskSheetPath: "/tmp/b_d.jpg", mobSheetPath: "/tmp/b_m.jpg", durationSec: "72.4", sceneCount: 4, scriptText: "Scene 1: Test" },
-    topicTitle: "The Great Wave",
-  });
-  assert.ok(!/\bgolden\b|\bcandidate\b/i.test(prompt), "Blind judge prompt must never leak golden/candidate labels");
+  // Both Visual+Story AND MP4 Video+Audio judge prompts must stay 100% blind & IP-free
+  const bA = { deskSheetPath: "/tmp/a_d.jpg", mobSheetPath: "/tmp/a_m.jpg", mp4Path: "/tmp/preview_A.mp4", durationSec: "77.6", sceneCount: 4, scriptText: "Scene 1: Test" };
+  const bB = { deskSheetPath: "/tmp/b_d.jpg", mobSheetPath: "/tmp/b_m.jpg", mp4Path: "/tmp/preview_B.mp4", durationSec: "72.4", sceneCount: 4, scriptText: "Scene 1: Test" };
+  const prompt = buildBlindAbJudgePrompt({ bundleA: bA, bundleB: bB, topicTitle: "The Great Wave" });
+  const mp4Prompt = buildBlindMp4JudgePrompt({ bundleA: bA, bundleB: bB, topicTitle: "The Great Wave" });
+  assert.ok(!/\bgolden\b|\bcandidate\b/i.test(prompt), "Visual+Story blind prompt must never leak golden/candidate labels");
+  assert.ok(!/\bgolden\b|\bcandidate\b/i.test(mp4Prompt), "MP4 video+audio blind prompt must never leak golden/candidate labels");
+  assert.ok(prompt.includes("hookAndPurpose") && prompt.includes("causalClarityAndComprehension") && prompt.includes("endingSatisfaction"));
+  assert.ok(mp4Prompt.includes("motionAndVisualSync") && mp4Prompt.includes("audioPacingAndDelivery"));
   assertReferenceFree(prompt, "test_blind_ab_prompt");
+  assertReferenceFree(mp4Prompt, "test_blind_mp4_prompt");
 
-  // Fail-closed rejection when candidate loses, has min axis < 7.0, has critical flaw, or fails Chrome QA
   const assign = {
     A: { role: "golden", dir: "/tmp/gold" },
     B: { role: "candidate", dir: "/tmp/cand" },
     goldenSlot: "A",
     candidateSlot: "B",
   };
-  const loseVerdict = evaluateBlindAbVerdict(
+
+  // Case 1: Pretty visuals (9.2) CANNOT hide a weak/disconnected storyline (5.8) — Story Gate fails closed!
+  const weakStoryVerdict = evaluateBlindAbVerdict(
     {
-      winner: "A",
-      margin: "clear",
+      winner: "B",
+      visualWinner: "B",
+      storyWinner: "A",
+      margin: "narrow",
       scores: {
-        A: { visualRichnessAndFullBleed: 8.5, heroSubjectClarity: 9.0, alignmentAndPolish: 8.0, storyAndEnding: 8.2, overallWatchability: 8.4 },
-        B: { visualRichnessAndFullBleed: 3.5, heroSubjectClarity: 4.0, alignmentAndPolish: 6.5, storyAndEnding: 6.0, overallWatchability: 4.2 },
+        A: { visualRichnessAndFullBleed: 7.8, heroSubjectClarity: 8.0, alignmentAndPolish: 7.8, hookAndPurpose: 8.4, causalClarityAndComprehension: 8.2, endingSatisfaction: 8.0, overallWatchability: 8.0 },
+        B: { visualRichnessAndFullBleed: 9.2, heroSubjectClarity: 9.4, alignmentAndPolish: 9.0, hookAndPurpose: 6.2, causalClarityAndComprehension: 5.8, endingSatisfaction: 6.0, overallWatchability: 8.1 },
       },
-      criticalFlaws: { A: [], B: ["Washed-out 20%-opacity ghost wireframe"] },
-      verdictReason: "A is full-bleed and vivid; B is washed out.",
+      criticalFlaws: { A: [], B: [] },
+      verdictReason: "B looks gorgeous visually but its storyline feels disconnected.",
     },
     assign,
     { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
   );
-  assert.equal(loseVerdict.candidatePassed, false);
-  assert.equal(loseVerdict.winnerRole, "golden");
-  assert.ok(loseVerdict.rejectionReasons.length >= 3);
+  assert.equal(weakStoryVerdict.candidatePassed, false, "Weak story must fail closed even when visuals win");
+  assert.equal(weakStoryVerdict.gates.visual, true);
+  assert.equal(weakStoryVerdict.gates.story, false);
 
-  const winScores = {
+  // Case 2: Strong story (9.0) CANNOT hide washed-out visuals (4.5) — Visual Gate fails closed!
+  const weakVisualVerdict = evaluateBlindAbVerdict(
+    {
+      winner: "A",
+      visualWinner: "A",
+      storyWinner: "B",
+      margin: "clear",
+      scores: {
+        A: { visualRichnessAndFullBleed: 8.2, heroSubjectClarity: 8.4, alignmentAndPolish: 8.0, hookAndPurpose: 7.8, causalClarityAndComprehension: 7.8, endingSatisfaction: 7.6, overallWatchability: 8.0 },
+        B: { visualRichnessAndFullBleed: 4.5, heroSubjectClarity: 4.8, alignmentAndPolish: 6.5, hookAndPurpose: 9.0, causalClarityAndComprehension: 8.8, endingSatisfaction: 8.8, overallWatchability: 6.2 },
+      },
+      criticalFlaws: { A: [], B: ["Washed-out 20%-opacity ghost wireframe"] },
+      verdictReason: "B tells a great story but visuals are washed-out wireframes.",
+    },
+    assign,
+    { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
+  );
+  assert.equal(weakVisualVerdict.candidatePassed, false);
+  assert.equal(weakVisualVerdict.gates.story, true);
+  assert.equal(weakVisualVerdict.gates.visual, false);
+
+  // Case 3: Visual+Story pass, AND MP4 Video+Audio pass -> candidatePassed === true!
+  const strongVisualStory = {
     winner: "B",
-    margin: "narrow",
+    visualWinner: "B",
+    storyWinner: "B",
+    margin: "clear",
     scores: {
-      A: { visualRichnessAndFullBleed: 8.0, heroSubjectClarity: 8.2, alignmentAndPolish: 7.8, storyAndEnding: 8.0, overallWatchability: 8.0 },
-      B: { visualRichnessAndFullBleed: 8.4, heroSubjectClarity: 8.5, alignmentAndPolish: 8.6, storyAndEnding: 8.2, overallWatchability: 8.5 },
+      A: { visualRichnessAndFullBleed: 7.6, heroSubjectClarity: 8.0, alignmentAndPolish: 7.6, hookAndPurpose: 7.8, causalClarityAndComprehension: 7.8, endingSatisfaction: 7.4, overallWatchability: 7.7 },
+      B: { visualRichnessAndFullBleed: 8.6, heroSubjectClarity: 8.8, alignmentAndPolish: 8.4, hookAndPurpose: 8.6, causalClarityAndComprehension: 8.5, endingSatisfaction: 8.4, overallWatchability: 8.6 },
     },
     criticalFlaws: { A: [], B: [] },
-    verdictReason: "B matches full-bleed richness with crisper alignment.",
+    polishNotes: { A: [], B: ["Minor tweak"] },
+    verdictReason: "B wins clearly on both visual richness and cohesive storytelling.",
   };
-  const passVerdict = evaluateBlindAbVerdict(winScores, assign, { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } });
-  assert.equal(passVerdict.candidatePassed, true);
-  assert.equal(passVerdict.winnerRole, "candidate");
+  const strongMp4Verdict = {
+    winner: "B",
+    margin: "clear",
+    scores: {
+      A: { motionAndVisualSync: 7.8, audioPacingAndDelivery: 7.6, hookAndPurpose: 7.8, causalClarityAndComprehension: 7.7, endingSatisfaction: 7.5, overallWatchability: 7.7 },
+      B: { motionAndVisualSync: 8.6, audioPacingAndDelivery: 8.5, hookAndPurpose: 8.7, causalClarityAndComprehension: 8.6, endingSatisfaction: 8.5, overallWatchability: 8.6 },
+    },
+    criticalVideoAudioFlaws: { A: [], B: [] },
+    polishNotes: { A: [], B: [] },
+    verdictReason: "B's 60fps animation, vocal pacing, and plagal ending land seamlessly.",
+  };
+  const allPass = evaluateBlindAbVerdict(strongVisualStory, assign, {
+    candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 },
+    rawVideoJudge: strongMp4Verdict,
+  });
+  assert.equal(allPass.candidatePassed, true);
+  assert.equal(allPass.gates.visual, true);
+  assert.equal(allPass.gates.story, true);
+  assert.equal(allPass.gates.motionAudio, true);
+  assert.equal(allPass.gates.qa, true);
 
-  const qaFailVerdict = evaluateBlindAbVerdict(winScores, assign, { candidateQa: { deskIssues: 1, tabIssues: 0, mobIssues: 0 } });
-  assert.equal(qaFailVerdict.candidatePassed, false, "Even a winning blind judge score must fail closed if Chrome QA > 0");
+  // Case 4: Desynced/clipping MP4 video+audio fails closed even when still+script won!
+  const badMp4Verdict = {
+    ...strongMp4Verdict,
+    winner: "A",
+    scores: {
+      ...strongMp4Verdict.scores,
+      B: { motionAndVisualSync: 5.5, audioPacingAndDelivery: 5.2, hookAndPurpose: 8.2, causalClarityAndComprehension: 8.0, endingSatisfaction: 7.8, overallWatchability: 6.2 },
+    },
+    criticalVideoAudioFlaws: { A: [], B: ["Narration clips mid-sentence at 0:42 and scene freezes for 3s"] },
+  };
+  const mp4Fail = evaluateBlindAbVerdict(strongVisualStory, assign, {
+    candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 },
+    rawVideoJudge: badMp4Verdict,
+  });
+  assert.equal(mp4Fail.candidatePassed, false, "MP4 audio/motion regression must fail closed even if stills passed");
+  assert.equal(mp4Fail.gates.visual, true);
+  assert.equal(mp4Fail.gates.story, true);
+  assert.equal(mp4Fail.gates.motionAudio, false);
 
-  // Objective pixel craft metrics distinguish saturated artwork from near-blank beige frames
+  // Case 5: Even winning Visual+Story+MP4 fails closed if Chrome QA > 0
+  const qaFailVerdict = evaluateBlindAbVerdict(strongVisualStory, assign, {
+    candidateQa: { deskIssues: 1, tabIssues: 0, mobIssues: 0 },
+    rawVideoJudge: strongMp4Verdict,
+  });
+  assert.equal(qaFailVerdict.candidatePassed, false);
+  assert.equal(qaFailVerdict.gates.qa, false);
+
+  // Objective pixel craft & video/audio telemetry on real FFmpeg fixtures
   const tmpPx = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-eval-px-"));
   try {
     const blankImg = path.join(tmpPx, "blank.png");
     const richImg = path.join(tmpPx, "rich.png");
+    const probeMp4 = path.join(tmpPx, "probe.mp4");
     execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=#faf5e8:s=240x135:d=1", "-frames:v", "1", blankImg]);
     execFileSync("ffmpeg", [
       "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=#faf5e8:s=240x135:d=1",
       "-vf", "drawbox=x=30:y=15:w=180:h=85:color=#153b73:t=fill",
       "-frames:v", "1", richImg,
     ]);
+    execFileSync("ffmpeg", [
+      "-y", "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=#153b73:s=320x180:d=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", probeMp4,
+    ]);
     const mBlank = analyzeFrameCraftMetrics([blankImg]);
     const mRich = analyzeFrameCraftMetrics([richImg]);
     assert.ok(mBlank.canvasCoveragePct < 2 && mBlank.strongInkPct < 2, `Blank paper frame should have ~0% coverage: ${JSON.stringify(mBlank)}`);
     assert.ok(mRich.canvasCoveragePct > 45 && mRich.saturatedAccentPct > 45 && mRich.strongInkPct > 45, `Rich saturated frame should score >45%: ${JSON.stringify(mRich)}`);
+
+    const mAud = analyzeVideoAudioMetrics({
+      mp4Path: probeMp4,
+      topicTitle: "Test Wave",
+      cache: {
+        blueprint: { title: "Test Wave", coreThesis: "Prussian blue made the wave possible.", vibe: "editorial" },
+        finalScenes: [
+          { id: "s1", durationSec: 1.0, narration: "Japan's famous wave began with a 1706 Berlin dye.", mustShowExact: ["1706"], visualDetails: ["Wave"] },
+          { id: "s2", durationSec: 1.0, narration: "That Berlin dye turned Japan's wave Prussian blue.", mustShowExact: ["Berlin"], visualDetails: ["Drop"] },
+        ],
+      },
+    });
+    assert.equal(mAud.hasAudioStream, true);
+    assert.ok(mAud.durationSec >= 1.8 && mAud.durationSec <= 2.3);
+    assert.equal(mAud.videoWidth, 320);
+    assert.ok(typeof mAud.meanVolumeDb === "number" && mAud.meanVolumeDb > -30);
+    assert.equal(mAud.totalSpokenWords, 17);
+    assert.equal(mAud.hookCloserLinked, true);
   } finally {
     await fs.rm(tmpPx, { recursive: true, force: true }).catch(() => {});
   }
