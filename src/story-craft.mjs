@@ -284,10 +284,10 @@ export const INTAKE_BUDGETS = Object.freeze({
   balanced: Object.freeze({
     maxActiveWords: 28,
     maxActiveLabels: 11,
-    maxMustShowPerScene: 2,
-    maxTotalMustShow: 8,
-    targetWordsMin: 105,
-    targetWordsMax: 145,
+    maxMustShowPerScene: 3,
+    maxTotalMustShow: 10,
+    targetWordsMin: 120,
+    targetWordsMax: 175,
     tailHoldSec: 1.1,
   }),
   off: null,
@@ -981,9 +981,9 @@ export function buildCinematographerPrompt(
 
   const intakeCineBlock = cap
     ? `
-4. SINGLE-FOCAL-ZONE CHOREOGRAPHY & CONCISE LABEL DISCIPLINE (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
-   - ONE BRIGHT FOCAL ZONE PER BEAT: Direct each beat to spotlight ONE clear visual zone at full contrast while previously revealed beats dim smoothly to 0.18-0.22 opacity via \`api.focusLayer(el, S, beatIdx)\` so the viewer's eye never hunts across competing panels.
-   - CONCISE LABELS ONLY: Keep EVERY on-screen label <= 4 words and keep <= 18-22 active printed words (hard ceiling <= ${cap.maxActiveWords} active words / <= ${cap.maxActiveLabels} active labels at opacity >= 0.45) visible on screen at any moment! Show concepts with icons, diagrams, and motion instead of printed prose sentences.`
+4. FULL-BLEED EDITORIAL CHOREOGRAPHY & CONCISE LABEL DISCIPLINE (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
+   - FULL-BLEED VIVID SUBJECTS (NO 20% GHOST WASHING!): Let the primary illustration, diagram, map, or physical mechanism fill the stage at rich 100% color & ink saturation across beats — build progressively via \`S.beat(i)\` reveals and in-place transformations instead of dimming hero artwork down to faint 20% ghost outlines!
+   - CONCISE LABELS ONLY: Keep EVERY on-screen label <= 4 words and keep <= ${cap.maxActiveWords} active printed words / <= ${cap.maxActiveLabels} active labels on screen at any moment! Show concepts with lush illustrations, diagrams, and live motion instead of printed prose sentences.`
     : "";
 
   const vibeSectionNum = cap ? "5" : "4";
@@ -1001,7 +1001,7 @@ ${vibeSectionNum}. "PUNCHY" CLEAN-FRAME PATTERN-INTERRUPT CHOREOGRAPHY (ZERO TOP
       : "";
 
   return `You are a Principal Film Cinematographer & Visual Art Director (Pass 1B of Impulse's Writers' Room · Vibe = "${vSpec.id}").
-The Story Architect has locked a high-detail, zero-slop narrative script. Do NOT alter the spoken narration words! Your job is to direct the visual cinematography, single-focal-zone attention choreography, format selection, color discipline, match-cut continuity, and crisp 3-layer visual staging across Desktop 16:9, Tablet 4:3, and Mobile 9:16.
+The Story Architect has locked a high-detail, zero-slop narrative script. Do NOT alter the spoken narration words! Your job is to direct full-bleed visual cinematography, format selection, color discipline, match-cut continuity, and crisp 3-layer visual staging across Desktop 16:9, Tablet 4:3, and Mobile 9:16.
 
 LOCKED STORY PLAN:
 ${JSON.stringify(storyPlan, null, 2)}
@@ -1021,7 +1021,7 @@ CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
 1. THREE-LAYER VISUAL DETAIL ARCHITECTURE (CRISP, FOCUSED, NEVER CLUTTERED):
    - Ground Layer (15-28% contrast): domain-authentic schematic craft — blueprint grid ticks, ruled notebook lines, CRT grid lines, editorial newsprint rules, scale bars, timeline indices.
    - Evidence / Detail Layer (75-90% contrast): render the triaged concrete numbers, units, and visual evidence from "visualDetails" & "mustShowExact" using crisp <= 4-word labels, generous whitespace, and clear visual hierarchy!
-   - Hero Focal Layer (100% contrast): ONE unmistakable primary visual transformation per beat (dim prior beats smoothly to 0.18-0.22 opacity via \`api.focusLayer(el, S, beatIdx)\`).
+   - Hero Focal Layer (100% contrast & vivid color): ONE unmistakable dominant full-bleed visual illustration or transformation per scene — keep hero subjects rich, saturated, and legible across beats (never boxed into timid mini-widgets or washed down to 20% ghost wireframes).
 2. HOLISTIC STYLE-TONE CONGRUENCE & COLOR DISCIPLINE:
    - Lock the exact paper/backdrop, ink, typography, accent palette, and gauge style ("${gaugeStyleHint}") of the chosen visual world across EVERY scene (no rainbow palettes, no emoji spam, no generic card-soup, and ZERO mood mismatch!).
 3. MATCH-CUT CONTINUITY & DECISIVE FINAL-SCENE VISUAL CLOSURE ("${resolvedEnding.id}" — ${resolvedEnding.name}):

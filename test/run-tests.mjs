@@ -2709,11 +2709,15 @@ await test("Stage 0 Context Rebuilder & Multi-Part Series Engine: auto-split cal
   assert.equal(mortgageScope.shouldSplit, false, "Concise mortgage amortization topic should stay 1 video");
   assert.equal(mortgageScope.recommendedEpisodes, 1);
 
-  // 2. Dense 5-pillar Great Wave topic & long ingested report trigger automatic 2+ episode series split
+  // 2. Cohesive 5-fact Great Wave stays 1 unified video under --split auto, and splits cleanly under --split series
   const greatWave = JSON.parse(await fs.readFile(path.resolve("examples/domains/topic_art_great_wave.json"), "utf8"));
   const gwScope = analyzeStoryScope(greatWave, { splitMode: "auto" });
-  assert.equal(gwScope.shouldSplit, true, "5-pillar Great Wave should trigger auto series split");
-  assert.equal(gwScope.recommendedEpisodes, 2);
+  assert.equal(gwScope.shouldSplit, false, "Cohesive 5-fact Great Wave topic should stay 1 complete video under auto");
+  assert.equal(gwScope.recommendedEpisodes, 1);
+
+  const gwSeries = analyzeStoryScope(greatWave, { splitMode: "series" });
+  assert.equal(gwSeries.shouldSplit, true, "--split series must divide Great Wave into 2+ episodes on demand");
+  assert.equal(gwSeries.recommendedEpisodes, 2);
 
   const forcedSingle = analyzeStoryScope(greatWave, { splitMode: "single" });
   assert.equal(forcedSingle.shouldSplit, false, "--split single must override auto-split");
@@ -2727,11 +2731,11 @@ await test("Stage 0 Context Rebuilder & Multi-Part Series Engine: auto-split cal
   assert.equal(longReportScope.shouldSplit, true, "Long multi-section ingested report must auto-split");
 
   // 3. Stage 0 prompt passes clean-room reference-IP hygiene
-  const prompt = buildContextRebuilderPrompt(greatWave, gwScope, { maxEpisodes: 3, splitMode: "auto", vibe: "editorial" });
+  const prompt = buildContextRebuilderPrompt(greatWave, gwSeries, { maxEpisodes: 3, splitMode: "series", vibe: "editorial" });
   assertReferenceFree(prompt, "test_context_rebuilder_prompt");
 
   // 4. Offline deterministic Context Rebuilder + buildImpulseSeries parallel orchestrator + CSP-safe series.html
-  const plan = await rebuildContextAndPlanSeries(greatWave, { splitMode: "auto", offline: true });
+  const plan = await rebuildContextAndPlanSeries(greatWave, { splitMode: "series", offline: true });
   assert.equal(plan.mode, "series");
   assert.equal(plan.episodes.length, 2);
   assert.equal(plan.episodes[0].preferredThemeId, plan.episodes[1].preferredThemeId, "All series episodes must lock the same visual world");

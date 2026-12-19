@@ -13,24 +13,20 @@ export const IMPULSE_CRAFT_PLAYBOOK = `IMPULSE FILMMAKING, HIGH-DETAIL & ANTI-SL
 1. BEAT-LOCKED CINEMATOGRAPHY & IN-PLACE TRANSFORMATION (SHOW, DON'T LIST):
    - Beat 0 (Setup / Hook): Land the central focal anchor cleanly with immediate visual tension or contrast.
    - Beat 1..N-1 (Mechanism Deep-Dive): Transform the scene IN PLACE in sync with spoken narration — draw exact curves with axis scales, step latency waterfalls into code diffs, split proportional flows, simulate real memory/queue dynamics in Canvas2D, sweep clause highlighters, or explode 2.5D strata with internal detail!
-   - Final Beat (Payoff / Verdict): Land the decisive verified outcome with spring settle while keeping continuous 60fps physical motion alive through t=96%! On the final scene's last beat, deliver an unmistakable unified payoff (centered verdict lockup or \`dimAfter: false\` synthesis — NEVER leave 70% of the final frame ghosted with only a tiny floating fragment).
-2. HIGH CONCRETE DETAIL, ZERO AI SLOP (3-LAYER EDITORIAL DEPTH):
-   - NEVER render sparse, empty, generic diagrams OR buzzword-stuffed bullet walls! Build EVERY scene with 3 deliberate visual layers:
+   - Final Beat (Payoff / Verdict): Land the decisive verified outcome with spring settle while keeping continuous 60fps physical motion alive through t=96%! On the final scene's last beat, deliver an unmistakable unified payoff with full color and ink clarity.
+2. HIGH CONCRETE DETAIL, ZERO AI SLOP (3-LAYER FULL-BLEED EDITORIAL DEPTH):
+   - NEVER render sparse, empty, washed-out wireframes, timid mini-boxes, OR buzzword-stuffed bullet walls! Build EVERY scene full-bleed across the stage with 3 deliberate visual layers:
      * Schematic Ground Layer (15-28% contrast): domain-authentic grid ticks, scale bars, axis indices, subtle cross-section hairlines, coordinate registers.
      * Concrete Evidence & Annotation Layer (75-90% contrast): exact numbers, units, named sub-components, real parameters/thresholds, concise 2-4 word callouts — EVERY critical fact spoken aloud is visibly anchored in the active beat (Mayer Dual-Coding)!
-     * Primary Hero Focal Layer (100% contrast): ONE unmistakable dominant focal subject per beat, threaded by the film's recurring visual motif.
+     * Primary Hero Focal Layer (100% contrast & vivid saturated color): ONE unmistakable dominant full-bleed illustration, map, diagram, physical mechanism, or real photo per scene — NEVER shrunk into a tiny widget box or faded into 20% pale ghost outlines!
    - ANTI-SLOP RESTRAINT: Stick to disciplined paper + ink + max 2 semantic accents (no rainbow palettes, no emoji clutter, no vague placeholder text, no cartoon UI mockups when real \`assets\` exist).
 3. NATIVE MULTI-RATIO CRAFT (11 NATIVE FORMATS — ZERO HORIZONTAL MOBILE CROPPING):
    - Non-Boxed & Hybrid (8): "editorial-poster", "media-spotlight", "incident-diff", "sankey-flow", "spatial-atlas", "canvas-sim", "clause-redline", "depth-cutaway"
    - Structured SVG Slots (3): "chambers", "hero-chart", "before-after"
-   - ALWAYS design native uncropped geometry for Desktop 16:9 (960x540), Tablet 4:3 (768x576), AND Mobile 9:16 (540x960) cleanly above the subtitle fence (Desktop y<462, Tablet y<514, Mobile y<874)!
-4. NATURAL 60FPS PHYSICS:
+   - ALWAYS design native uncropped full-bleed geometry via \`api.createStage(root, ...)\` (or slot helpers for structured formats) for Desktop 16:9 (960x540), Tablet 4:3 (768x576), AND Mobile 9:16 (540x960) cleanly above the subtitle fence (Desktop y<462, Tablet y<514, Mobile y<874)!
+4. NATURAL 60FPS PHYSICS & CLEAN GEOMETRY:
    - FORBIDDEN: NEVER write \`if (S.cue(...))\` or \`latch[\`. Drive every transform, clip, opacity, and path from continuous 0..1 floats!
-5. EFFORTLESS 60-SECOND INTAKE & ATTENTION DISCIPLINE:
-   - SINGLE-FOCAL-ZONE DISCIPLINE: Only ONE focal zone may be at \`opacity = 1.0\` per beat. Use \`api.focusLayer(groupEl, S, beatIdx, { dimOpacity: 0.20 })\` so earlier beats recede cleanly into calm visual context while the active beat takes center stage (for slot-placed SVG groups, wrap inner art in a child \`<g>\` and pass that child to \`api.focusLayer(..., { dimOpacity: 0.20, dy: 0 })\`).
-   - ACTIVE WORD CEILING: Keep <= 18-22 active printed words (\`opacity >= 0.45\`) and <= 7-9 active labels on screen during any beat. Prefer crisp icons (\`api.symbol\`), geometry, live motion, and 2-4 word callouts over prose sentences!
-   - MUSEUM-GRADE BESPOKE ART WITH ZERO REFLOW BOILERPLATE: For hybrid scenes (\`editorial-poster\`, \`depth-cutaway\`, \`canvas-sim\`, \`incident-diff\`, \`clause-redline\`, \`sankey-flow\`), use \`api.composeScene(root, ...)\` for stage chrome and \`api.artPanel(sc.bodyG, { vbW, vbH })\` to draw each custom editorial illustration ONCE in fixed local coordinates (positioning it across 16:9 / 4:3 / 9:16 in 1 line via \`panel.place({ x, y, w, h, u })\`, with \`api.focusLayer(panel.g, S, beatIdx, { dy: 0 })\`). NEVER waste 300 lines recalculating per-element \`setAttribute("x/y/w/h")\` across viewports, and NEVER shrink artwork into stick figures, clipart boxes, or corporate flowcharts — invest 100% of your craft in rich, tactile, layered physical illustrations (150–320+ SVG paths/shapes)!
-   - MICRO-FOLEY ACCENT CUES: Optionally call \`api.sfxCue(S, "stamp" | "chime" | "tick" | "pop" | "paper" | "chalk" | "shutter", beatStartSec)\` on 1-2 key reveal moments (never spam every frame).`;
+   - Route every connector curve cleanly AROUND text labels (never slashing through text), pad polygon/path tags >= 14px beyond text width, and keep active printed words crisp (<= 22-28 words per beat).`;
 
 export const LAYOUT_REFERENCE_SHOTS = {
   chambers: `APACHE-2.0 REFERENCE SHOT ("chambers" — 3 equal chambers, x:-126..126, y:-108..108, with Single-Focal-Zone api.focusLayer):
@@ -61,9 +57,9 @@ function ref_chambers(root, api) {
       api.placeSlot(s0, 0, L, vp, b0);
       api.placeSlot(s1, 1, L, vp, b1, { scaleFrom: 0.94 });
       api.placeSlot(s2, 2, L, vp, b2, { back: 1.2 });
-      api.focusLayer(g0, S, 0, { dimOpacity: 0.20, dy: 0 });
-      api.focusLayer(g1, S, 1, { dimOpacity: 0.20, dy: 0 });
-      api.focusLayer(g2, S, 2, { dimOpacity: 0.20, dy: 0 });
+      api.focusLayer(g0, S, 0, { dimOpacity: 0.62, dy: 0 });
+      api.focusLayer(g1, S, 1, { dimOpacity: 0.62, dy: 0 });
+      api.focusLayer(g2, S, 2, { dimOpacity: 0.62, dy: 0 });
       api.placeFooter(zFooter, L, vp, b2);
       api.connectSlots(link01, 0, 1, L, vp, api.easeOut(api.clamp(sp0 * 1.4, 0, 1)));
       api.connectSlots(link12, 1, 2, L, vp, api.easeOut(api.clamp(sp2 * 1.4, 0, 1)));
@@ -138,9 +134,9 @@ function ref_beforeAfter(root, api) {
       api.placeSlot(s0, 0, L, vp, b0, { dx: -16, dy: 0 });
       api.placeSlot(s1, 1, L, vp, b1, { dx: 16, dy: 0, scaleFrom: 0.95 });
       api.placeSlot(s2, 2, L, vp, b2, { dy: 14, back: 1.25 });
-      api.focusLayer(g0, S, 0, { dimOpacity: 0.20, dy: 0 });
-      api.focusLayer(g1, S, 1, { dimOpacity: 0.20, dy: 0 });
-      api.focusLayer(g2, S, 2, { dimOpacity: 0.20, dy: 0 });
+      api.focusLayer(g0, S, 0, { dimOpacity: 0.62, dy: 0 });
+      api.focusLayer(g1, S, 1, { dimOpacity: 0.62, dy: 0 });
+      api.focusLayer(g2, S, 2, { dimOpacity: 0.62, dy: 0 });
       api.placeFooter(zFooter, L, vp, b2);
       api.connectSlots(link01, 0, 1, L, vp, api.easeOut(api.clamp(sp1 * 1.4, 0, 1)));
       api.travel(link01, tok, S.clock * 0.58, { opacity: b1 });
@@ -176,9 +172,9 @@ function ref_editorialPoster(root, api) {
       kpiNum.style.fontSize = (mob ? 88 : tab ? 74 : 96) + "px";
       kpiNum.textContent = api.count(api.clamp(sp1 * 1.4, 0, 1), 0, 74, 0) + "%";
       verdict.style.cssText = "position:absolute;left:" + pad + "px;top:" + (mob ? 590 : tab ? 390 : 352) + "px;width:" + (mob ? vp.w - pad * 2 : 520) + "px;border-left:4px solid #0f766e;padding-left:14px;font-size:" + (mob ? 18 : 16) + "px;font-weight:700;line-height:1.35;color:#1c1917;";
-      api.focusLayer(head, S, 0, { dimOpacity: 0.20, dy: 16 });
-      api.focusLayer(kpiWrap, S, 1, { dimOpacity: 0.20, dy: 14 });
-      api.focusLayer(verdict, S, 2, { dimOpacity: 0.20, dy: 14 });
+      api.reveal(head, b0, { dy: 16 });
+      api.reveal(kpiWrap, b1, { dy: 14 });
+      api.reveal(verdict, b2, { dy: 14 });
       const rY = mob ? 286 : tab ? 344 : 316;
       rule.setAttribute("d", "M " + pad + " " + rY + " L " + (vp.w - pad) + " " + rY);
       api.drawPath(rule, b0);
@@ -473,16 +469,11 @@ export function buildImpulseSceneContract(
     ? `\n- Backdrop Material Pattern: pass \`pattern: "${themeSpec.backdropPattern}"\` to \`api.mountBackdrop(svg, { fill: "${themeSpec.backdrop}", frameStroke: "${themeSpec.frameStroke}", pattern: "${themeSpec.backdropPattern}" })\` (or render matching background craft inside \`.imp-bg\`) so this visual world feels 100% tactile and native!`
     : "";
   const intakeBlock = cap
-    ? `\nCOGNITIVE INTAKE & CONCISE AUTHORING CONTRACT (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
-- SINGLE-FOCAL-ZONE ATTENTION: Call \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20, enterDur: 0.72, dimDur: 0.55, dy: 12 })\` on each beat's group so ONLY ONE zone is at full brightness per beat while earlier beats recede cleanly to ~0.20 opacity (for slot-placed SVG groups, wrap inner content in a child \`<g>\` and pass \`dy: 0\` so \`api.placeSlot\` owns responsive slot transforms).
-- ACTIVE WORD & LABEL CEILING (AUDITED BY HEADLESS CHROME!): Keep <= ${cap.maxActiveWords} active printed words and <= ${cap.maxActiveLabels} active text labels (\`opacity >= 0.45\`) on screen during any beat. Prefer crisp 2-4 word labels, icons (\`api.symbol\`), and live geometry over prose sentences!
-- TACTILE VFX & ACTION-SYNCED FOLEY (<2ms/frame): Call \`api.vfxAtmosphere(st.svg, { themeId: "${themeSpec?.id || ""}", vpId: vp.id, dark: ${gaugeDark}, accent: "${tl?.accentPrimary || "#0f766e"}" })\` for subtle world surface grain/vignette, layer 1-2 tasteful VFX (\`api.vfxParticles(fxG, { id, x, y, mode: "motes"|"spray"|"burst"|"trail", count: 14, color, u, clock })\`, \`api.vfxRipple(fxG, { id, cx, cy, u, color })\`, \`api.vfxSweep(fxG, { id, x, y, w, h, u, mode: "highlight"|"ink"|"scan", color })\`, or \`api.vfxParallax(layerG, S, { depth: 0.45 })\` — never covering text!), and sync 1-2 hero beats with \`api.sfxCue(S, "brush"|"sparkle"|"click_soft"|"swell"|"stamp"|"chime"|"paper"|"chalk"|"shutter", beatStartSec, { gain: 0.65 })\`.
-- ZERO BOILERPLATE, LUSH BESPOKE EDITORIAL ILLUSTRATION: Use \`const sc = api.composeScene(root, { fill, color, dark, themeId: "${themeSpec?.id || ""}", accent: "${tl?.accentPrimary || "#0f766e"}", kicker, title, verdict? })\` + \`const p = api.artPanel(sc.bodyG, { vbW, vbH, clip: true })\` (optional \`clip: true\`) so you draw each bespoke illustration ONCE in fixed local coordinates (no 300-line per-element \`setAttribute\` reflow loops!) and place it cleanly across Desktop/Tablet/Mobile with 1 \`p.place({ x, y, w, h, u })\` call (pass \`p.g\` to \`api.focusLayer(p.g, S, beatIdx, { dy: 0 })\`). When drawing arrows or connectors BETWEEN two artPanels, ALWAYS call \`panelA.place(...)\` and \`panelB.place(...)\` FIRST in \`update(S)\`, then compute exact endpoints via \`const a = panelA.toStage(lx, ly); const b = panelB.toStage(lx, ly);\` so connectors lock onto exact anchors across Desktop/Tablet/Mobile and NEVER slash across any text label! Invest 100% of your craft in rich, painterly, tactile illustrations (layered curves, shading, realistic vessels/props/landscapes, 150–320+ SVG shapes/paths) — NEVER draw sparse stick figures, clipart icons inside rectangles, or corporate flowchart boxes!
-- ZERO SLASHED TEXT OR OVERFLOWING TAGS (AUDITED BY HEADLESS CHROME!): Route every arrow, voyage curve, and divider strictly AROUND text boxes (never crossing through text!), give polygon/path badge flags >= 14px horizontal padding beyond their text width, and on \`spatial-atlas\` keep every visible header/label at \`y >= 16\` and well inside the active camera window on Mobile 9:16!\n`
-    : `\nATTENTION, VFX & MICRO-FOLEY PRIMITIVES:
-- \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20, enterDur: 0.72, dimDur: 0.55, dy: 12 })\` smoothly spotlights the active beat and dims prior beats.
-- Layer 1-2 tactile 60fps VFX in a dedicated \`fxG\` group (\`api.vfxAtmosphere(st, { themeId, vpId, dark })\`, \`api.vfxParticles(fxG, { id, x, y, mode: "motes"|"spray"|"burst"|"trail", count: 14, color, u, clock })\`, \`api.vfxRipple(fxG, { id, cx, cy, u: S.beat(1, 0.9), color })\`, \`api.vfxSweep(fxG, { id, x, y, w, h, u: S.beat(0, 0.7), mode: "highlight"|"ink"|"scan", color })\`, \`api.vfxParallax(layerG, S, { depth: 0.45 })\`) + \`api.sfxCue(S, "brush"|"sparkle"|"click_soft"|"swell"|"stamp"|"chime"|"paper"|"chalk"|"shutter", beatStartSec, { gain: 0.65 })\` — zero text collisions.
-- Keep scene code concise and idiomatic (140-240 lines).\n`;
+    ? `\nFULL-BLEED EDITORIAL CLARITY & CALM INTAKE (BUDGET = "${budgetKey.toUpperCase()}"):
+- FULL-BLEED VIVID ARTWORK (ZERO 20% GHOST WASHING!): Let the primary illustration, map, diagram, or physical subject own the full stage at rich 100% ink & color saturation across beats — build progressively via \`S.beat(i)\` and in-place transformations! NEVER dim the hero illustration down to 0.20 faint ghost opacity (if gently stepping focus between secondary text callouts, stay >= 0.58 opacity).
+- SCANNABLE LABELS (AUDITED BY HEADLESS CHROME!): Keep <= ${cap.maxActiveWords} active printed words and <= ${cap.maxActiveLabels} active text labels on screen during any beat, route curves cleanly AROUND text (never slashing across text), pad badge flags >= 14px, and keep \`spatial-atlas\` labels inside the mobile camera window!
+- OPTIONAL SUBTLE FOLEY/VFX: You may add 1-2 world-matched \`api.sfxCue(S, "brush"|"stamp"|"chime"|"paper"|"chalk"|"shutter", beatStartSec, { gain: 0.65 })\` accents or light \`api.vfxParticles\`/\`api.vfxSweep\` (never obscuring text or slowing frames).\n`
+    : "";
   const vibeBlock = isGaugeVibe
     ? `\nSCROLL-STOPPING "DOOMSCROLL" VIBE & THEME-LOCKED GAUGE CONTRACT (ZERO OVERLAPS ON ALL 3 VIEWPORTS!):\n- Render the rock-steady, theme-matched gauge via \`api.casualGauge(svg, { x, y, w, h: 52, label, value01, states, valueText, style: "${gaugeStyle}", dark: ${gaugeDark}, clock: S.clock })\` in a DEDICATED clear header dock so it NEVER touches titles, charts, or borders (ZERO continuous vibration/shuttering!):\n  * Desktop 16:9 (960x540): top-right dock \`x: 700, y: 18, w: 236, h: 52\` (keep scene title left-aligned x<=670!)\n  * Tablet 4:3  (768x576): top-right dock \`x: 520, y: 16, w: 224, h: 52\` (keep scene title left-aligned x<=495!)\n  * Mobile 9:16 (540x960): dedicated top full-width strip \`x: 24, y: 20, w: 492, h: 52\` ABOVE the headline (start headline at y>=96!)\n- Add a theme-matched reaction stamp via \`api.stampSlam(svg, { text, x, y, color, rot: -5, u, fontSize: 14, style: "${gaugeStyle}", dark: ${gaugeDark} })\` in dedicated clean negative space (NEVER overlapping any text or panel border!), plus subtle \`api.microPunch(group, beatU, { cx, cy, punchScale: 1.045, shakePx: 1.8, clock: S.clock })\` or \`api.liveTicker(...)\` selectively on payoff beats while preserving crisp cognitive clarity!${tl?.gaugeGuidance ? `\n- World Congruence Rule: ${tl.gaugeGuidance}` : ""}${patternNote}\n`
     : `\nCLEAN FRAME & DISTRACTION-FREE CORNER DISCIPLINE:\n- Do NOT render a floating top-right \`api.casualGauge\` status meter box or a corner mini-map inset box — keep corners clean so the bespoke editorial illustration owns the stage!${vibe === "punchy" ? "\n- For punchy payoff beats, you may use subtle \`api.microPunch\` or one crisp inline \`api.stampSlam\` in dedicated negative space (never overlapping text or panel borders)." : ""}${patternNote}\n`;
@@ -511,12 +502,9 @@ export function buildImpulseSceneContract(
    Available \`S\`: \`localT\`, \`dur\`, \`p\`, \`clock\` (60fps), \`viewport\` ("desktop" | "tablet" | "mobile"), \`S.beatStarts\`, \`S.beatCount\`, \`S.activeBeat\`,
    \`S.beat(idx, dur=0.85)\`, \`S.beatSpan(idx)\`, \`S.beatFocus(idx)\`, \`S.cue(kw, dur=0.75, fallbackBeat)\`.
    Available \`api\`:
-   - Zero-Boilerplate Hybrid Stage Shell + Local Art Panels (RECOMMENDED for lush, fast bespoke art!):
-     * \`const sc = api.composeScene(root, { fill, color, dark, themeId, accent, kicker, title, serif?, header?, hairline?, verdict? })\` -> \`const { vp, mob, tab, body, b0, b1, b2 } = sc.update(S, { stamp?, verdict? })\` gives \`sc.st\`, \`sc.svg\`, \`sc.html\`, \`sc.canvas\`, \`sc.media\`, \`sc.fxBackG\`, \`sc.bodyG\` (100% open unboxed artboard!), \`sc.fxFrontG\`, \`sc.hudG\`, and certified safe \`body = { x, y, w, h, cx, cy, right, bottom }\`.
-     * \`const panel = api.artPanel(sc.bodyG, { vbW: 400, vbH: 280 })\` (optional \`clip: true\`) lets you build a lush, multi-layered custom SVG illustration ONCE inside \`panel.g\` using fixed local coordinates \`0..vbW x 0..vbH\`, frame it across Desktop 16:9, Tablet 4:3, and Mobile 9:16 in 1 line via \`panel.place({ x, y, w, h, u: b0 })\`, and then project exact cross-panel anchor points via \`panel.toStage(lx, ly)\` (call \`place()\` before \`toStage()\` in \`update(S)\`, and dim/spotlight via \`api.focusLayer(panel.g, S, beatIdx, { dimOpacity: 0.20, dy: 0 })\`) — ZERO repetitive per-element \`setAttribute\` reflow loops!
-     * Low-level \`api.createStage(root, opts)\` is also available when you need custom full-bleed \`customViewBox: true\` like \`spatial-atlas\`.
+   - Full-Bleed Multi-Ratio Stage: \`api.createStage(root, { fill, color, customViewBox? })\` -> \`{ svg, htmlLayer, canvas, mediaLayer, update(vpId) -> vp }\` (lets bespoke artwork own the entire uncropped canvas — NO header banner bars or boxed mini-widgets!).
    - Composable Format Primitives: \`api.h(tag, css, text?)\`, \`api.el(tag, attrs, text?)\`, \`api.assetUrl(key)\`, \`api.fitText(textEl, maxW, minSize)\`, \`api.symbol(svg, name, { x, y, size, color, accent, badgeBg })\`, \`api.cutout(st, assetKey, { x, y, w, h, u, clock, floatPx, shadow })\`, \`api.photoCard(st, assetKey, { id, x, y, w, h, u, clock, caption, subcaption, badge, badgeColor, style, dark })\`, \`api.simCanvas(st, opts)\`, \`api.mountMedia(st, assetKey, opts)\`, \`api.spotlight(svg, opts)\`, \`api.drawSankey(svg, opts)\`, \`api.drawCutawayStack(svg, opts)\`, \`api.renderCodeDiff(div, opts)\`.
-   - Motion, VFX, Attention & Micro-Foley: \`api.focusLayer(el, S, beatIdx, { dimOpacity: 0.20 })\`, \`api.sfxCue(S, name, cueSec, opts)\`, \`api.vfxAtmosphere\`, \`api.vfxParticles\`, \`api.vfxRipple\`, \`api.vfxSweep\`, \`api.vfxParallax\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`, \`api.cameraFollow\`.
+   - Motion, Camera & Micro-Foley: \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`, \`api.cameraFollow\`, \`api.sfxCue(S, name, cueSec, opts)\`.
 2. MANDATORY NATIVE MULTI-RATIO REFLOW FOR "${lay.id}" (ZERO HORIZONTAL MOBILE CROPPING!):
    - Reflow Rule: ${lay.reflowNote || "Adapt natively across Desktop 960x540, Tablet 768x576, and Mobile 540x960."}
    - Hard Subtitle Fence (AUDITED BY HEADLESS CHROME ON ALL 3 VIEWPORTS!):
@@ -543,7 +531,7 @@ export function buildImpulseSceneContract(
    \`S.beat(0|1|2, dur=0.85)\`, \`S.beatSpan(0|1|2)\`, \`S.beatFocus(0|1|2)\`, \`S.cue(kw, dur=0.75, fallbackBeat)\`.
    Available \`api\`:
    - Responsive Layout: \`api.mountBackdrop(svg, { fill, frameStroke })\`, \`api.placeSlot(g, 0|1|2, "${lay.id}", vp, u, opts)\`, \`api.placeTitle(g, "${lay.id}", vp, u)\`, \`api.placeFooter(g, "${lay.id}", vp, u)\`, \`api.connectSlots(pathEl, fromIdx, toIdx, "${lay.id}", vp, u)\`, \`api.cameraSlot(svg, slotIdx, zoom, "${lay.id}", vp)\`
-   - Motion, VFX, Attention & Micro-Foley: \`api.focusLayer(g, S, beatIdx, { dimOpacity: 0.20, dy: 0 })\`, \`api.sfxCue(S, name, cueSec, opts)\`, \`api.vfxAtmosphere\`, \`api.vfxParticles\`, \`api.vfxRipple\`, \`api.vfxSweep\`, \`api.vfxParallax\`, \`api.el(tag, attrs, text?)\`, \`api.symbol(svg, name, opts)\`, \`api.fitText\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`
+   - Motion & Micro-Foley: \`api.sfxCue(S, name, cueSec, opts)\`, \`api.el(tag, attrs, text?)\`, \`api.symbol(svg, name, opts)\`, \`api.fitText\`, \`api.reveal\`, \`api.drawPath\`, \`api.travel\`, \`api.stagger\`, \`api.count\`, \`api.easeOut\`, \`api.easeInOut\`, \`api.easeOutBack\`, \`api.spring\`, \`api.pulse\`
 2. MANDATORY RESPONSIVE SLOT BOUNDS FOR "${lay.id}" (HARD GATE ON ALL 3 VIEWPORTS!):
 ${boundsDesc}
    - Keep title text <= 42 chars and footer text <= 54 chars so they fit cleanly on 540px mobile width!

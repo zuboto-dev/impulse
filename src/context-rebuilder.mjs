@@ -146,23 +146,17 @@ export function analyzeStoryScope(topicSpec = {}, { splitMode = "auto", maxEpiso
   const reasons = [];
   let naturalEpisodes = 1;
 
-  // Detect multi-arc stories that starve endings when forced into 135 words / 60s
-  const wideMultiPillar =
-    factCount >= 5 &&
-    distinctArcClusters >= 4 &&
-    totalFactWords >= 145 &&
-    avgPairwiseOverlap < 0.045 &&
-    (labeledFactCount >= 3 || avgPairwiseOverlap < 0.025);
-  const highFactMass = factCount >= 6 && totalFactWords >= 180;
-  const denseMultiCluster = totalFactWords >= 225 && distinctArcClusters >= 3;
+  // Auto-split ONLY genuinely oversized multi-section documents or massive multi-pillar briefs;
+  // cohesive 4-6 fact topics (like Great Wave) stay 1 complete 65-80s film unless --split series is requested.
+  const highFactMass = factCount >= 8 && totalFactWords >= 260;
+  const denseMultiCluster = totalFactWords >= 300 && distinctArcClusters >= 5;
   const longIngestedDoc = sourceWordCount >= 700 && sourceSectionCount >= 4;
 
-  if (wideMultiPillar) reasons.push(`${distinctArcClusters} distinct conceptual arcs across ${factCount} facts (${totalFactWords}w, low lexical overlap=${avgPairwiseOverlap})`);
   if (highFactMass) reasons.push(`high verified fact load (${factCount} facts, ${totalFactWords}w)`);
   if (denseMultiCluster) reasons.push(`dense multi-cluster brief (${totalFactWords}w across ${distinctArcClusters} clusters)`);
   if (longIngestedDoc) reasons.push(`long multi-section source document (${sourceWordCount}w across ${sourceSectionCount} sections)`);
 
-  if (wideMultiPillar || highFactMass || denseMultiCluster || longIngestedDoc) {
+  if (highFactMass || denseMultiCluster || longIngestedDoc) {
     naturalEpisodes = 2;
     if (
       (factCount >= 8 && totalFactWords >= 340 && distinctArcClusters >= 5) ||

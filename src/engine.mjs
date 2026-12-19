@@ -589,11 +589,6 @@ function buildScenePrompt({
       : "",
   ].filter(Boolean).join("\n");
 
-  const codeEfficiencyDirective = `BESPOKE MUSEUM-GRADE ILLUSTRATION & ZERO REFLOW BOILERPLATE:
-- Draw LUSH, tactile, museum-grade editorial illustrations (150-320+ crafted SVG paths/shapes where appropriate: organic curves, layered woodblock/shading contours, recognizable vessels, flasks, scales, landscapes, physical mechanisms, Canvas2D physics, or real photos) — NEVER degrade into sparse stick figures, clipart icons inside rectangles, or corporate flowchart boxes!
-- Eliminate viewport-reflow boilerplate (NOT artwork detail!): for hybrid scenes, use \`const sc = api.composeScene(root, { fill, color, dark, themeId: "${chosenTheme.id}", accent, kicker, title, verdict? })\` and \`const panel = api.artPanel(sc.bodyG, { vbW, vbH })\` so you draw each detailed custom illustration ONCE inside \`panel.g\` using fixed local coordinates \`0..vbW x 0..vbH\`, and place it across Desktop 16:9, Tablet 4:3, and Mobile 9:16 in 1 single line via \`panel.place({ x, y, w, h, u })\` (zero 300-line \`setAttribute("x/y/w/h")\` reflow loops!).
-- Keep active on-screen text scannable: isolate non-current beats with \`api.focusLayer(panel.g, S, beatIdx, { dimOpacity: 0.20, dy: 0 })\` so inactive beats dim cleanly while every \`mustShowExact\` metric lands crisply in its active beat.`;
-
   const timingBlock = hasAud
     ? `TIMED BEAT SHOT LIST (EXACT MEASURED SPOKEN ONSETS):
 ${beatSummary}
@@ -603,7 +598,7 @@ ${JSON.stringify(aud.wordMap)}`
     : `TIMED BEAT SHOT LIST (LIVE RUNTIME-SYNCED VIA S.beat(0|1|2), S.beatSpan(i), S.beatStarts[i], AND S.cue("word", 0.75, i)):
 ${beatSummary}
 
-RUNTIME TIMING SYNC RULE: Audio alignment binds automatically at runtime — drive ALL beat transitions and SFX cues from \`S.beat(0|1|2)\`, \`S.beatSpan(i)\`, \`api.focusLayer(el, S, i)\`, \`S.cue("anchorWord", 0.75, i)\`, and \`S.beatStarts[i]\` (NEVER hardcode timestamps!).`;
+RUNTIME TIMING SYNC RULE: Audio alignment binds automatically at runtime — drive ALL beat transitions and SFX cues from \`S.beat(0|1|2)\`, \`S.beatSpan(i)\`, \`S.cue("anchorWord", 0.75, i)\`, and \`S.beatStarts[i]\` (NEVER hardcode timestamps!).`;
 
   return `You are a Principal Motion-Graphics Director & Responsive Visual Engineer authoring Scene ${i + 1} of ${totalScenes} for Impulse v${IMPULSE_VERSION} (Vibe = "${vibe}" | Intake Budget = "${intakeBudget}").
 
@@ -619,8 +614,6 @@ ${chosenTheme.spec}
 ${IMPULSE_CRAFT_PLAYBOOK}
 
 ${LAYOUT_REFERENCE_SHOTS[layoutId] || LAYOUT_REFERENCE_SHOTS.chambers}
-
-${codeEfficiencyDirective}
 
 ${buildImpulseSceneContract(fnName, prefix, layoutId, visualIdentity, vibe, chosenTheme, { intakeBudget, isFinalScene: i === totalScenes - 1, endingArchetype })}`;
 }
