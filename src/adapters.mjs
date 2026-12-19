@@ -73,7 +73,7 @@ export function parseAgentSpec(rawSpec = "claude:opus:low") {
   const lastColon = rest.lastIndexOf(":");
   if (lastColon >= 0) {
     const tail = rest.slice(lastColon + 1).toLowerCase();
-    if (["low", "medium", "high", "xhigh", "minimal", "default", "none"].includes(tail)) {
+    if (["low", "medium", "high", "xhigh", "max", "minimal", "default", "none"].includes(tail)) {
       return { spec, provider, model: rest.slice(0, lastColon), effort: tail };
     }
   }

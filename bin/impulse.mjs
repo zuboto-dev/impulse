@@ -28,6 +28,7 @@ import {
   exportImpulseSlides,
   ingestReportToTopicSpec,
   normalizeIntakeBudget,
+  normalizePacingMode,
   normalizeEndingArchetype,
   ENDING_ARCHETYPE_IDS,
   IMPULSE_VERSION,
@@ -167,6 +168,9 @@ Build Options:
                                     openai:gpt-4.1, ollama:gemma4:12b
   --director <spec>       Optional separate Director agent (Cinematographer & default Story Architect; defaults to --agent)
   --story-agent <spec>    Optional dedicated agent for Stage 1A Story Architect (defaults to --director)
+  --hero-agent <spec>     Optional dedicated agent for Stage 2.5 Shared Hero SVG Rig authoring (defaults to --scene-agent)
+  --pace <mode>           Natural narrative pacing: auto (default) | short (~55-70s, 3-4 scenes) | story (~90-135s, 5-6 calm scenes)
+  --no-hero-rig           Disable Stage 2.5 Shared Hero SVG Rig extraction (scenes draw artwork inline)
   --fast                  Lossless fast mode: Two-Pass Writers' Room + full-bleed bespoke code + parallel Stage 1B||2 + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
   --split <mode>          Stage 0 Context Rebuilding & story split: auto (default, splits dense multi-arc topics into 2-4 linked episodes) | single (force 1 video) | series (force multi-part series)
   --max-episodes <n>      Maximum episodes when splitting via Stage 0 Context Rebuilder (2..4, default: 3)
@@ -559,8 +563,12 @@ async function main() {
       agent: normalizeAgentSpec(argVal("--agent", "claude:opus:low")),
       directorAgent: argVal("--director") ? normalizeAgentSpec(argVal("--director")) : undefined,
       storyAgent: argVal("--story-agent") ? normalizeAgentSpec(argVal("--story-agent")) : undefined,
+      heroAgent: argVal("--hero-agent") ? normalizeAgentSpec(argVal("--hero-agent")) : undefined,
       sceneAgent: argVal("--scene-agent") ? normalizeAgentSpec(argVal("--scene-agent")) : undefined,
       repairAgent: argVal("--repair-agent") ? normalizeAgentSpec(argVal("--repair-agent")) : undefined,
+      pace: argVal("--pace") ? normalizePacingMode(argVal("--pace")) : undefined,
+      scenes: argVal("--scenes") ? Number(argVal("--scenes")) : undefined,
+      noHeroRig: hasFlag("--no-hero-rig"),
       fast: hasFlag("--fast"),
       authorMode: argVal("--author-mode", undefined),
       directorMode: argVal("--director-mode", undefined),

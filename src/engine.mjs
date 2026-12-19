@@ -23,14 +23,18 @@ import {
   buildImpulseSceneContract,
   sanitizeImpulseSceneJs,
   validateImpulseSceneJs,
+  validateImpulseHeroJs,
 } from "./playbook.mjs";
 import {
   IMPULSE_VIBES,
   INTAKE_BUDGETS,
+  IMPULSE_PACING_MODES,
   ENDING_ARCHETYPES,
   ENDING_ARCHETYPE_IDS,
   normalizeVibe,
   normalizeIntakeBudget,
+  normalizePacingMode,
+  resolvePacingMode,
   normalizeEndingArchetype,
   selectEndingArchetype,
   auditScriptAntiSlop,
@@ -83,7 +87,10 @@ export {
 export { compileSeriesPlayerHtml } from "./player-compiler.mjs";
 export {
   INTAKE_BUDGETS,
+  IMPULSE_PACING_MODES,
   normalizeIntakeBudget,
+  normalizePacingMode,
+  resolvePacingMode,
   ENDING_ARCHETYPES,
   ENDING_ARCHETYPE_IDS,
   normalizeEndingArchetype,
@@ -364,6 +371,7 @@ async function runStoryArchitectStage({
   themeId = null,
   intakeBudget = "balanced",
   endingArchetype = "auto",
+  pace = "short",
   slug,
   perf = null,
 }) {
@@ -376,9 +384,10 @@ async function runStoryArchitectStage({
     themeId,
     intakeBudget,
     endingArchetype: normRequestedEnding,
+    pace,
   });
   assertReferenceFree(storyPrompt, `impulse_story_${slug}`);
-  console.log(`[Impulse:${slug}] Stage 1A/4 — Story Architect [${vibe}${themeId ? ` · ${themeId}` : ""} · intake=${intakeBudget} · ending=${normRequestedEnding}] (${directorSpec})...`);
+  console.log(`[Impulse:${slug}] Stage 1A/4 — Story Architect [${vibe}${themeId ? ` · ${themeId}` : ""} · pace=${pace} · intake=${intakeBudget} · ending=${normRequestedEnding}] (${directorSpec})...`);
   let { data: storyPlan, sec: storySec } = await callJsonWithRepair(storyPrompt, directorSpec, `story_${slug}`, perf, "stage1a_story");
   if (!Array.isArray(storyPlan?.scenes) || storyPlan.scenes.length < 2) {
     throw new Error("Story Architect must return at least 2 scenes");
@@ -387,11 +396,11 @@ async function runStoryArchitectStage({
   const effectiveStoryTheme = normalizeThemeId(themeId || topicSpec.preferredThemeId || storyPlan.recommendedThemeId);
 
   // Deterministic Anti-Slop, Detail Density, Intake Budget & Style-Tone Congruence Gate (+ 1 automatic Script Polish pass if flagged)
-  let storyAudit = auditScriptAntiSlop(storyPlan, topicSpec, { vibe, themeId: effectiveStoryTheme, intakeBudget });
+  let storyAudit = auditScriptAntiSlop(storyPlan, topicSpec, { vibe, themeId: effectiveStoryTheme, intakeBudget, pace });
   console.log(`  Story Audit Pass 1: score=${storyAudit.score}/100 | words=${storyAudit.stats.totalWords} [${storyAudit.stats.sceneWordCounts.join("/")}] | numbers=${storyAudit.stats.distinctNumbers} | mustShow=${storyAudit.stats.totalMustShow} | issues=${storyAudit.issues.length}`);
   if (!storyAudit.passed) {
     console.log(`  Polishing script to fix ${storyAudit.issues.length} anti-slop / detail / intake / tone issue(s)...`);
-    const polishPrompt = `You are a Brutally Honest Short-Form Script Editor polishing a narration script (vibe="${vibe}"${effectiveStoryTheme ? `, theme="${effectiveStoryTheme}"` : ""}, intakeBudget="${intakeBudget}").
+    const polishPrompt = `You are a Brutally Honest Short-Form Script Editor polishing a narration script (vibe="${vibe}"${effectiveStoryTheme ? `, theme="${effectiveStoryTheme}"` : ""}, pace="${pace}", intakeBudget="${intakeBudget}").
 Fix EVERY single issue below while keeping the EXACT same JSON schema, strengthening concrete technical/factual details (exact numbers, mechanisms, named components), sharpening the cold-open hook, honoring style-tone congruence and intake pacing limits, and removing every trace of AI-slop language:
 
 ISSUES TO FIX:
@@ -409,7 +418,7 @@ Return STRICT JSON ONLY (no markdown fences).`;
     if (Array.isArray(polished.data?.scenes) && polished.data.scenes.length >= 2) {
       storyPlan = polished.data;
       storySec = Number((storySec + polished.sec).toFixed(2));
-      storyAudit = auditScriptAntiSlop(storyPlan, topicSpec, { vibe, themeId: effectiveStoryTheme, intakeBudget });
+      storyAudit = auditScriptAntiSlop(storyPlan, topicSpec, { vibe, themeId: effectiveStoryTheme, intakeBudget, pace });
       console.log(`  Story Audit Pass 2: score=${storyAudit.score}/100 | words=${storyAudit.stats.totalWords} [${storyAudit.stats.sceneWordCounts.join("/")}] | numbers=${storyAudit.stats.distinctNumbers} | issues=${storyAudit.issues.length}`);
     }
   }
@@ -447,6 +456,28 @@ async function runCinematographerStage({
   const { data: cinePlan, sec: cineSec } = await callJsonWithRepair(cinePrompt, directorSpec, `cine_${slug}`, perf, "stage1b_cine");
   if (perf) perf.recordStage("stage1b_cine", cineSec);
 
+  const normalizedHeroAssets = (Array.isArray(cinePlan.heroAssets) ? cinePlan.heroAssets : [])
+    .slice(0, 2)
+    .map((ha, idx) => {
+      const cleanId = String(ha?.id || `hero_${idx + 1}`).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || `hero_${idx + 1}`;
+      const layers = Array.isArray(ha?.layers)
+        ? ha.layers.map((l) => String(l || "").replace(/[^a-zA-Z0-9_]/g, "")).filter(Boolean).slice(0, 12)
+        : [];
+      const usedInScenes = Array.isArray(ha?.usedInScenes)
+        ? ha.usedInScenes.map((x) => String(x || "").trim()).filter(Boolean)
+        : [];
+      return {
+        id: cleanId,
+        fnName: `hero_${cleanId}`,
+        name: String(ha?.name || cleanId).trim(),
+        viewBox: String(ha?.viewBox || "0 0 960 540").trim(),
+        canonicalSpecs: Array.isArray(ha?.canonicalSpecs) ? ha.canonicalSpecs.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 8) : [],
+        layers: layers.length >= 2 ? layers : ["base", "primary", "detail", "accent"],
+        usedInScenes,
+      };
+    })
+    .filter((ha) => ha.usedInScenes.length >= 2 || (Array.isArray(cinePlan.sceneDirection) && cinePlan.sceneDirection.filter((sd) => sd?.heroAssetId === ha.id).length >= 2));
+
   const dirById = new Map((cinePlan.sceneDirection || []).map((d, idx) => [d.id || `s${idx + 1}`, d]));
   const mergedScenes = storyPlan.scenes.map((sc, i) => {
     const id = `s${i + 1}`;
@@ -462,10 +493,17 @@ async function runCinematographerStage({
         action: ch.action || b.storyBeat || "",
       };
     });
+    const normAnchor = (a) => (a && typeof a === "object" && a.motif
+      ? { motif: String(a.motif), xPct: Number(a.xPct) || 50, yPct: Number(a.yPct) || 50, scale: Number(a.scale) || 1 }
+      : null);
     return {
       ...sc,
       id,
       layout: d.layout || "chambers",
+      heroAssetId: d.heroAssetId ? String(d.heroAssetId).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") : null,
+      heroLayerDirectives: String(d.heroLayerDirectives || "").trim(),
+      entryAnchor: normAnchor(d.entryAnchor),
+      exitAnchor: normAnchor(d.exitAnchor),
       cameraIntent: d.cameraIntent || "",
       groundDetails: d.groundDetails || "",
       motifBridge: d.motifBridge || "",
@@ -483,6 +521,8 @@ async function runCinematographerStage({
       hookStrategy: storyPlan.hookStrategy || "",
       closingPayoff: storyPlan.closingPayoff || "",
       recurringMotif: storyPlan.recurringMotif || cinePlan.visualIdentity?.recurringMotif || "",
+      headerLock: String(cinePlan.headerLock || "").trim(),
+      heroAssets: normalizedHeroAssets,
       casualGaugeSpec: storyPlan.casualGaugeSpec || null,
       chosenThemeId: cinePlan.chosenThemeId || themeId,
       themeRationale: cinePlan.themeRationale,
@@ -622,6 +662,104 @@ Return STRICT JSON ONLY (no markdown fences):
   return { bpRaw, directorSec };
 }
 
+export function buildHeroAssetPrompt({
+  assetSpec,
+  topicSpec,
+  chosenTheme,
+  visualIdentity,
+}) {
+  const fnName = assetSpec.fnName || `hero_${assetSpec.id}`;
+  const layersList = (assetSpec.layers || ["base", "primary", "detail", "accent"]).join(", ");
+  const specsBlock = (assetSpec.canonicalSpecs || []).map((s, idx) => `  ${idx + 1}. ${s}`).join("\n");
+  return `You are a Master Editorial Illustrator & SVG Technical Artist authoring ONE canonical, reusable layered SVG Hero Rig for Impulse v${IMPULSE_VERSION}.
+Every scene in this film that shows "${assetSpec.name}" will mount THIS EXACT master SVG plate via \`api.hero("${assetSpec.id}")\` so visual details, proportions, silhouette, and item counts stay 100% IDENTICAL across every cut!
+
+TOPIC: ${topicSpec.title} (${topicSpec.domain || "Editorial"})
+HERO ASSET ID: "${assetSpec.id}" | NAME: "${assetSpec.name}"
+CANONICAL COORDINATE BOX: 0..960 wide by 0..540 tall (viewBox="0 0 960 540")
+CANONICAL VISUAL INVARIANTS (OBEY EVERY COUNT & PROPORTION EXACTLY):
+${specsBlock || "  1. Rich museum-grade editorial illustration with crisp inked contours and layered fills."}
+
+REQUIRED NAMED CONTROLLABLE LAYERS (return EVERY key in \`layers\` as an SVG \`<g>\` group so scenes can animate, fade, zoom, or highlight them cleanly!):
+  [${layersList}]
+
+${chosenTheme?.spec || ""}
+
+VISUAL IDENTITY PALETTE:
+  accentPrimary: "${visualIdentity?.accentPrimary || chosenTheme?.toneLock?.accentPrimary || "#0f4c81"}"
+  accentSecondary: "${visualIdentity?.accentSecondary || chosenTheme?.toneLock?.accentSecondary || "#c98a2b"}"
+  alertColor: "${visualIdentity?.alertColor || chosenTheme?.toneLock?.alertColor || "#c8402f"}"
+
+STRICT HERO RIG CONTRACT:
+1. Define ONE pure function: \`function ${fnName}(api, opts = {}) { ... }\`.
+2. Prefix EVERY SVG \`<defs>\` \`id\` and \`url(#...)\` with \`const p = (opts && opts.prefix) ? String(opts.prefix) : "${assetSpec.id}_";\` so multiple mounts never collide!
+3. Build a rich, unmistakable, museum-grade illustration (120..360 SVG nodes: sculpted cubic Beziers, fine ink contours, subtle woodblock/architectural gradients, exact landmark geometry inside \`0..960 x 0..540\`).
+4. DO NOT bake prose captions or scene headers into the master plate — keep it pure artwork so each scene adds its own crisp localized callouts without collisions!
+5. Group elements cleanly into named \`<g>\` layers matching [${layersList}], append them into \`root = api.el("g", {})\`, and return:
+   \`return { root, layers: { ... }, bounds: { w: 960, h: 540 }, setState(st = {}) { ... } };\`
+   where \`setState(st)\` smoothly adjusts layer opacities or optional semantic states (e.g., \`indigoFade\`, \`prussianMix\`, \`explodeY\`) using numeric values 0..1.
+6. CSP-SAFE: Always create SVG elements via \`api.el(...)\`. ZERO literal http://, https://, fetch(, XMLHttpRequest, new WebSocket(, data-theme=.
+7. Return ONLY raw valid JavaScript defining \`function ${fnName}(api, opts = {}) { ... }\`. No markdown fences, no commentary, no duplicate function copy.`;
+}
+
+async function authorSingleHeroAsset({
+  assetSpec,
+  topicSpec,
+  chosenTheme,
+  visualIdentity,
+  heroSpec,
+  chromePool,
+  heroesDir,
+  slug,
+  perf = null,
+}) {
+  const fnName = assetSpec.fnName || `hero_${assetSpec.id}`;
+  const prompt = buildHeroAssetPrompt({ assetSpec, topicSpec, chosenTheme, visualIdentity });
+  assertReferenceFree(prompt, `impulse_hero_${slug}_${assetSpec.id}`);
+  const previewPath = heroesDir ? path.join(heroesDir, `${assetSpec.id}_preview.jpg`) : null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const attemptPrompt = attempt === 0 || !lastErr
+      ? prompt
+      : `${prompt}\n\nPREVIOUS ATTEMPT FAILED (${lastErr.message}). Return ONLY raw valid JavaScript defining \`function ${fnName}(api, opts = {}) { ... }\` with >= 60 rich SVG nodes and zero runtime errors.`;
+    const res = await callImpulseModel(attemptPrompt, heroSpec, `hero_${slug}_${assetSpec.id}_try${attempt}`);
+    if (perf) perf.recordLlmCall({ stage: "stage2b_hero_rig", agentSpec: heroSpec, promptChars: attemptPrompt.length, responseChars: (res.text || "").length, sec: res.sec });
+    const code = sanitizeImpulseSceneJs(extractFunctionJs(res.text, fnName));
+    try {
+      validateImpulseHeroJs(code, fnName);
+      let chromeCheck = { err: null, svgNodes: 0, layerNames: assetSpec.layers || [], bounds: { w: 960, h: 540 } };
+      if (chromePool && typeof chromePool.auditHeroAsset === "function") {
+        chromeCheck = await chromePool.auditHeroAsset({
+          heroId: assetSpec.id,
+          fnName,
+          code,
+          backdrop: chosenTheme?.backdrop || "#f5edd9",
+          outPath: previewPath,
+        });
+        if (chromeCheck.err) throw new Error(`Hero runtime error: ${chromeCheck.err}`);
+        if ((chromeCheck.svgNodes || 0) < 25) throw new Error(`Hero rig too sparse (${chromeCheck.svgNodes} SVG nodes)`);
+      }
+      if (heroesDir) {
+        await fs.mkdir(heroesDir, { recursive: true });
+        await fs.writeFile(path.join(heroesDir, `${assetSpec.id}.js`), code, "utf8");
+      }
+      return {
+        ...assetSpec,
+        fnName,
+        code,
+        sec: res.sec,
+        svgNodes: chromeCheck.svgNodes || 0,
+        verifiedLayers: chromeCheck.layerNames?.length ? chromeCheck.layerNames : (assetSpec.layers || []),
+        bounds: chromeCheck.bounds || { w: 960, h: 540 },
+        previewPath: previewPath && fsSync.existsSync(previewPath) ? previewPath : null,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 1) throw err;
+    }
+  }
+}
+
 function buildScenePrompt({
   topicSpec,
   sc,
@@ -633,6 +771,8 @@ function buildScenePrompt({
   casualGaugeSpec,
   coreThesis = "",
   openingHook = "",
+  headerLock = "",
+  heroAssets = [],
   vibe = "editorial",
   intakeBudget = "balanced",
   endingArchetype = "systems_zoomout",
@@ -669,12 +809,33 @@ function buildScenePrompt({
     ? `THEME-MATCHED LIVE GAUGE & STAMP SPEC (VIBE="${vibe}" | THEME="${chosenTheme.id}" | STYLE="${chosenTheme.toneLock?.gaugeStyle || "telemetry"}"): Gauge=${JSON.stringify(casualGaugeSpec || { label: chosenTheme.toneLock?.exampleGaugeLabel || "STATUS", states: chosenTheme.toneLock?.exampleGaugeStates || ["OPTIMAL", "ELEVATED", "CRITICAL"], style: chosenTheme.toneLock?.gaugeStyle || "telemetry", dark: chosenTheme.toneLock?.dark ?? true })} | Scene Arc=${JSON.stringify(sc.gaugeArc || { from01: 0.75, to01: 0.9, valueText: "" })} | Reaction Stamp="${sc.stampCallout || ""}"`
     : (vibe === "punchy" && sc.stampCallout ? `OPTIONAL PAYOFF STAMP (clean negative space only; NO top-right gauge box): "${sc.stampCallout}"` : "");
 
+  const matchedHero = sc.heroAssetId
+    ? (heroAssets || []).find((h) => h.id === sc.heroAssetId)
+    : ((heroAssets || []).find((h) => Array.isArray(h.usedInScenes) && h.usedInScenes.includes(sc.id)) || null);
+  const heroRigNote = (heroAssets || []).length > 0
+    ? `\nSHARED MASTER HERO SVG RIG(S) REGISTERED IN \`api.hero(id, opts)\` (CRITICAL — LOCKS 100% VISUAL CONTINUITY ACROSS EVERY CUT!):\n${(heroAssets || []).map((h) => {
+        const layers = (h.verifiedLayers || h.layers || []).join(", ");
+        const specs = (h.canonicalSpecs || []).join(" | ");
+        return `  - id="${h.id}" (${h.name}, bounds ${h.bounds?.w || 960}x${h.bounds?.h || 540}, ${h.svgNodes || 100}+ SVG nodes)\n    Controllable layers: [${layers}]\n    Canonical specs: ${specs}`;
+      }).join("\n")}${
+        matchedHero
+          ? `\n  -> THIS SCENE USES HERO RIG "${matchedHero.id}"! Mount it with:\n     \`const rig = api.hero("${matchedHero.id}", { prefix: "${prefix}hr_" });\`\n     \`svg.appendChild(rig.root);\`\n     \`rig.fitToBox(x, y, w, h, "contain"); // or "cover" for full-bleed 16:9/4:3/9:16!\`\n     NEVER redraw "${matchedHero.name}" from scratch with different shapes or counts! Reuse \`rig.root\`, transform/zoom it cleanly, and animate its named \`rig.layers.<name>\` groups (or \`rig.setState(...)\`) across beats!${sc.heroLayerDirectives ? `\n  -> LAYER DIRECTIVES FOR THIS SCENE: ${sc.heroLayerDirectives}` : ""}`
+          : ""
+      }\n`
+    : "";
+
+  const anchorNote = (sc.entryAnchor || sc.exitAnchor)
+    ? `MATCH-CUT ANCHORS: entry=${sc.entryAnchor ? JSON.stringify(sc.entryAnchor) : "none"} | exit=${sc.exitAnchor ? JSON.stringify(sc.exitAnchor) : "none"}`
+    : "";
+
   const detailDirectives = [
     sc.narrativeRole ? `NARRATIVE ROLE: ${sc.narrativeRole}` : "",
     coreThesis ? `VIDEO CORE THESIS (ONE UNIFIED STORY): ${coreThesis}` : "",
+    headerLock ? `UNIFORM HEADER FORMAT LOCK (USE THIS EXACT STYLE — NEVER DRIFT PREFIXES): ${headerLock}` : "",
     i === totalScenes - 1 && openingHook ? `SCENE 1 OPENING HOOK TO PAY OFF VISUALLY: "${openingHook}"` : "",
     gaugeNote,
     symbolNote,
+    anchorNote,
     sc.cameraIntent ? `CAMERA & STAGING INTENT: ${sc.cameraIntent}` : "",
     sc.groundDetails ? `SCHEMATIC GROUND DETAILS (15-28% contrast tactile craft): ${sc.groundDetails}` : "",
     sc.motifBridge ? `RECURRING MOTIF CONTINUITY: ${sc.motifBridge}` : "",
@@ -699,7 +860,7 @@ RUNTIME TIMING SYNC RULE: Audio alignment binds automatically at runtime — dri
 TOPIC: ${topicSpec.title} (Domain: ${topicSpec.domain || "Technical"})
 SCENE ${i + 1}: "${sc.shortLabel}" | LAYOUT: "${layoutId}" (${lay.name}) | Duration: ${hasAud ? `${aud.durationSec.toFixed(2)}s` : "~15s (runtime-synced)"}
 NARRATION: "${sc.narration}"
-EXACT VERBATIM LABELS & NUMBERS (MUST RENDER VISIBLY ON SCREEN IN SVG <text> OR .imp-html): ${JSON.stringify(sc.mustShowExact || [])}${assetNote}
+EXACT VERBATIM LABELS & NUMBERS (MUST RENDER VISIBLY ON SCREEN IN SVG <text> OR .imp-html): ${JSON.stringify(sc.mustShowExact || [])}${assetNote}${heroRigNote}
 ${detailDirectives ? `\nFILM DIRECTION & CONCRETE DETAIL BRIEF:\n${detailDirectives}\n` : ""}
 ${timingBlock}
 
@@ -733,6 +894,7 @@ export function resolveBuildFastDefaults(opts = {}) {
   const sceneAgentSpec = normalizeAgentSpec(
     opts.sceneAgent || (authorMode === "declarative" && fastMode ? resolveFastSceneAgent(agentSpec) : agentSpec)
   );
+  const heroSpec = normalizeAgentSpec(opts.heroAgent || sceneAgentSpec);
   const repairSpec = resolveRepairAgentSpec(
     opts.repairAgent || (fastMode ? resolveFastSceneAgent(agentSpec) : undefined),
     agentSpec
@@ -745,7 +907,7 @@ export function resolveBuildFastDefaults(opts = {}) {
   if (!["writers-room", "unified", "single-pass"].includes(rawDirectorMode)) {
     throw new Error(`Unsupported directorMode "${opts.directorMode}". Use "writers-room", "unified", or "single-pass".`);
   }
-  return { fastMode, agentSpec, directorSpec, storySpec, authorMode, sceneAgentSpec, repairSpec, directorMode: rawDirectorMode };
+  return { fastMode, agentSpec, directorSpec, storySpec, heroSpec, authorMode, sceneAgentSpec, repairSpec, directorMode: rawDirectorMode };
 }
 
 export function applySurgicalPatches(code, patches) {
@@ -1007,11 +1169,11 @@ async function authorDeclarativeScene({
   }
 }
 
-async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis = "", openingHook = "", vibe, intakeBudget = "balanced", endingArchetype = "systems_zoomout", availableAssets, slug, agentSpec, perf = null }) {
+async function authorSingleScene({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis = "", openingHook = "", headerLock = "", heroAssets = [], vibe, intakeBudget = "balanced", endingArchetype = "systems_zoomout", availableAssets, slug, agentSpec, perf = null }) {
   const fnName = `mount_${slug}_s${i + 1}`;
   const prefix = `${slug.slice(0, 4)}_s${i + 1}_`;
   const layoutId = sc.layout;
-  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis, openingHook, vibe, intakeBudget, endingArchetype, availableAssets, fnName, prefix });
+  const prompt = buildScenePrompt({ topicSpec, sc, i, totalScenes, aud, chosenTheme, visualIdentity, casualGaugeSpec, coreThesis, openingHook, headerLock, heroAssets, vibe, intakeBudget, endingArchetype, availableAssets, fnName, prefix });
 
   let lastErr = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -1055,6 +1217,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
     agentSpec,
     directorSpec,
     storySpec,
+    heroSpec,
     authorMode,
     sceneAgentSpec,
     repairSpec,
@@ -1064,6 +1227,10 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const audioDaemonToken = opts.audioDaemonToken || "";
   const vibe = normalizeVibe(opts.vibe || topicSpec.vibe || "editorial");
   const intakeBudget = normalizeIntakeBudget(opts.intakeBudget ?? topicSpec.intakeBudget ?? "balanced");
+  const requestedPace = normalizePacingMode(opts.pace ?? topicSpec.pace ?? "auto");
+  const activePaceSpec = resolvePacingMode({ pace: requestedPace, topicSpec, vibe });
+  const activePace = activePaceSpec.id;
+  const noHeroRig = Boolean(opts.noHeroRig);
   const requestedEnding = normalizeEndingArchetype(opts.ending ?? opts.endingArchetype ?? topicSpec.endingArchetype ?? "auto");
   const hasExplicitEnding = requestedEnding !== "auto";
   const hasExplicitMusic = opts.music !== undefined || opts.musicMode !== undefined;
@@ -1110,8 +1277,12 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
 
   const qaDir = path.join(outDir, "qa");
   const tmpDir = path.join(outDir, ".tmp");
+  const stagesDir = path.join(outDir, "stages");
+  const heroesDir = path.join(stagesDir, "03_heroes");
+  const stageScenesDir = path.join(stagesDir, "05_scenes");
   await fs.mkdir(qaDir, { recursive: true });
   await fs.mkdir(tmpDir, { recursive: true });
+  await fs.mkdir(stagesDir, { recursive: true });
   const t0 = performance.now();
   const perf = createPerfTracker({
     agentSpec,
@@ -1141,6 +1312,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   let blueprint;
   let chosenTheme;
   let scenesAudio;
+  let authoredHeroes = Array.isArray(prevState?.heroAssets) ? prevState.heroAssets : [];
 
   if ((onlyScene || resume) && prevState?.blueprint && prevState?.scenesAudio) {
     blueprint = prevState.blueprint;
@@ -1156,10 +1328,26 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
       chosenTheme = IMPULSE_THEMES[blueprint.chosenTheme?.id] || IMPULSE_THEMES.architectural_cutaway;
       console.log(`[Impulse:${slug}] Resuming build (--resume): reusing existing blueprint.json (${blueprint.scenes.length} scenes)...`);
     } else {
-      const defaultCount = Array.isArray(topicSpec.facts) && topicSpec.facts.length >= 4 && directorMode !== "single-pass" ? 4 : 3;
-      const targetSceneCount = Array.isArray(topicSpec.preferredLayouts) && topicSpec.preferredLayouts.length >= 2
-        ? topicSpec.preferredLayouts.length
-        : Math.max(2, Math.min(6, Number(topicSpec.sceneCount) || defaultCount));
+      const factsCount = Array.isArray(topicSpec.facts) ? topicSpec.facts.length : 0;
+      const defaultCount = activePace === "story"
+        ? Math.max(5, Math.min(6, factsCount >= 5 ? factsCount : 5))
+        : (factsCount >= 4 && directorMode !== "single-pass" ? 4 : 3);
+      const explicitSceneOverride = Number(opts.scenes) > 0 ? Number(opts.scenes) : 0;
+      const useTopicPreferredLayouts =
+        Array.isArray(topicSpec.preferredLayouts) &&
+        topicSpec.preferredLayouts.length >= 2 &&
+        !(requestedPace === "story" && topicSpec.preferredLayouts.length < 5) &&
+        !(explicitSceneOverride > 0 && explicitSceneOverride !== topicSpec.preferredLayouts.length);
+      const targetSceneCount = explicitSceneOverride > 0
+        ? Math.max(2, Math.min(6, explicitSceneOverride))
+        : useTopicPreferredLayouts
+          ? topicSpec.preferredLayouts.length
+          : activePace === "story"
+            ? defaultCount
+            : Math.max(2, Math.min(6, Number(topicSpec.sceneCount) || defaultCount));
+      const effectiveTopicSpec = useTopicPreferredLayouts
+        ? topicSpec
+        : { ...topicSpec, preferredLayouts: undefined, sceneCount: targetSceneCount };
 
       if (directorMode === "unified") {
         const { bpRaw, directorSec } = await runUnifiedFastDirector({
@@ -1236,7 +1424,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
       } else {
         // Stage 1A (Story Architect) locks narration first, then Stage 1B (Cinematographer) || Stage 2 (TTS + Alignment) run in parallel!
         const { storyPlan, storyAudit, effectiveStoryTheme, storySec } = await runStoryArchitectStage({
-          topicSpec,
+          topicSpec: effectiveTopicSpec,
           directorSpec: storySpec,
           targetSceneCount,
           availableAssets,
@@ -1244,9 +1432,15 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           themeId: requestedThemeId,
           intakeBudget,
           endingArchetype: requestedEnding,
+          pace: activePace,
           slug,
           perf,
         });
+        await fs.writeFile(
+          path.join(stagesDir, "01_story.json"),
+          JSON.stringify({ pace: activePace, storySpec, targetSceneCount, storyAudit, storyPlan }, null, 2),
+          "utf8"
+        );
 
         const storyChosenEnding = normalizeEndingArchetype(storyPlan.endingArchetype);
         const resolvedEndingSpec = selectEndingArchetype({
@@ -1267,7 +1461,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           runCinematographerStage({
             storyPlan,
             storyAudit,
-            topicSpec,
+            topicSpec: effectiveTopicSpec,
             directorSpec,
             availableAssets,
             mode: opts.mode,
@@ -1321,6 +1515,19 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
             musicMode,
           }));
           await fs.writeFile(blueprintPath, JSON.stringify(blueprint, null, 2));
+          await fs.writeFile(
+            path.join(stagesDir, "02_storyboard.json"),
+            JSON.stringify({
+              pace: activePace,
+              directorSpec,
+              chosenThemeId: chosenTheme.id,
+              headerLock: blueprint.headerLock || "",
+              visualIdentity: blueprint.visualIdentity,
+              heroAssets: blueprint.heroAssets || [],
+              scenes: blueprint.scenes,
+            }, null, 2),
+            "utf8"
+          );
         } else {
           cineErr = cineSettled.reason;
         }
@@ -1351,7 +1558,12 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         return { ...aud, beatStarts };
       });
       await stitchMasterNarration(scenesAudio, path.join(outDir, "narration.mp3"));
-      await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
+      await fs.writeFile(
+        path.join(stagesDir, "04_audio.json"),
+        JSON.stringify({ ttsProvider, voice, endingArchetype: blueprint.endingArchetype || requestedEnding, scenesAudio }, null, 2),
+        "utf8"
+      );
+      await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, heroAssets: authoredHeroes, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
     }
   }
 
@@ -1432,6 +1644,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         endingArchetype: activeEndingId,
         autoUnDim: activeEndingSpec.autoUnDim !== false,
         assets: qaAssets,
+        heroAssets: authoredHeroes,
         qaDir,
         tag: `${sc.id}_r${round}`,
       });
@@ -1752,6 +1965,55 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
           return pool;
         });
     poolPromise.catch(() => { streamAbort = true; });
+
+    // Stage 2.5: Author & Chrome-verify Shared Hero SVG Rigs (reusable master plates mounted identically across scenes via api.hero())
+    const plannedHeroSpecs = !noHeroRig && authorMode !== "declarative" && Array.isArray(blueprint.heroAssets)
+      ? blueprint.heroAssets
+      : [];
+    if (plannedHeroSpecs.length > 0 && authoredHeroes.length === 0) {
+      const tHero0 = performance.now();
+      console.log(
+        `[Impulse:${slug}] Stage 2.5 — Authoring ${plannedHeroSpecs.length} Shared Hero SVG Rig(s) [${plannedHeroSpecs.map((h) => h.id).join(", ")}] (${heroSpec})...`
+      );
+      const poolForHeroes = await poolPromise;
+      const heroResults = await Promise.all(
+        plannedHeroSpecs.map(async (assetSpec) => {
+          try {
+            const built = await authorSingleHeroAsset({
+              assetSpec,
+              topicSpec,
+              chosenTheme,
+              visualIdentity: blueprint.visualIdentity,
+              heroSpec,
+              chromePool: poolForHeroes,
+              heroesDir,
+              slug,
+              perf,
+            });
+            console.log(`  Hero rig "${built.id}" verified (${built.svgNodes} SVG nodes, layers=[${(built.verifiedLayers || []).join(", ")}], ${built.sec}s)`);
+            return built;
+          } catch (heroErr) {
+            console.warn(`  [Stage 2.5] Hero rig "${assetSpec.id}" skipped (${heroErr.message}); scenes will draw inline.`);
+            return null;
+          }
+        })
+      );
+      authoredHeroes = heroResults.filter(Boolean);
+      const heroWallSec = Number(((performance.now() - tHero0) / 1000).toFixed(2));
+      perf.recordStage("stage2b_hero_rig", heroWallSec, { count: authoredHeroes.length });
+      if (authoredHeroes.length > 0) {
+        await fs.mkdir(heroesDir, { recursive: true });
+        await fs.writeFile(
+          path.join(heroesDir, "manifest.json"),
+          JSON.stringify(
+            authoredHeroes.map(({ code: _omit, ...meta }) => meta),
+            null,
+            2
+          ),
+          "utf8"
+        );
+      }
+    }
     const audioPromise = needAudio
       ? (async () => {
           const tAud0 = performance.now();
@@ -1782,7 +2044,12 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             return { ...aud, beatStarts };
           });
           await stitchMasterNarration(scenesAudio, masterMp3);
-          await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
+          await fs.writeFile(
+            path.join(stagesDir, "04_audio.json"),
+            JSON.stringify({ ttsProvider, voice, endingArchetype: activeEndingId, scenesAudio }, null, 2),
+            "utf8"
+          );
+          await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, heroAssets: authoredHeroes, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
           return aSec;
         })()
       : Promise.resolve(0);
@@ -1851,6 +2118,8 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
               casualGaugeSpec: blueprint.casualGaugeSpec || null,
               coreThesis: blueprint.coreThesis || "",
               openingHook,
+              headerLock: blueprint.headerLock || "",
+              heroAssets: authoredHeroes,
               vibe: blueprint.vibe || vibe,
               intakeBudget,
               endingArchetype: activeEndingId,
@@ -2054,6 +2323,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     wordMaps: finalScenes.map((s) => s.wordMap),
     sceneCodes: finalScenes.map((s) => s.code),
     fnNames: finalScenes.map((s) => s.fnName),
+    heroAssets: authoredHeroes,
     telemetryLine,
   };
 
@@ -2068,7 +2338,11 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
 
   await fs.writeFile(path.join(outDir, "player.html"), standaloneHtml, "utf8");
   await fs.writeFile(path.join(outDir, "pharos_embed.json"), JSON.stringify(pharosEmbed, null, 2), "utf8");
-  await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, finalScenes }, null, 2), "utf8");
+  await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, heroAssets: authoredHeroes, finalScenes }, null, 2), "utf8");
+  await fs.mkdir(stageScenesDir, { recursive: true });
+  await Promise.all(
+    finalScenes.map((s) => fs.writeFile(path.join(stageScenesDir, `${s.id}.js`), String(s.code || ""), "utf8"))
+  );
 
   if (!keepTmp) {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
@@ -2087,13 +2361,18 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     agentSpec,
     directorSpec,
     storySpec,
+    heroAgent: heroSpec,
     sceneAgent: sceneAgentSpec,
     repairAgent: repairSpec,
     authorMode,
     fastMode,
     directorMode,
     vibe: activeVibe,
+    pace: activePace,
     intakeBudget,
+    headerLock: blueprint.headerLock || "",
+    heroAssets: authoredHeroes.map(({ code: _omit, ...meta }) => meta),
+    stagesDir: path.join(outDir, "stages"),
     endingArchetype: activeEndingId,
     endingCadence: activeEndingSpec.cadence,
     musicMode: activeMusicMode,
@@ -2181,6 +2460,61 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     },
   };
   await fs.writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  const workflowManifest = {
+    schemaVersion: "1.2",
+    engineVersion: IMPULSE_VERSION,
+    id: slug,
+    title: topicSpec.title,
+    pace: activePace,
+    vibe: activeVibe,
+    intakeBudget,
+    endingArchetype: activeEndingId,
+    themeId: chosenTheme.id,
+    headerLock: blueprint.headerLock || "",
+    agents: {
+      default: agentSpec,
+      story: storySpec,
+      director: directorSpec,
+      hero: heroSpec,
+      scene: sceneAgentSpec,
+      repair: repairSpec,
+    },
+    stages: {
+      story: fsSync.existsSync(path.join(stagesDir, "01_story.json")) ? "stages/01_story.json" : null,
+      storyboard: fsSync.existsSync(path.join(stagesDir, "02_storyboard.json")) ? "stages/02_storyboard.json" : null,
+      heroes: authoredHeroes.map((h) => ({
+        id: h.id,
+        name: h.name,
+        fnName: h.fnName,
+        svgNodes: h.svgNodes || 0,
+        layers: h.verifiedLayers || h.layers || [],
+        codePath: `stages/03_heroes/${h.id}.js`,
+        previewPath: h.previewPath ? `stages/03_heroes/${h.id}_preview.jpg` : null,
+      })),
+      audio: fsSync.existsSync(path.join(stagesDir, "04_audio.json")) ? "stages/04_audio.json" : null,
+      scenes: finalScenes.map((s) => ({
+        id: s.id,
+        layout: s.layout,
+        fnName: s.fnName,
+        durationSec: s.durationSec,
+        heroAssetId: (blueprint.scenes.find((b) => b.id === s.id)?.heroAssetId) || null,
+        codePath: `stages/05_scenes/${s.id}.js`,
+        repairs: s.repairLog.length,
+        qaPassed: countDomIssues(s.qa.domDesktop) === 0 && countDomIssues(s.qa.domTablet) === 0 && countDomIssues(s.qa.domMobile) === 0,
+      })),
+    },
+    durationSec,
+    totalWallSec,
+    verificationPassed: manifest.verification.passed,
+    outputs: {
+      playerHtml: "player.html",
+      pharosEmbedJson: "pharos_embed.json",
+      masterMp3: "narration.mp3",
+      desktopProof: "desktop_3up.jpg",
+      mobileProof: "mobile_3up.jpg",
+    },
+  };
+  await fs.writeFile(path.join(stagesDir, "workflow.json"), JSON.stringify(workflowManifest, null, 2), "utf8");
   console.log(`[Impulse:${slug}] COMPLETE (${manifest.totalWallSec}s${perfSummary.overlapSavedSec > 0 ? ` | overlapSaved=${perfSummary.overlapSavedSec}s` : ""} | est=$${perfSummary.totalEstimatedCostUsd} | apiEquiv=$${perfSummary.apiEquivalentCostUsd}) -> passed=${manifest.verification.passed} | D/T/M=${totalDeskBad}/${totalTabBad}/${totalMobBad} | missingFacts=${totalMissingFacts} | intake=${intakeBudget} (maxW=${maxActiveWords}, over=${cognitiveOverloadScenes}) | critic=${avgCriticScore ?? "off"} | leaks=${totalLeaks}/${totalChecks} | repairs=${totalRepairs}`);
   return manifest;
 }

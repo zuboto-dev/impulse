@@ -40,6 +40,7 @@ import {
   LAYOUT_REFERENCE_SHOTS,
   buildImpulseSceneContract,
   validateImpulseSceneJs,
+  validateImpulseHeroJs,
   sanitizeImpulseSceneJs,
 } from "../src/playbook.mjs";
 import {
@@ -65,6 +66,9 @@ import {
   normalizeVibe,
   INTAKE_BUDGETS,
   normalizeIntakeBudget,
+  IMPULSE_PACING_MODES,
+  normalizePacingMode,
+  resolvePacingMode,
   ENDING_ARCHETYPES,
   ENDING_ARCHETYPE_IDS,
   normalizeEndingArchetype,
@@ -80,7 +84,7 @@ import { IMPULSE_SYMBOLS, SYMBOL_DOMAINS, suggestSymbolsForTopic, SYMBOLS_BROWSE
 import { execFileSync, spawnSync } from "node:child_process";
 import { exportImpulseVideo, VIDEO_EXPORT_PRESETS } from "../src/exporter-video.mjs";
 import { exportImpulsePptx, exportImpulsePdf, buildMinimalZip } from "../src/exporter-deck.mjs";
-import { exportImpulseSlides } from "../src/exporter-slides.mjs";
+import { exportImpulseSlides, compileSlidesDeckBundle } from "../src/exporter-slides.mjs";
 import { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport } from "../src/ingest.mjs";
 import { extractThumbnailHook, generateImpulseThumbnails } from "../src/thumbnails.mjs";
 import {
@@ -89,6 +93,7 @@ import {
   buildImpulseSeries,
   resolveFastSceneAgent,
   resolveBuildFastDefaults,
+  buildHeroAssetPrompt,
   extractFunctionJs,
   applySurgicalPatches,
   normalizeSplitMode,
@@ -3217,6 +3222,194 @@ await test("Blind A/B Multimodal Eval Gate: independent Visual, Storyline & MP4 
     );
   } finally {
     await fs.rm(tmpPx, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 35. Studio-Ready Stage Pipeline: Natural Story Pacing, Asset-Locked Storyboard, Shared Hero SVG Rig (api.hero) & Max Effort
+await test("Studio-Ready Pipeline: Natural Story Pacing, Asset-Locked Storyboard, Shared Hero SVG Rig (api.hero) & live Chrome proof", async () => {
+  // 1. Reasoning max tier + per-stage heroAgent routing
+  const maxParsed = parseAgentSpec("claude:opus:max");
+  assert.equal(maxParsed.provider, "claude");
+  assert.equal(maxParsed.model, "opus");
+  assert.equal(maxParsed.effort, "max");
+  const routed = resolveBuildFastDefaults({ agent: "claude:opus:low", heroAgent: "codex:default:medium" });
+  assert.equal(routed.heroSpec, "codex:default:medium");
+  assert.equal(routed.sceneAgentSpec, "claude:opus:low");
+
+  // 2. Natural Pacing Modes (short vs story vs auto)
+  assert.equal(normalizePacingMode("essay"), "story");
+  assert.equal(normalizePacingMode("60s"), "short");
+  assert.equal(normalizePacingMode("auto"), "auto");
+  assert.equal(resolvePacingMode({ pace: "story", topicSpec: { sceneCount: 4 }, vibe: "editorial" }).id, "story");
+  assert.equal(resolvePacingMode({ pace: "auto", topicSpec: { facts: ["a", "b", "c", "d", "e"] }, vibe: "editorial" }).id, "story");
+  assert.equal(resolvePacingMode({ pace: "auto", topicSpec: { facts: ["a", "b", "c", "d", "e"], sceneCount: 4 }, vibe: "editorial" }).id, "short");
+  assert.equal(resolvePacingMode({ pace: "auto", topicSpec: { facts: ["a", "b", "c", "d", "e"] }, vibe: "doomscroll" }).id, "short");
+
+  // Story mode allows calm 5-scene ~230-word scripts that short mode would flag as overloaded
+  const storyScript = {
+    coreThesis: "One Berlin chemistry accident transformed Edo woodblock printing and traveled back to Paris.",
+    closingPayoff: "Berlin invented the pigment by accident, yet Hokusai turned chemistry into a timeless wave.",
+    scenes: [
+      { id: "s1", narration: "Everyone calls it Japan's most iconic wave painting, yet Katsushika Hokusai never painted it with a brush on silk. At age 70 in 1831, master workshop printers pressed roughly 8,000 carved cherrywood sheets and sold each print for the price of two warm bowls of noodles.", mustShowExact: ["1831", "8,000 prints"] },
+      { id: "s2", narration: "Traditional botanical indigo faded into pale washed-out grey whenever ordinary daylight hit delicate mulberry paper. Therefore Edo printmakers could never hold dramatic ocean contrast or deep shadows until a smuggled foreign blue pigment quietly arrived through Nagasaki harbor.", mustShowExact: ["Botanical indigo", "Nagasaki"] },
+      { id: "s3", narration: "In 1706 a Berlin color workshop accidentally stumbled onto synthetic Prussian Blue while mixing iron salts and potash. Because Dutch merchant ships carried this lightfast chemical powder across oceans into isolated Japan, Hokusai finally gained ink that stayed razor-sharp and electric.", mustShowExact: ["Berlin, 1706", "Prussian Blue"] },
+      { id: "s4", narration: "Armed with that deep blue contrast, Hokusai tucked three slender 12-meter wooden fishing boats carrying 30 crouched fishermen deep inside the curling troughs while framing tiny snow-capped Mount Fuji squarely inside the hollow arch of nested fractal foam claws. Every boat sits razor-clear against the dark Prussian wall of water.", mustShowExact: ["30 fishermen", "Mount Fuji"] },
+      { id: "s5", narration: "Decades later those affordable woodblock sheets sailed back around the world to Paris, reshaping the color, brushwork, and composition of Van Gogh, Monet, and Debussy across Europe. Berlin invented the pigment by accident, yet Hokusai turned chemistry into a timeless wave.", mustShowExact: ["Paris", "2 bowls"] },
+    ],
+  };
+  const shortAudit = auditScriptAntiSlop(storyScript, {}, { intakeBudget: "balanced", pace: "short" });
+  const storyAudit = auditScriptAntiSlop(storyScript, {}, { intakeBudget: "balanced", pace: "story" });
+  assert.equal(shortAudit.passed, false, "Short 60s mode should reject a 215+ word 5-scene script");
+  assert.equal(storyAudit.passed, true, `Story mode should accept calm 5-scene 215w script, got issues: ${storyAudit.issues.join("; ")}`);
+  assert.equal(storyAudit.stats.pace, "story");
+
+  // 3. Asset-Locked Storyboard + Hero Rig prompts stay clean-room IP-free
+  const storyPrompt = buildStoryArchitectPrompt({ title: "Demo Wave", facts: ["a", "b", "c", "d", "e"] }, { targetSceneCount: 5, pace: "story" });
+  assert.ok(storyPrompt.includes('PACE = "STORY"') && storyPrompt.includes("ZERO 60-SECOND CRAMMING"));
+  assertReferenceFree(storyPrompt, "test_story_pace_prompt");
+
+  const cinePrompt = buildCinematographerPrompt(storyScript, { title: "Demo Wave" }, { vibe: "editorial" });
+  assert.ok(cinePrompt.includes("heroAssets") && cinePrompt.includes("headerLock") && cinePrompt.includes("entryAnchor"));
+  assertReferenceFree(cinePrompt, "test_storyboard_asset_lock");
+
+  const heroSpec = {
+    id: "demo_wave",
+    fnName: "hero_demo_wave",
+    name: "Master Wave Plate",
+    viewBox: "0 0 960 540",
+    canonicalSpecs: ["Exact 3 boats", "Snow-capped Mount Fuji centered"],
+    layers: ["sky", "waveBase", "prussianBlue", "boats", "fuji"],
+    usedInScenes: ["s1", "s2"],
+  };
+  const heroPrompt = buildHeroAssetPrompt({ assetSpec: heroSpec, topicSpec: { title: "Demo Wave" }, chosenTheme: IMPULSE_THEMES.illustrated_field_manual });
+  assert.ok(heroPrompt.includes("function hero_demo_wave(api, opts = {})"));
+  assertReferenceFree(heroPrompt, "test_hero_rig_prompt");
+
+  // 4. validateImpulseHeroJs enforces syntax + CSP safety
+  const validHeroCode = `function hero_demo_wave(api, opts = {}) {
+    const p = (opts && opts.prefix) || "dw_";
+    const root = api.el("g", {});
+    const defs = api.el("defs", {});
+    const lg = api.el("linearGradient", { id: p + "g1", x1: "0", y1: "0", x2: "0", y2: "1" });
+    lg.appendChild(api.el("stop", { offset: "0%", "stop-color": "#0f4c81" }));
+    lg.appendChild(api.el("stop", { offset: "100%", "stop-color": "#1e3a5f" }));
+    defs.appendChild(lg);
+    root.appendChild(defs);
+    const sky = api.el("g", {});
+    sky.appendChild(api.el("rect", { x: 0, y: 0, width: 960, height: 540, fill: "#f5edd9" }));
+    const waveBase = api.el("g", {});
+    for (let k = 0; k < 28; k++) {
+      waveBase.appendChild(api.el("path", { d: "M" + (k * 30) + ",420 Q" + (k * 30 + 60) + ",220 " + (k * 30 + 120) + ",420", fill: "none", stroke: "#0f4c81", "stroke-width": 2 }));
+    }
+    const prussianBlue = api.el("g", {});
+    prussianBlue.appendChild(api.el("path", { d: "M80,460 C180,140 420,120 520,310 C590,420 760,410 880,380 L880,500 L80,500 Z", fill: "url(#" + p + "g1)" }));
+    const boats = api.el("g", {});
+    for (let b = 0; b < 3; b++) {
+      boats.appendChild(api.el("rect", { x: 220 + b * 170, y: 390 + b * 14, width: 90, height: 14, rx: 4, fill: "#c98a2b" }));
+    }
+    const fuji = api.el("g", {});
+    fuji.appendChild(api.el("polygon", { points: "610,410 675,300 740,410", fill: "#1e3a5f" }));
+    root.append(sky, waveBase, prussianBlue, boats, fuji);
+    return {
+      root,
+      layers: { sky, waveBase, prussianBlue, boats, fuji },
+      bounds: { w: 960, h: 540 },
+      setState(st = {}) {
+        if (typeof st.prussianMix === "number") prussianBlue.setAttribute("opacity", String(api.clamp(st.prussianMix, 0, 1)));
+      },
+    };
+  }`;
+  assert.doesNotThrow(() => validateImpulseHeroJs(validHeroCode, "hero_demo_wave"));
+  assert.throws(() => validateImpulseHeroJs(`function hero_demo_wave(api) { fetch("x"); }`, "hero_demo_wave"), /Forbidden CSP token/);
+
+  // 5. Player & Slides compilers embed HERO_REGISTRY cleanly with zero CSP leaks
+  const heroEntry = { id: "demo_wave", fnName: "hero_demo_wave", code: validHeroCode };
+  const sceneUsingHero = `function mount_hr_s1(root, api) {
+    const st = api.createStage(root, { fill: "#f5edd9", color: "#1c1917" });
+    const rig = api.hero("demo_wave", { prefix: "s1_hr_" });
+    st.svg.appendChild(rig.root);
+    const title = api.el("text", { x: 48, y: 54, "font-size": 24, "font-weight": 800, fill: "#1c1917" }, "1831 · Master Plate");
+    st.svg.appendChild(title);
+    return {
+      update(S) {
+        const vp = st.update(S.viewport);
+        const mob = vp.id === "mobile";
+        rig.fitToBox(mob ? 20 : 40, mob ? 140 : 80, vp.w - (mob ? 40 : 80), mob ? 560 : 370, "contain");
+        rig.setState({ prussianMix: 0.25 + 0.75 * S.beat(1) });
+        rig.layers.boats.setAttribute("opacity", String(0.35 + 0.65 * S.beat(2)));
+        title.setAttribute("x", mob ? "24" : "48");
+        title.setAttribute("y", mob ? "64" : "54");
+      },
+    };
+  }`;
+  const emb = compilePharosEmbedBundle({
+    mountId: "imp_hr",
+    title: "Hero Rig Test",
+    audioSrc: "./narration.mp3",
+    durationSec: 6,
+    timelineScenes: [{ id: "s1", s: 0, e: 6, dur: 6, layout: "editorial-poster", shortLabel: "1 · Plate", beatStarts: [0.2, 2.0, 4.0] }],
+    mergedChunks: [],
+    wordMaps: [{}],
+    sceneCodes: [sceneUsingHero],
+    fnNames: ["mount_hr_s1"],
+    heroAssets: [heroEntry],
+  });
+  assert.ok(emb.script.includes("function hero_demo_wave(") && emb.script.includes('HERO_REGISTRY = {"demo_wave":hero_demo_wave}'));
+  assert.ok(!/https?:\/\//.test(emb.script), "Hero rig embed must remain 100% CSP-safe");
+
+  const slidesBundle = compileSlidesDeckBundle({
+    mountId: "deck_hr",
+    title: "Hero Rig Slides",
+    timelineScenes: [{ id: "s1", s: 0, e: 6, durationSec: 6, layout: "editorial-poster", shortLabel: "1 · Plate", beatStarts: [0.2, 2.0, 4.0], narration: "Demo." }],
+    mergedChunks: [],
+    wordMaps: [{}],
+    sceneCodes: [sceneUsingHero],
+    fnNames: ["mount_hr_s1"],
+    heroAssets: [heroEntry],
+  });
+  assert.ok(slidesBundle.script.includes("function hero_demo_wave(") && slidesBundle.script.includes("HERO_REGISTRY"));
+
+  // 6. Live Chrome proof: auditHeroAsset + auditScene with heroAssets passes 0/0/0 D/T/M!
+  if (detectChromeBinary()) {
+    const qaDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-hero-qa-"));
+    const pool = await createChromeAuditPool();
+    try {
+      const previewPath = path.join(qaDir, "demo_wave_preview.jpg");
+      const hRep = await pool.auditHeroAsset({
+        heroId: "demo_wave",
+        fnName: "hero_demo_wave",
+        code: validHeroCode,
+        backdrop: "#f5edd9",
+        outPath: previewPath,
+      });
+      assert.equal(hRep.err, null, `Hero preview failed: ${hRep.err}`);
+      assert.ok(hRep.svgNodes >= 35, `Expected rich SVG nodes in hero rig, got ${hRep.svgNodes}`);
+      assert.deepEqual(hRep.layerNames.sort(), ["boats", "fuji", "prussianBlue", "sky", "waveBase"]);
+      const prevStat = await fs.stat(previewPath);
+      assert.ok(prevStat.size > 2000, "Expected non-empty hero preview JPEG");
+
+      const sQa = await pool.auditScene({
+        fnName: "mount_hr_s1",
+        sceneCode: sceneUsingHero,
+        durationSec: 6,
+        chunks: [],
+        wordMap: {},
+        beatStarts: [0.2, 2.0, 4.0],
+        layoutId: "editorial-poster",
+        mustShowExact: ["1831"],
+        heroAssets: [heroEntry],
+        qaDir,
+        tag: "hero_s1",
+      });
+      assert.equal(sQa.err, null, `Scene using api.hero failed: ${sQa.err}`);
+      assert.equal(countDomIssues(sQa.domDesktop), 0, "Expected 0 desktop issues with shared hero rig");
+      assert.equal(countDomIssues(sQa.domTablet), 0, "Expected 0 tablet issues with shared hero rig");
+      assert.equal(countDomIssues(sQa.domMobile), 0, "Expected 0 mobile issues with shared hero rig");
+      assert.deepEqual(sQa.missingFacts, [], "Expected 0 missing facts with shared hero rig");
+    } finally {
+      await pool.close();
+      await fs.rm(qaDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 });
 

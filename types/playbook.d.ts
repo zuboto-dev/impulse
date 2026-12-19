@@ -15,3 +15,4 @@ export function buildImpulseSceneContract(
 ): string;
 export function sanitizeImpulseSceneJs(code: string): string;
 export function validateImpulseSceneJs(code: string, fnName: string): void;
+export function validateImpulseHeroJs(code: string, fnName: string): void;

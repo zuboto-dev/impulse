@@ -89,8 +89,12 @@ export function compilePharosEmbedBundle({
   wordMaps,
   sceneCodes,
   fnNames,
+  heroAssets = [],
   telemetryLine = "",
 }) {
+  const validHeroes = Array.isArray(heroAssets) ? heroAssets.filter((h) => h && h.id && h.fnName && h.code) : [];
+  const heroRegistryLiteral = `{${validHeroes.map((h) => `${JSON.stringify(h.id)}:${h.fnName}`).join(",")}}`;
+  const heroCodeBlock = validHeroes.map((h) => h.code).join("\n\n");
   const isKinetic = vibe === "punchy" || vibe === "doomscroll";
   const capTheme = captionTheme || "precision";
   const resolvedSfxProfile = resolveSfxProfile(themeId || sfxProfile || (isKinetic ? "default" : "editorial_paper"));
@@ -599,9 +603,11 @@ html.dark .${mountId}-wrap {
     return "";
   }
   ${MOTION_KIT_BROWSER_SOURCE}
+  ${heroCodeBlock}
+  const HERO_REGISTRY = ${heroRegistryLiteral};
   const sfxProfile = DATA.sfxProfile || resolveImpulseSfxProfile(DATA.themeId || DATA.sfxLegacyProfile || "editorial_paper");
   const sfx = createImpulseSfx(DATA.vibe || "editorial", sfxProfile);
-  const api = createImpulseApi(SVG_NS, DATA.assets || {}, sfx);
+  const api = createImpulseApi(SVG_NS, DATA.assets || {}, sfx, HERO_REGISTRY);
   ${sceneCodes.join("\n\n")}
   const MOUNTERS = [${fnNames.join(", ")}];
 

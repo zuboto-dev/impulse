@@ -1076,8 +1076,10 @@ function createImpulseSfx(vibe = "editorial", sfxProfile = null) {
   };
 }
 
-function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
+function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null, heroRegistry = {}) {
   const sfxRef = sfxInstance || createImpulseSfx("editorial");
+  const _heroReg = (heroRegistry && typeof heroRegistry === "object") ? heroRegistry : {};
+  let _heroSeq = 0;
   function clamp(v, a = 0, b = 1) { return Math.max(a, Math.min(b, v)); }
   function lerp(a, b, k) { return a + (b - a) * k; }
   function invLerp(a, b, v) { return b === a ? 0 : clamp((v - a) / (b - a), 0, 1); }
@@ -2959,9 +2961,48 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     return { dx, dy };
   }
 
-  return {
+  function listHeroes() {
+    return Object.keys(_heroReg);
+  }
+
+  function hero(id, opts = {}) {
+    const rawKey = String(id || "").trim();
+    const normKey = rawKey.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+    const factory = _heroReg[rawKey] || _heroReg[normKey];
+    if (typeof factory !== "function") {
+      throw new Error("Unknown Impulse hero asset \\"" + rawKey + "\\". Available: " + (Object.keys(_heroReg).join(", ") || "(none)"));
+    }
+    const prefix = (opts && opts.prefix) ? String(opts.prefix) : ("hr_" + (++_heroSeq) + "_");
+    const built = factory(apiSelf, { ...(opts || {}), prefix });
+    const rootNode = built && built.root ? built.root : (built && built.nodeType === 1 ? built : el("g"));
+    try { rootNode.setAttribute("data-imp-hero", rawKey || normKey); } catch (_) {}
+    const layers = (built && built.layers && typeof built.layers === "object") ? built.layers : {};
+    const bounds = (built && built.bounds && typeof built.bounds === "object")
+      ? { w: Number(built.bounds.w) || 960, h: Number(built.bounds.h) || 540 }
+      : { w: 960, h: 540 };
+    const setState = typeof built?.setState === "function"
+      ? built.setState
+      : function defaultHeroSetState(st = {}) {
+          if (!st || typeof st !== "object") return;
+          for (const [k, v] of Object.entries(st)) {
+            if (layers[k] && typeof v === "number") layers[k].setAttribute("opacity", String(clamp(v, 0, 1)));
+          }
+        };
+    function fitToBox(x, y, w, h, mode = "contain") {
+      const sx = w / Math.max(1, bounds.w);
+      const sy = h / Math.max(1, bounds.h);
+      const sc = mode === "cover" ? Math.max(sx, sy) : Math.min(sx, sy);
+      const dx = x + (w - bounds.w * sc) / 2;
+      const dy = y + (h - bounds.h * sc) / 2;
+      rootNode.setAttribute("transform", "translate(" + dx.toFixed(1) + "," + dy.toFixed(1) + ") scale(" + sc.toFixed(4) + ")");
+      return { x: dx, y: dy, scale: sc };
+    }
+    return { id: rawKey || normKey, prefix, root: rootNode, layers, bounds, setState, fitToBox };
+  }
+
+  const apiSelf = {
     NS: SVG_NS, VIEWPORTS: IMP_VIEWPORTS, LAYOUTS: IMP_LAYOUTS, sfx: sfxRef,
-    el, h, getVp, assetUrl, fitText, symbol,
+    el, h, getVp, assetUrl, fitText, symbol, hero, listHeroes,
     clamp, lerp, invLerp, ease: easeInOut, easeOut, easeInOut, easeOutBack, spring, pulse, stagger,
     createStage, composeScene, artPanel, simCanvas, mountMedia, cutout, photoCard, spotlight, drawSankey, drawCutawayStack, renderCodeDiff,
     casualGauge, stampSlam, microPunch, liveTicker,
@@ -2969,6 +3010,7 @@ function createImpulseApi(SVG_NS, assetsMap = {}, sfxInstance = null) {
     mountBackdrop, placeSlot, placeZone, placeTitle, placeFooter, connectSlots, connectZones,
     reveal, drawPath, travel, focus, focusLayer, sfxCue, camera, cameraSlot, cameraZone, cameraFollow, count,
   };
+  return apiSelf;
 }
 
 function makeImpulseTimingState(api, {

@@ -169,8 +169,12 @@ export interface BuildImpulseOptions {
   agent?: string;
   directorAgent?: string;
   storyAgent?: string;
+  heroAgent?: string;
   sceneAgent?: string;
   repairAgent?: string | null;
+  pace?: "auto" | "short" | "story";
+  scenes?: number;
+  noHeroRig?: boolean;
   fast?: boolean;
   split?: "auto" | "single" | "series";
   splitMode?: "auto" | "single" | "series";
@@ -318,8 +322,12 @@ export interface BatchTopicItem {
   agent?: string;
   directorAgent?: string;
   storyAgent?: string;
+  heroAgent?: string;
   sceneAgent?: string;
   repairAgent?: string | null;
+  pace?: "auto" | "short" | "story";
+  scenes?: number;
+  noHeroRig?: boolean;
   fast?: boolean;
   split?: "auto" | "single" | "series";
   splitMode?: "auto" | "single" | "series";
@@ -563,6 +571,11 @@ export {
   rebuildContextAndPlanSeries,
 } from "./context-rebuilder.js";
 export { compileSeriesPlayerHtml } from "./player-compiler.js";
+export {
+  IMPULSE_PACING_MODES,
+  normalizePacingMode,
+  resolvePacingMode,
+} from "./story-craft.js";
 
 export function resolveFastSceneAgent(agentSpec?: string): string;
 export function resolveBuildFastDefaults(opts?: BuildImpulseOptions): {
@@ -570,11 +583,18 @@ export function resolveBuildFastDefaults(opts?: BuildImpulseOptions): {
   agentSpec: string;
   directorSpec: string;
   storySpec: string;
+  heroSpec: string;
   authorMode: ImpulseAuthorMode;
   sceneAgentSpec: string;
   repairSpec: string;
   directorMode: ImpulseDirectorMode;
 };
+export function buildHeroAssetPrompt(opts: {
+  assetSpec: Record<string, unknown>;
+  topicSpec: Partial<TopicSpec>;
+  chosenTheme?: Record<string, unknown> | null;
+  visualIdentity?: VisualIdentitySpec | null;
+}): string;
 export function extractFunctionJs(raw: string, fnName: string): string;
 export function applySurgicalPatches(
   code: string,

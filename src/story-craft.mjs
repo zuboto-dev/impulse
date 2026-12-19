@@ -293,6 +293,53 @@ export const INTAKE_BUDGETS = Object.freeze({
   off: null,
 });
 
+export const IMPULSE_PACING_MODES = Object.freeze({
+  short: Object.freeze({
+    id: "short",
+    name: "Short Form (~55-70s)",
+    targetScenesMin: 3,
+    targetScenesMax: 4,
+    targetWordsMin: 110,
+    targetWordsMax: 175,
+    hardWordsMax: 205,
+    maxTotalMustShow: 10,
+    targetRuntimeLabel: "55-70s",
+  }),
+  story: Object.freeze({
+    id: "story",
+    name: "Documentary Story (~90-135s)",
+    targetScenesMin: 5,
+    targetScenesMax: 6,
+    targetWordsMin: 190,
+    targetWordsMax: 300,
+    hardWordsMax: 345,
+    maxTotalMustShow: 14,
+    targetRuntimeLabel: "90-135s",
+  }),
+});
+
+export function normalizePacingMode(raw = "auto") {
+  const s = String(raw ?? "auto").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s || s === "auto" || s === "default" || s === "smart") return "auto";
+  if (s === "short" || s === "compact" || s === "60s" || s === "fast") return "short";
+  if (s === "story" || s === "essay" || s === "documentary" || s === "natural" || s === "unhurried" || s === "long") return "story";
+  return "auto";
+}
+
+export function resolvePacingMode({ pace = "auto", topicSpec = {}, vibe = "editorial" } = {}) {
+  const norm = normalizePacingMode(pace);
+  if (norm !== "auto") return IMPULSE_PACING_MODES[norm];
+  const v = normalizeVibe(vibe);
+  if (v === "doomscroll") return IMPULSE_PACING_MODES.short;
+  const factsCount = Array.isArray(topicSpec?.facts) ? topicSpec.facts.length : 0;
+  const pinnedShortScenes = Number(topicSpec?.sceneCount) > 0 && Number(topicSpec.sceneCount) <= 4;
+  const pinnedShortLayouts = Array.isArray(topicSpec?.preferredLayouts) && topicSpec.preferredLayouts.length > 0 && topicSpec.preferredLayouts.length <= 4;
+  if (factsCount >= 5 && !pinnedShortScenes && !pinnedShortLayouts) {
+    return IMPULSE_PACING_MODES.story;
+  }
+  return IMPULSE_PACING_MODES.short;
+}
+
 export function normalizeIntakeBudget(budget = "balanced") {
   if (budget === false || budget === null) return "off";
   const s = String(budget ?? "balanced").trim().toLowerCase();
@@ -502,10 +549,11 @@ export function enforceThemeToneCongruence(blueprint, chosenTheme) {
 export function auditScriptAntiSlop(
   storyDraft,
   topicSpec = {},
-  { vibe = "editorial", themeId = null, intakeBudget = "balanced" } = {}
+  { vibe = "editorial", themeId = null, intakeBudget = "balanced", pace = "short" } = {}
 ) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
   const budgetKey = normalizeIntakeBudget(intakeBudget);
+  const paceSpec = IMPULSE_PACING_MODES[normalizePacingMode(pace) === "story" ? "story" : "short"];
   const cap = INTAKE_BUDGETS[budgetKey];
   const resolvedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId || storyDraft?.recommendedThemeId || storyDraft?.chosenThemeId);
   const activeTheme = resolvedThemeId ? IMPULSE_THEMES[resolvedThemeId] : null;
@@ -591,9 +639,15 @@ export function auditScriptAntiSlop(
   }
 
   if (cap) {
+    const isStoryPace = paceSpec.id === "story";
+    const effWordsMin = isStoryPace ? paceSpec.targetWordsMin : cap.targetWordsMin;
+    const effWordsMax = isStoryPace ? paceSpec.targetWordsMax : cap.targetWordsMax;
+    const effTotalMustShowMax = isStoryPace ? paceSpec.maxTotalMustShow : cap.maxTotalMustShow;
     const sceneMustShowIssueLimit = budgetKey === "strict" ? cap.maxMustShowPerScene : cap.maxMustShowPerScene + 1;
-    const totalMustShowIssueLimit = budgetKey === "strict" ? cap.maxTotalMustShow : cap.maxTotalMustShow + 2;
-    const totalWordsIssueLimit = budgetKey === "strict" ? cap.targetWordsMax + 20 : cap.targetWordsMax + 30;
+    const totalMustShowIssueLimit = budgetKey === "strict" ? effTotalMustShowMax : effTotalMustShowMax + 2;
+    const totalWordsIssueLimit = isStoryPace
+      ? paceSpec.hardWordsMax
+      : (budgetKey === "strict" ? cap.targetWordsMax + 20 : cap.targetWordsMax + 30);
 
     if (maxSceneMustShow > sceneMustShowIssueLimit) {
       issues.push(
@@ -607,21 +661,21 @@ export function auditScriptAntiSlop(
 
     if (totalMustShow > totalMustShowIssueLimit) {
       issues.push(
-        `Cognitive intake overload: ${totalMustShow} total mustShowExact anchors across the video (limit ${totalMustShowIssueLimit} for "${budgetKey}" intake budget). Triage concepts down to 1 core mental model with <= ${cap.maxTotalMustShow} total iconic anchors.`
+        `Cognitive intake overload: ${totalMustShow} total mustShowExact anchors across the video (limit ${totalMustShowIssueLimit} for "${budgetKey}/${paceSpec.id}" budget). Keep <= ${effTotalMustShowMax} total iconic anchors.`
       );
-    } else if (totalMustShow > cap.maxTotalMustShow) {
+    } else if (totalMustShow > effTotalMustShowMax) {
       warnings.push(
-        `Total mustShowExact anchors (${totalMustShow}) exceed ideal ${cap.maxTotalMustShow} for "${budgetKey}" intake budget.`
+        `Total mustShowExact anchors (${totalMustShow}) exceed ideal ${effTotalMustShowMax} for "${budgetKey}/${paceSpec.id}" budget.`
       );
     }
 
     if (totalWords > totalWordsIssueLimit) {
       issues.push(
-        `Cognitive intake overload: script runs ${totalWords} spoken words (limit ${totalWordsIssueLimit} for "${budgetKey}" intake budget). Triage concepts down to 1 core mental model targeting ${cap.targetWordsMin}-${cap.targetWordsMax} spoken words at calm documentary pace.`
+        `Cognitive intake overload: script runs ${totalWords} spoken words (limit ${totalWordsIssueLimit} for "${budgetKey}/${paceSpec.id}" budget). Keep ${effWordsMin}-${effWordsMax} spoken words at calm documentary pace.`
       );
-    } else if (totalWords > cap.targetWordsMax) {
+    } else if (totalWords > effWordsMax) {
       warnings.push(
-        `Spoken word count (${totalWords}) is slightly above the calm ${cap.targetWordsMin}-${cap.targetWordsMax} word window for "${budgetKey}" intake budget.`
+        `Spoken word count (${totalWords}) is slightly above the calm ${effWordsMin}-${effWordsMax} word window for "${budgetKey}/${paceSpec.id}" budget.`
       );
     }
   }
@@ -703,6 +757,7 @@ export function auditScriptAntiSlop(
       totalMustShow,
       maxSceneMustShow,
       intakeBudget: budgetKey,
+      pace: paceSpec.id,
       foundCliches,
       foundMismatchedSlang,
       themeId: resolvedThemeId || null,
@@ -768,11 +823,13 @@ function formatThemeMenuForPrompt(ids) {
 
 export function buildStoryArchitectPrompt(
   topicSpec,
-  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced", endingArchetype = "auto" } = {}
+  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced", endingArchetype = "auto", pace = "short" } = {}
 ) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
   const budgetKey = normalizeIntakeBudget(intakeBudget);
   const cap = INTAKE_BUDGETS[budgetKey];
+  const paceSpec = IMPULSE_PACING_MODES[normalizePacingMode(pace) === "story" ? "story" : "short"];
+  const isStoryPace = paceSpec.id === "story";
   const lockedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId);
   const lockedTheme = lockedThemeId ? IMPULSE_THEMES[lockedThemeId] : null;
   const normEnding = normalizeEndingArchetype(endingArchetype || topicSpec.endingArchetype || "auto");
@@ -781,8 +838,8 @@ export function buildStoryArchitectPrompt(
     .join("\n");
   const singleThesisBlock = `
 SINGLE-THESIS & HOOK-TO-CLOSER THREAD LOCK (RULE #1 OF SHORT-FORM STORYTELLING):
-- ONE STORY, NEVER A TRIVIA LIST: Pick ONE clear central thesis ("coreThesis") that gives the whole 60-second video a single unmistakable purpose. When the Verified Facts pool lists multiple unrelated trivia angles, RUTHLESSLY DROP any fact that pulls the viewer onto a separate second story! Every scene (s1 -> s${targetSceneCount}) must advance the EXACT SAME question or mechanism.
-- STRICT HOOK <-> CLOSING-LINE CALLBACK: Scene ${targetSceneCount}'s final sentence ("closingPayoff") MUST directly echo, invert, or answer Scene 1 Sentence 1's exact opening premise — NEVER switch to a different sub-topic in Scene 3 and try to tack on a second unrelated ending in Scene ${targetSceneCount}!
+- ONE STORY, NEVER A TRIVIA LIST: Pick ONE clear central thesis ("coreThesis") that gives the whole ${paceSpec.targetRuntimeLabel} film a single unmistakable purpose. Every scene (s1 -> s${targetSceneCount}) must advance the EXACT SAME central question via clear BUT / THEREFORE turns — never tack on disconnected trivia!
+- STRICT HOOK <-> CLOSING-LINE CALLBACK: Scene ${targetSceneCount}'s final sentence ("closingPayoff") MUST directly echo, invert, or answer Scene 1 Sentence 1's exact opening premise — NEVER switch to a different sub-topic in the middle and tack on an unrelated second ending in Scene ${targetSceneCount}!
 - NO DOUBLE-ENDINGS IN THE FINAL SCENE: Do NOT wrap up Story Thread A in Beat 1 of Scene ${targetSceneCount} and then jump to Story Thread B in the final sentence. Every beat in Scene ${targetSceneCount} must build toward ONE unified closing punchline (8-16 words, two-part rhythm separated by comma, colon, or em-dash).`;
   const endingDirectiveBlock = normEnding !== "auto"
     ? `${singleThesisBlock}\n\nLOCKED NATIVE ENDING ARCHETYPE ("${normEnding}" — ${ENDING_ARCHETYPES[normEnding].name}):\n- ${ENDING_ARCHETYPES[normEnding].promptGuide}\n- ZERO NEW TECHNICAL DATA OR NEW SIDE-TOPICS IN THE FINAL SCENE'S CLOSER: shift cleanly from mechanism (logos) to synthesized meaning/rule/callback before the final line.\n- NEVER end with "In conclusion", "To summarize", "Thanks for watching", a dangling "And..." afterthought, or a flat bullet recap! Write the final sentence with a natural two-part cadence (setup clause + definitive closing punch separated by a comma, colon, or em-dash) so the narrator can breathe and land it cleanly.`
@@ -817,13 +874,20 @@ ${formatThemeMenuForPrompt([...PRECISION_THEME_IDS, "editorial_collage"])}
     vSpec.id === "doomscroll" ? "0.35..0.55" : vSpec.id === "punchy" ? "0.45..0.70" : "0.55..0.85";
 
   const intakeTriageBlock = cap
-    ? `
+    ? (isStoryPace
+      ? `
+NATURAL DOCUMENTARY STORY PACING (PACE = "STORY" · ${paceSpec.targetRuntimeLabel} · ${targetSceneCount} SCENES — ZERO 60-SECOND CRAMMING!):
+- ONE CLEAR IDEA PER SCENE (BREATHING ROOM OVER COMPRESSION): Never rush or pack two separate mechanisms into one 15-second scene just to fit under 60 seconds! Give every causal step its OWN unhurried scene (~38-54 words per scene, ${paceSpec.targetWordsMin}-${paceSpec.targetWordsMax} spoken words total at calm 130-140 WPM documentary cadence).
+- CAP \`mustShowExact\` TO 1-${cap.maxMustShowPerScene} ULTRA-SHORT ICONIC ANCHORS PER SCENE (<= 3-4 words each, max ${paceSpec.maxTotalMustShow} across the whole film) so every frame stays clean and readable.
+- CAP \`visualDetails\` TO 2-3 HIGH-SIGNAL CONCRETE DETAILS PER SCENE (focused visual evidence & geometry, NOT text clutter).
+- DELIBERATE PAUSE CADENCE: set \`pauseAfterSec\` inside ${pauseRange}s between scenes so each insight lands cleanly before the next cut.`
+      : `
 EFFORTLESS 60-SECOND INTAKE & CONCEPT TRIAGE (INTAKE BUDGET = "${budgetKey.toUpperCase()}"):
 - TEACH 1 CORE MENTAL MODEL (with at most 2 supporting contrasts) — NEVER try to cram every source fact into 60 seconds! Leave out secondary trivia so the ONE central insight clicks effortlessly on first watch.
 - CAP \`mustShowExact\` TO 1-${cap.maxMustShowPerScene} ULTRA-SHORT ICONIC ANCHORS PER SCENE (<= 3-4 words each, max ${cap.maxTotalMustShow} across the whole video) instead of 3-6 facts per scene.
 - CAP \`visualDetails\` TO 2-3 HIGH-SIGNAL CONCRETE DETAILS PER SCENE (focused visual evidence & geometry, NOT text clutter).
 - TARGET ${cap.targetWordsMin}-${cap.targetWordsMax} SPOKEN WORDS TOTAL (~${Math.round(cap.targetWordsMin / 3)}-${Math.round(cap.targetWordsMax / 3)} words/scene for 3 scenes, ~${Math.round(cap.targetWordsMin / 4)}-${Math.round(cap.targetWordsMax / 4)} words/scene for 4 scenes) at a calm, unhurried documentary pace (130-145 WPM), targeting a 50-65s video with generous visual breathing room.
-- DELIBERATE PAUSE CADENCE: set \`pauseAfterSec\` inside ${pauseRange}s between sentences/scenes so ideas land cleanly and viewers have time to absorb the visual.`
+- DELIBERATE PAUSE CADENCE: set \`pauseAfterSec\` inside ${pauseRange}s between sentences/scenes so ideas land cleanly and viewers have time to absorb the visual.`)
     : "";
 
   const vibeRules = vSpec.id === "doomscroll"
@@ -847,11 +911,13 @@ EDITORIAL DOCUMENTARY GAUGE POLICY:
 - OMIT \`casualGaugeSpec\` and \`gaugeArc\` completely — let calm editorial typography, clean geometry, and unhurried pauses (\`pauseAfterSec\`: 0.55..0.85) carry the authority.`;
 
   const factHeader = cap
-    ? "VERIFIED FACTS & SOURCE POOL (TRIAGE RUTHLESSLY — select the strongest numbers & mechanism that prove ONE core mental model; do NOT cram every fact into 60 seconds!):"
+    ? (isStoryPace
+      ? "VERIFIED FACTS & SOURCE POOL (GIVE EVERY MAJOR BEAT ITS OWN CALM SCENE — weave all core causal steps naturally across the 5-6 scenes without rushing or cramming multiple big revelations into one scene!):"
+      : "VERIFIED FACTS & SOURCE POOL (TRIAGE RUTHLESSLY — select the strongest numbers & mechanism that prove ONE core mental model; do NOT cram every fact into 60 seconds!):")
     : "VERIFIED FACTS & CONCRETE DETAILS (weave ALL key numbers, mechanisms, comparisons, and named components into the story — do NOT oversimplify into vague slogans!):";
 
   const dualCodingBullet = cap
-    ? `   - DUAL-CODING DISCIPLINE (TRIAGED, HIGH-SIGNAL): For every scene, list 1-${cap.maxMustShowPerScene} ultra-short iconic verbatim metrics or component anchors (<= 3-4 words each; max ${cap.maxTotalMustShow} across the whole video) in "mustShowExact", PLUS 2-3 focused "visualDetails" describing the concrete visual evidence the audience should SEE on screen (exact values, visual transformation, geometry — zero text walls or generic fluff!).`
+    ? `   - DUAL-CODING DISCIPLINE (TRIAGED, HIGH-SIGNAL): For every scene, list 1-${cap.maxMustShowPerScene} ultra-short iconic verbatim metrics or component anchors (<= 3-4 words each; max ${isStoryPace ? paceSpec.maxTotalMustShow : cap.maxTotalMustShow} across the whole video) in "mustShowExact", PLUS 2-3 focused "visualDetails" describing the concrete visual evidence the audience should SEE on screen (exact values, visual transformation, geometry — zero text walls or generic fluff!).`
     : `   - DUAL-CODING RICHNESS: For every scene, list 3-6 exact verbatim metrics, component names, equations, code identifiers, or micro-facts in "mustShowExact", PLUS 3-5 concrete "visualDetails" describing the rich domain-authentic details the audience should SEE on screen (axis scales, exact values, internal sub-layers, memory blocks, traces, annotations — zero generic fluff!).`;
 
   const pacingBullets = cap
@@ -1024,30 +1090,50 @@ CINEMATOGRAPHY & HIGH-DETAIL VISUAL DIRECTING RULES:
    - Hero Focal Layer (100% contrast & vivid color): ONE unmistakable dominant full-bleed visual illustration or transformation per scene — keep hero subjects rich, saturated, and legible across beats (never boxed into timid mini-widgets or washed down to 20% ghost wireframes).
 2. HOLISTIC STYLE-TONE CONGRUENCE & COLOR DISCIPLINE:
    - Lock the exact paper/backdrop, ink, typography, accent palette, and gauge style ("${gaugeStyleHint}") of the chosen visual world across EVERY scene (no rainbow palettes, no emoji spam, no generic card-soup, and ZERO mood mismatch!).
-3. MATCH-CUT CONTINUITY & DECISIVE FINAL-SCENE VISUAL CLOSURE ("${resolvedEnding.id}" — ${resolvedEnding.name}):
+3. ASSET-LOCKED STORYBOARD & MATCH-CUT CONTINUITY ("${resolvedEnding.id}" — ${resolvedEnding.name}):
    - CORE THESIS LOCK: "${storyPlan.coreThesis || topicSpec.title}" — keep EVERY scene visually unified around this ONE thesis!
-   - Specify how "${storyPlan.recurringMotif}" visually enters, transforms in place across beats, and bridges cleanly into the next scene!
+   - SHARED HERO ASSET BIBLE (CRITICAL — ZERO VISUAL DRIFT ACROSS CUTS!): Whenever a primary visual subject (artwork, machine, molecule, building, map, or physical object) appears in 2 or more scenes, define it ONCE inside \`heroAssets\` with exact \`canonicalSpecs\` (exact item counts, proportions, silhouette, key landmarks — e.g. "exact 3 wooden boats with 30 crouched rowers, never 1 or 2") and named controllable \`layers\` (e.g., \`["sky", "waveBase", "indigoTint", "prussianBlue", "foamClaws", "boats", "fuji", "keyblockGrain"]\`). Impulse authors that canonical master SVG plate ONCE in Stage 2.5 and injects it via \`api.hero(id)\` so every scene mounts the EXACT SAME illustration instead of redrawing conflicting versions!
+   - UNIFORM HEADER LOCK: Choose ONE consistent \`headerLock\` format across ALL scenes (e.g. "PLATE 01 · TITLE" or "01 · TITLE" or "NONE") so prefixes never shift between scenes!
+   - ANCHORED MATCH-CUTS: Give each scene explicit \`entryAnchor\` and \`exitAnchor\` (\`{ motif, xPct, yPct, scale }\` in 0..100 stage coordinates) so cuts hand off smoothly across scenes!
    - FINAL SCENE ENDING RULE (ZERO HALF-GHOSTED ENDINGS, ZERO 2-BOX FALLBACKS & ZERO VISUAL TOPIC DRIFT!): Visually close Scene 1's exact opening subject & "${storyPlan.closingPayoff || "closing payoff"}" — ${resolvedEnding.autoUnDim ? "on the final scene's closing beat, dissolve any split comparison boxes into ONE unified, full-bleed composed closing illustration at 100% clarity (never leave earlier panels stranded at 20% opacity or trapped inside two stiff boxes!) and ease ambient motion smoothly into a calm, composed hold frame." : resolvedEnding.id === "open_horizon" ? "on the final scene's closing beat, clear analytical clutter cleanly to 0% opacity into calm negative space around the single central visual motif rather than leaving half-dimmed 20% ghost leftovers." : "on the final scene's closing beat, transition cleanly via a native world-matched SVG wipe into a centered closing motif + short 3-5 word mark with calm stillness."}${intakeCineBlock}${vibeCineRules}
 
 Return STRICT JSON ONLY (no markdown fences):
 {
   "chosenThemeId": "${lockedTheme ? lockedTheme.id : ALL_THEME_IDS.join("|")}",
   "themeRationale": "1-2 sentences.",
+  "headerLock": "PLATE 01 · TITLE | 01 · TITLE | NONE (ONE uniform format used verbatim in every scene)",
   "visualIdentity": {
-    "headerStyle": "e.g. Heavy Pop-Zine yellow title banner / CRT monospace stage kicker / Serif newsprint masthead",
-    "chromeStyle": "e.g. 2.5px #141413 borders + 4px hard black offset shadow / 0px cyan CRT frames / round marker strokes",
+    "headerStyle": "e.g. Archival small-caps kicker over hairline rule — identical across every scene",
+    "chromeStyle": "e.g. Full-bleed carved contours on warm cream stock, zero card soup",
     "accentPrimary": "${lockedTheme ? lockedTheme.toneLock.accentPrimary : "#0f766e"}",
     "accentSecondary": "${lockedTheme ? lockedTheme.toneLock.accentSecondary : "#d97706"}",
     "alertColor": "${lockedTheme ? lockedTheme.toneLock.alertColor : "#e11d48"}",
     "recurringMotif": "${String(storyPlan.recurringMotif || "").replace(/"/g, "'")}"
   },
+  "heroAssets": [
+    {
+      "id": "lowercase_snake_id",
+      "name": "Human-readable name of the shared master SVG artwork/subject",
+      "viewBox": "0 0 960 540",
+      "canonicalSpecs": [
+        "Exact visual invariant 1 (exact counts, proportions, silhouette)",
+        "Exact visual invariant 2 (key landmarks & signature details)"
+      ],
+      "layers": ["bgLayer", "baseArtwork", "highlightOverlay", "detailLayer"],
+      "usedInScenes": ["s1", "s2", "s3"]
+    }
+  ],
   "sceneDirection": [
     {
       "id": "s1",
       "layout": "${NATIVE_FORMAT_IDS.join("|")}",
-      "cameraIntent": "Exact visual staging, single-focal-zone hierarchy via api.focusLayer, and in-place transformation plan.",
+      "heroAssetId": "lowercase_snake_id or null if this scene needs no shared hero rig",
+      "heroLayerDirectives": "Which layers of the shared hero rig start visible, fade, shift, or zoom on each beat (so every cut preserves identical geometry)",
+      "entryAnchor": { "motif": "recurring subject or motif", "xPct": 50, "yPct": 50, "scale": 1.0 },
+      "exitAnchor": { "motif": "recurring subject or motif", "xPct": 50, "yPct": 50, "scale": 1.0 },
+      "cameraIntent": "Exact visual staging, single-focal-zone hierarchy, and in-place transformation plan.",
       "groundDetails": "Specific schematic background craft matching the chosen visual world.",
-      "motifBridge": "How the recurring visual motif appears and carries into the next cut.",
+      "motifBridge": "How the recurring visual motif carries cleanly from exitAnchor into the next scene's entryAnchor.",
       "beatChoreography": [
         { "beatIdx": 0, "slotIdx": 0, "motionVerb": "draw|morph|flow|zoom|explode|simulate|highlight|settle", "action": "Exact high-detail visual action synced to this beat." }
       ]

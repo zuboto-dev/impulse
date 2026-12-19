@@ -577,3 +577,18 @@ export function validateImpulseSceneJs(code, fnName) {
     throw new Error("Missing responsive placement: must use api.placeSlot(), api.createStage(), api.composeScene(), api.drawSankey(), api.drawCutawayStack(), or api.cameraFollow()!");
   }
 }
+
+export function validateImpulseHeroJs(code, fnName) {
+  new Function("api", "opts", code + `\nif (typeof ${fnName} !== "function") throw new Error("Missing ${fnName}");`);
+  const forbidden = [
+    { name: "fetch(", re: /\bfetch\s*\(/ },
+    { name: "XMLHttpRequest", re: /\bXMLHttpRequest\b/ },
+    { name: "new WebSocket(", re: /\bnew\s+WebSocket\s*\(/ },
+    { name: "http://", re: /http:\/\// },
+    { name: "https://", re: /https:\/\// },
+    { name: "data-theme=", re: /data-theme=/ },
+  ];
+  for (const fp of forbidden) {
+    if (fp.re.test(code)) throw new Error(`Forbidden CSP token in hero rig: ${fp.name}`);
+  }
+}

@@ -1,6 +1,7 @@
 import type { ImpulseThemeId, ImpulseVibeId, ImpulseVoiceStyle, TopicSpec } from "./index.js";
 
 export type IntakeBudgetId = "strict" | "balanced" | "off";
+export type PacingModeId = "short" | "story";
 export type EndingArchetypeId =
   | "bookend_mirror"
   | "systems_zoomout"
@@ -46,6 +47,26 @@ export interface IntakeBudgetSpec {
   readonly tailHoldSec: number;
 }
 
+export interface PacingModeSpec {
+  readonly id: PacingModeId;
+  readonly name: string;
+  readonly targetScenesMin: number;
+  readonly targetScenesMax: number;
+  readonly targetWordsMin: number;
+  readonly targetWordsMax: number;
+  readonly hardWordsMax: number;
+  readonly maxTotalMustShow: number;
+  readonly targetRuntimeLabel: string;
+}
+
+export const IMPULSE_PACING_MODES: Readonly<Record<PacingModeId, PacingModeSpec>>;
+export function normalizePacingMode(raw?: string | null): PacingModeId | "auto";
+export function resolvePacingMode(opts?: {
+  pace?: string | null;
+  topicSpec?: Partial<TopicSpec>;
+  vibe?: string;
+}): PacingModeSpec;
+
 export const INTAKE_BUDGETS: Readonly<{
   strict: IntakeBudgetSpec;
   balanced: IntakeBudgetSpec;
@@ -66,7 +87,7 @@ export function enforceThemeToneCongruence(
 export function auditScriptAntiSlop(
   storyDraft: Record<string, unknown>,
   topicSpec?: Partial<TopicSpec>,
-  opts?: { vibe?: ImpulseVibeId; themeId?: ImpulseThemeId | null; intakeBudget?: IntakeBudgetId | string }
+  opts?: { vibe?: ImpulseVibeId; themeId?: ImpulseThemeId | null; intakeBudget?: IntakeBudgetId | string; pace?: PacingModeId | "auto" | string }
 ): { passed: boolean; score: number; issues: string[]; warnings: string[]; stats: Record<string, unknown> };
 export function auditVisualCraft(code: string): { passed: boolean; warnings: string[]; stats?: Record<string, unknown> };
 export function buildStoryArchitectPrompt(
@@ -78,6 +99,7 @@ export function buildStoryArchitectPrompt(
     themeId?: ImpulseThemeId | null;
     intakeBudget?: IntakeBudgetId | string;
     endingArchetype?: EndingArchetypeId | "auto" | string;
+    pace?: PacingModeId | "auto" | string;
   }
 ): string;
 export function buildCinematographerPrompt(

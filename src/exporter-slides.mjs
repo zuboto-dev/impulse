@@ -341,8 +341,12 @@ export function compileSlidesDeckBundle({
   wordMaps = [],
   sceneCodes = [],
   fnNames = [],
+  heroAssets = [],
   includeCover = true,
 } = {}) {
+  const validHeroes = Array.isArray(heroAssets) ? heroAssets.filter((h) => h && h.id && h.fnName && h.code) : [];
+  const heroRegistryLiteral = `{${validHeroes.map((h) => `${JSON.stringify(h.id)}:${h.fnName}`).join(",")}}`;
+  const heroCodeBlock = validHeroes.map((h) => h.code).join("\n\n");
   const mid = sanitizeMountId(mountId);
   const initVp = normalizeViewportId(defaultViewport);
   const isKinetic = vibe === "punchy" || vibe === "doomscroll";
@@ -1564,7 +1568,9 @@ html.dark .${mid}-deck {
   }
 
   ${MOTION_KIT_BROWSER_SOURCE}
-  const api = createImpulseApi(SVG_NS, RESOLVED_ASSETS);
+  ${heroCodeBlock}
+  const HERO_REGISTRY = ${heroRegistryLiteral};
+  const api = createImpulseApi(SVG_NS, RESOLVED_ASSETS, null, HERO_REGISTRY);
   const sfx = createImpulseSfx(DATA.vibe || "editorial", DATA.sfxProfile || null);
   ${(sceneCodes || []).join("\n\n")}
   const MOUNTERS = [${(fnNames || []).join(", ")}];
@@ -3096,6 +3102,7 @@ export async function exportImpulseSlides({
     wordMaps,
     sceneCodes,
     fnNames,
+    heroAssets: Array.isArray(cache?.heroAssets) ? cache.heroAssets : [],
     includeCover,
   });
 

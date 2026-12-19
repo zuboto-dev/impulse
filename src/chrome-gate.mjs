@@ -494,10 +494,14 @@ function buildQaHarnessHtml({
   wordMap,
   beatStarts,
   assets = {},
+  heroAssets = [],
   isFinalScene = false,
   endingArchetype = "systems_zoomout",
   autoUnDim = true,
 }) {
+  const validHeroes = Array.isArray(heroAssets) ? heroAssets.filter((h) => h && h.id && h.fnName && h.code) : [];
+  const heroRegistryLiteral = `{${validHeroes.map((h) => `${JSON.stringify(h.id)}:${h.fnName}`).join(",")}}`;
+  const heroCodeBlock = validHeroes.map((h) => h.code).join("\n\n");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><style>
 body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;}
@@ -521,7 +525,9 @@ body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;
   const SVG_NS = document.getElementById("nsSeed").namespaceURI;
   function escH(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
   ${MOTION_KIT_BROWSER_SOURCE}
-  const api = createImpulseApi(SVG_NS, ASSETS);
+  ${heroCodeBlock}
+  const HERO_REGISTRY = ${heroRegistryLiteral};
+  const api = createImpulseApi(SVG_NS, ASSETS, null, HERO_REGISTRY);
   ${sceneCode}
   const shell = document.getElementById("stageShell");
   const root = document.getElementById("stageRoot");
@@ -669,6 +675,7 @@ export async function createChromeAuditPool() {
     layoutId = "chambers",
     mustShowExact = [],
     assets = {},
+    heroAssets = [],
     intakeBudget = "balanced",
     isFinalScene = false,
     endingArchetype = "systems_zoomout",
@@ -679,7 +686,7 @@ export async function createChromeAuditPool() {
     const htmlPath = path.join(qaDir, `${tag}.html`);
     await fs.writeFile(
       htmlPath,
-      buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets, isFinalScene, endingArchetype, autoUnDim }),
+      buildQaHarnessHtml({ fnName, sceneCode, durationSec, chunks, wordMap, beatStarts, assets, heroAssets, isFinalScene, endingArchetype, autoUnDim }),
       "utf8"
     );
     return auditHarnessFile({ htmlPath, chunks, durationSec, beatStarts, layoutId, mustShowExact, intakeBudget, isFinalScene, autoUnDim, qaDir, tag });
@@ -932,7 +939,60 @@ export async function createChromeAuditPool() {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  return { auditScene, auditHarnessFile, close };
+  async function auditHeroAsset({ heroId, fnName, code, backdrop = "#f5edd9", outPath = null }) {
+    const htmlPath = path.join(tmpDir, `hero_preview_${String(heroId || "asset").replace(/[^a-z0-9_]+/gi, "_")}_${Date.now()}.html`);
+    const previewHtml = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><style>
+body{margin:0;background:${String(backdrop || "#f5edd9")};overflow:hidden;}
+#root{width:960px;height:540px;}
+</style></head><body>
+<div id="root"></div>
+<svg id="nsSeed" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden"></svg>
+<script>
+(function(){
+  const SVG_NS = document.getElementById("nsSeed").namespaceURI;
+  ${MOTION_KIT_BROWSER_SOURCE}
+  ${code}
+  const HERO_REGISTRY = { ${JSON.stringify(heroId)}: ${fnName} };
+  const api = createImpulseApi(SVG_NS, {}, null, HERO_REGISTRY);
+  const svg = api.el("svg", { viewBox: "0 0 960 540", width: "960", height: "540", style: "display:block;width:960px;height:540px;background:${String(backdrop || "#f5edd9")}" });
+  document.getElementById("root").appendChild(svg);
+  let err = null;
+  let layerNames = [];
+  let bounds = { w: 960, h: 540 };
+  try {
+    const h = api.hero(${JSON.stringify(heroId)}, { prefix: "hp_" });
+    svg.appendChild(h.root);
+    layerNames = Object.keys(h.layers || {});
+    bounds = h.bounds || bounds;
+  } catch (e) {
+    err = String(e && e.message ? e.message : e);
+  }
+  const svgNodes = svg.querySelectorAll("*").length;
+  window.__heroReport = { err, svgNodes, layerNames, bounds };
+})();
+</script></body></html>`;
+    await fs.writeFile(htmlPath, previewHtml, "utf8");
+    try {
+      return await withTab(pathToFileURL(htmlPath).href, async ({ send, exceptions }) => {
+        await send("Emulation.setDeviceMetricsOverride", { width: 960, height: 540, deviceScaleFactor: 1, mobile: false });
+        await new Promise((r) => setTimeout(r, 120));
+        const ev = await send("Runtime.evaluate", { expression: "window.__heroReport", returnByValue: true });
+        const rep = ev?.result?.value || { err: "Hero preview failed to evaluate", svgNodes: 0, layerNames: [], bounds: { w: 960, h: 540 } };
+        if (!rep.err && exceptions && exceptions.length > 0) rep.err = exceptions[0];
+        if (outPath) {
+          await fs.mkdir(path.dirname(outPath), { recursive: true });
+          const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 88, clip: { x: 0, y: 0, width: 960, height: 540, scale: 1 } });
+          await fs.writeFile(outPath, Buffer.from(shot.data, "base64"));
+        }
+        return rep;
+      });
+    } finally {
+      await fs.rm(htmlPath, { force: true }).catch(() => {});
+    }
+  }
+
+  return { auditScene, auditHeroAsset, auditHarnessFile, close };
 }
 
 export async function auditSceneDualViewport(opts) {
