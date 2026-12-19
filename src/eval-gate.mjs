@@ -296,7 +296,7 @@ function stitchGrid(imgPaths, outPath, { cols, tileW, tileH, pad = 3 }) {
       ? `${filters.join(";")}`
       : `${filters.join(";")};${rowLabels.join("")}vstack=inputs=${rows}`;
   args.push("-filter_complex", fc);
-  if (rows === 1 && cols > 1) args.push("-map", "[row0]");
+  if (rows === 1) args.push("-map", cols > 1 ? "[row0]" : "[v0]");
   args.push("-frames:v", "1", "-q:v", "2", outPath);
   execFileSync("ffmpeg", args);
 }

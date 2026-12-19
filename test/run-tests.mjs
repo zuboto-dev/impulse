@@ -115,6 +115,8 @@ import {
   buildBlindAbJudgePrompt,
   buildBlindMp4JudgePrompt,
   evaluateBlindAbVerdict,
+  invokeBlindGeminiVideoJudge,
+  runBlindAbEvaluation,
 } from "../src/eval-gate.mjs";
 import { pathToFileURL } from "node:url";
 
@@ -3020,6 +3022,143 @@ await test("Blind A/B Multimodal Eval Gate: independent Visual, Storyline & MP4 
     assert.ok(typeof mAud.meanVolumeDb === "number" && mAud.meanVolumeDb > -30);
     assert.equal(mAud.totalSpokenWords, 17);
     assert.equal(mAud.hookCloserLinked, true);
+
+    // Case 7 (Reviewer blocker c): Gemini Files API mocked-fetch cleanup on partial failure & non-ACTIVE state
+    const origFetch = globalThis.fetch;
+    try {
+      const deleted = [];
+      let uploadCount = 0;
+      globalThis.fetch = async (url, init = {}) => {
+        const u = String(url);
+        if (init.method === "DELETE") {
+          deleted.push(u);
+          return new Response("{}", { status: 200 });
+        }
+        if (u.includes("/upload/v1beta/files")) {
+          uploadCount++;
+          const idx = uploadCount;
+          if (idx === 2) return new Response("boom", { status: 500 });
+          return new Response("{}", { status: 200, headers: { "x-goog-upload-url": `https://mock.upload/file_${idx}` } });
+        }
+        if (u.startsWith("https://mock.upload/file_")) {
+          return new Response(JSON.stringify({ file: { name: "files/mockA", uri: "https://mock/a", state: "ACTIVE" } }), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      };
+      await assert.rejects(
+        () => invokeBlindGeminiVideoJudge("blind prompt", { mp4PathA: probeMp4, mp4PathB: probeMp4, apiKey: "test-key" }),
+        /upload init failed/i,
+        "Partial Gemini upload failure must reject"
+      );
+      assert.ok(deleted.some((u) => u.includes("files/mockA")), `Successful upload A must be deleted in finally even when B fails: ${JSON.stringify(deleted)}`);
+
+      // Non-ACTIVE processing state must fail closed and delete both uploaded files
+      const deleted2 = [];
+      let up2 = 0;
+      globalThis.fetch = async (url, init = {}) => {
+        const u = String(url);
+        if (init.method === "DELETE") {
+          deleted2.push(u);
+          return new Response("{}", { status: 200 });
+        }
+        if (u.includes("/upload/v1beta/files")) {
+          up2++;
+          return new Response("{}", { status: 200, headers: { "x-goog-upload-url": `https://mock.upload/proc_${up2}` } });
+        }
+        if (u.startsWith("https://mock.upload/proc_")) {
+          const id = u.endsWith("1") ? "files/procA" : "files/procB";
+          return new Response(JSON.stringify({ file: { name: id, uri: `https://mock/${id}`, state: "PROCESSING" } }), { status: 200 });
+        }
+        if (u.includes("/v1beta/files/proc")) {
+          return new Response(JSON.stringify({ name: u.includes("procA") ? "files/procA" : "files/procB", state: "PROCESSING" }), { status: 200 });
+        }
+        return new Response("{}", { status: 200 });
+      };
+      await assert.rejects(
+        () => invokeBlindGeminiVideoJudge("blind prompt", { mp4PathA: probeMp4, mp4PathB: probeMp4, apiKey: "test-key", timeoutMs: 1 }),
+        /did not reach ACTIVE/i,
+        "Gemini video stuck in PROCESSING must fail closed"
+      );
+      assert.ok(deleted2.some((u) => u.includes("files/procA")) && deleted2.some((u) => u.includes("files/procB")), "Both uploaded files must be deleted when non-ACTIVE");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Case 8 (Reviewer blockers b & d): ab_key isolation outside blind_media/, stale report clearing & CLI exit codes (0/1/2)
+    const evalWork = path.join(tmpPx, "eval_cli_probe");
+    const miniSceneCode = `function mount_mini_s1(root, api){ const st = api.createStage(root, { fill: "#faf5e8", color: "#1c1917" }); const r = api.el("rect", { x: 80, y: 80, width: 320, height: 180, fill: "#153b73" }); const t = api.el("text", { x: 100, y: 180, "font-size": 24, fill: "#ffffff" }, "1831 Wave"); st.svg.append(r, t); return { update(S){ st.update(S.viewport); api.reveal(r, S.beat(0)); api.reveal(t, S.beat(0)); } }; }`;
+    const makeMiniBuild = async (name) => {
+      const d = path.join(evalWork, name);
+      await fs.mkdir(d, { recursive: true });
+      await fs.writeFile(
+        path.join(d, "scenes.cache.json"),
+        JSON.stringify({
+          blueprint: { title: "Mini Wave", endingArchetype: "bookend_mirror" },
+          scenesAudio: [{ chunks: [], wordMap: {}, beatStarts: [0.1, 1.5, 3.0], durationSec: 4.5 }],
+          finalScenes: [{ id: "s1", fnName: "mount_mini_s1", layout: "editorial-poster", durationSec: 4.5, narration: "In 1831 the wave rose.", mustShowExact: ["1831 Wave"], code: miniSceneCode }],
+        }),
+        "utf8"
+      );
+      return d;
+    };
+    if (detectChromeBinary()) {
+      const gDir = await makeMiniBuild("gold_mini");
+      const cDir = await makeMiniBuild("cand_mini");
+      const outEv = path.join(evalWork, "out_ev");
+      await fs.mkdir(outEv, { recursive: true });
+      // Seed stale blind_ab_report.json that would falsely claim candidatePassed: true if not cleared!
+      await fs.writeFile(path.join(outEv, "blind_ab_report.json"), JSON.stringify({ stale: true, verdict: { candidatePassed: true } }), "utf8");
+
+      const cliNone = spawnSync(
+        process.execPath,
+        ["scripts/blind-ab-eval.mjs", "--golden", gDir, "--candidate", cDir, "--out", outEv, "--judge", "none", "--seed", "77"],
+        { encoding: "utf8" }
+      );
+      assert.equal(cliNone.status, 2, `--judge none must exit 2 (not_evaluated), got ${cliNone.status}: ${cliNone.stderr}`);
+      const noneJson = JSON.parse(cliNone.stdout);
+      assert.equal(noneJson.evaluationStatus, "not_evaluated");
+
+      const abKeyExistsOutside = await fs.access(path.join(outEv, "ab_key.json")).then(() => true, () => false);
+      const abKeyInsideMedia = await fs.access(path.join(outEv, "blind_media", "ab_key.json")).then(() => true, () => false);
+      const sheetInsideMedia = await fs.access(path.join(outEv, "blind_media", "sheet_A_desktop.jpg")).then(() => true, () => false);
+      assert.equal(abKeyExistsOutside, true, "ab_key.json must live in outDir");
+      assert.equal(abKeyInsideMedia, false, "ab_key.json must NEVER live inside blind_media/ judge cwd");
+      assert.equal(sheetInsideMedia, true, "Anonymized contact sheets must live inside blind_media/");
+      const freshRep = JSON.parse(await fs.readFile(path.join(outEv, "blind_ab_report.json"), "utf8"));
+      assert.equal(freshRep.stale, undefined, "Stale blind_ab_report.json must be cleared on re-run");
+      assert.equal(freshRep.verdict, null);
+
+      // Test --score-existing CLI exit codes: 1 on rejected video verdict, 0 on passing verdict
+      const scoreDir = path.join(evalWork, "score_ev");
+      await fs.mkdir(scoreDir, { recursive: true });
+      await fs.writeFile(
+        path.join(scoreDir, "blind_ab_report.json"),
+        JSON.stringify({
+          assignment: assign,
+          golden: { slot: "A", qa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } },
+          candidate: { slot: "B", qa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } },
+          videoJudgeMode: "external",
+          rawVisualStoryJudge: strongVisualStory,
+          verdict: pendingVideo,
+        }),
+        "utf8"
+      );
+      const badVidPath = path.join(scoreDir, "bad_vid.json");
+      const goodVidPath = path.join(scoreDir, "good_vid.json");
+      await fs.writeFile(badVidPath, JSON.stringify(badMp4Verdict), "utf8");
+      await fs.writeFile(goodVidPath, JSON.stringify(strongMp4Verdict), "utf8");
+
+      const cliReject = spawnSync(process.execPath, ["scripts/blind-ab-eval.mjs", "--score-existing", scoreDir, "--video-verdict-json", badVidPath], { encoding: "utf8" });
+      assert.equal(cliReject.status, 1, `Rejected video verdict must exit 1, got ${cliReject.status}`);
+      const cliPass = spawnSync(process.execPath, ["scripts/blind-ab-eval.mjs", "--score-existing", scoreDir, "--video-verdict-json", goodVidPath], { encoding: "utf8" });
+      assert.equal(cliPass.status, 0, `Passing 5-gate video verdict must exit 0, got ${cliPass.status}: ${cliPass.stderr}`);
+    }
+
+    // Typo in videoJudgeMode must throw fast
+    await assert.rejects(
+      () => runBlindAbEvaluation({ goldenDir: evalWork, candidateDir: evalWork, outDir: evalWork, videoJudgeMode: "typo-mode" }),
+      /Unsupported videoJudgeMode/i
+    );
   } finally {
     await fs.rm(tmpPx, { recursive: true, force: true }).catch(() => {});
   }
