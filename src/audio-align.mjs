@@ -154,7 +154,7 @@ export function computeAudioCacheKey({
     (vibe && vibe !== "editorial") ||
     closingArchetype
   ) {
-    payload.v = closingArchetype ? "1.4" : "1.3";
+    payload.v = closingArchetype ? "1.5" : "1.3";
     payload.voiceStyle = voiceStyle || "documentary";
     payload.voiceTone = voiceTone || "";
     payload.pauseAfterSec = pauseAfterSec !== null && pauseAfterSec !== undefined ? Number(Number(pauseAfterSec).toFixed(2)) : 0.55;
@@ -634,15 +634,15 @@ function buildTtsInstructions(voiceStyle = "documentary", voiceTone = "") {
   return `${base}${tone}`.trim();
 }
 
-async function ttsOpenAi(text, outPath, voice = "cedar", { voiceStyle = "documentary", voiceTone = "", speed = 1.0 } = {}) {
+async function ttsOpenAi(text, outPath, voice = "cedar", { voiceStyle = "documentary", voiceTone = "", speed = 1.0, isClosing = false } = {}) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OPENAI_API_KEY is required for OpenAI TTS (or pass --tts local / custom ttsFn)");
   const base = (process.env.IMPULSE_OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
   const numericSpeed = Number(speed);
   const clampedSpeed = Number.isFinite(numericSpeed) ? Math.max(0.5, Math.min(2.0, numericSpeed)) : 1.0;
   const baseInstructions = buildTtsInstructions(voiceStyle, voiceTone);
-  const closingCue = clampedSpeed < 0.95
-    ? " Deliver with unhurried closing poise, gently decelerating with natural downward vocal finality."
+  const closingCue = isClosing
+    ? " On the final sentence, keep your normal natural speaking pace and let the pitch settle calmly with natural vocal finality — never stretch or slow down words."
     : "";
   const body = {
     model: "gpt-4o-mini-tts",
@@ -881,14 +881,14 @@ async function ttsLocalSystem(text, outPath, voice, { speed = 1.0 } = {}) {
   throw new Error("Local TTS requested but neither macOS `say` nor `espeak-ng` is installed.");
 }
 
-async function synthesizeRawAudio({ scene, text, outPath, voice, voiceStyle, ttsProvider, ttsModel = "", ttsBaseUrl = "", ttsFn, speed = 1.0 }) {
+async function synthesizeRawAudio({ scene, text, outPath, voice, voiceStyle, ttsProvider, ttsModel = "", ttsBaseUrl = "", ttsFn, speed = 1.0, isClosing = false }) {
   const spokenText = text !== undefined ? text : scene.narration;
   if (scene.audioFile && text === undefined) {
     await fs.copyFile(path.resolve(scene.audioFile), outPath);
     return;
   }
   if (typeof ttsFn === "function") {
-    await ttsFn(spokenText, outPath, { voice, voiceStyle, scene, speed });
+    await ttsFn(spokenText, outPath, { voice, voiceStyle, scene, speed, isClosing });
     return;
   }
   const p = validateTtsProvider(ttsProvider);
@@ -905,7 +905,7 @@ async function synthesizeRawAudio({ scene, text, outPath, voice, voiceStyle, tts
     return;
   }
   if (p === "openai") {
-    await ttsOpenAi(spokenText, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", speed });
+    await ttsOpenAi(spokenText, outPath, voice, { voiceStyle, voiceTone: scene.voiceTone || "", speed, isClosing });
     return;
   }
   throw new Error(`Unsupported TTS provider "${ttsProvider}". Supported providers: ${SUPPORTED_TTS_PROVIDERS.join(", ")}`);
@@ -1533,8 +1533,14 @@ export async function synthesizeAndAlignScenes({
         ? sceneTailTargetSec
         : Math.max(pauseAfterSec, sceneTailTargetSec);
 
-      const useClosingSplit = Boolean(
+      // Keep final-scene narration as ONE continuous natural-tempo take (speed=1.0).
+      // Splitting mid-sentence or passing speed<1.0 causes neural TTS (e.g., Kokoro) to mechanically stretch syllables.
+      const needsClosingSplit = Boolean(
         closingSpec &&
+        (closingSpec.setupSpeed < 0.99 || closingSpec.buttonSpeed < 0.99 || closingSpec.pauseMidSec > 0)
+      );
+      const useClosingSplit = Boolean(
+        needsClosingSplit &&
         !scene.audioFile &&
         typeof ttsFn !== "function" &&
         scene.narration &&
@@ -1586,7 +1592,7 @@ export async function synthesizeAndAlignScenes({
               vibe: vSpec.id,
               ttsModel,
               ttsBaseUrl,
-              closingArchetype: closingSegments.length >= 2 ? closingSpec.id : "",
+              closingArchetype: closingSpec ? closingSpec.id : "",
             })
           : null;
       const cacheMetaPath = cacheKey && cacheDir ? path.join(cacheDir, `${cacheKey}.json`) : null;
@@ -1680,6 +1686,7 @@ export async function synthesizeAndAlignScenes({
             ttsModel,
             ttsBaseUrl,
             ttsFn,
+            isClosing: Boolean(p.closingSpec),
           });
         }
       })

@@ -549,7 +549,7 @@ MOTION & AUDIO PILLAR (2 axes — only judgeable by watching & hearing the live 
 LIVE STORYTELLING PILLAR (3 axes — judged as experienced in real time!):
 3. hookAndPurpose: Within the first 8 seconds, do you immediately feel hooked and understand WHY this story matters (never wondering "why are you telling me this?")?
 4. causalClarityAndComprehension: On a single uninterrupted watch at normal speed, does the explanation click effortlessly scene to scene via clear cause-and-effect without feeling crammed or disjointed?
-5. endingSatisfaction: Does the final scene + spoken deceleration + closing musical/visual hold land like a complete, earned film rather than cutting off abruptly or feeling vague?
+5. endingSatisfaction: Does the final scene + natural vocal finality (never mechanically stretched or cut off mid-sentence) + closing musical/visual hold land like a complete, earned film rather than cutting off abruptly or feeling vague?
 
 HOLISTIC AXIS (1 axis):
 6. overallWatchability: As a real viewer pressing Play, which video is genuinely better to watch and listen to from first frame to final chord?

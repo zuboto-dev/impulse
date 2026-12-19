@@ -1441,8 +1441,9 @@ await test("v1.1 Finale 6 ending archetypes route cleanly, ban robotic closers &
   for (const id of ENDING_ARCHETYPE_IDS) {
     const spec = ENDING_ARCHETYPES[id];
     assert.ok(spec.cadence && CADENCE_SPECS[spec.cadence], `Archetype ${id} must map to a valid cadence`);
-    assert.ok(spec.setupSpeed > 0.75 && spec.setupSpeed <= 1.0);
-    assert.ok(spec.buttonSpeed > 0.75 && spec.buttonSpeed <= 1.0);
+    assert.equal(spec.setupSpeed, 1.0, `Archetype ${id} must keep natural 1.0x voice tempo (no mechanical stretching)`);
+    assert.equal(spec.buttonSpeed, 1.0, `Archetype ${id} must keep natural 1.0x voice tempo (no mechanical stretching)`);
+    assert.equal(spec.pauseMidSec, 0, `Archetype ${id} must not splice synthetic silence mid-sentence`);
     assert.ok(spec.tailHoldSec >= 0.45 && spec.tailHoldSec <= 1.6);
   }
   assert.equal(normalizeEndingArchetype("bookend"), "bookend_mirror");
@@ -1498,8 +1499,8 @@ await test("v1.1 Finale 6 ending archetypes route cleanly, ban robotic closers &
   assertReferenceFree(finalContract, "test_contract_ending");
 });
 
-// 25. v1.1 Finale: Closing Prosody Splitter, Cache Key Isolation & Batch Kokoro Export
-await test("v1.1 Finale splitClosingNarration handles decimals/pivots & cache key isolates closing archetype", () => {
+// 25. v1.1 Finale: Closing Prosody Splitter, Cache Key Isolation, Natural 1.0x Final Take & Batch Kokoro Export
+await test("v1.1 Finale splitClosingNarration handles decimals/pivots & final scene synthesizes naturally at 1.0x", async () => {
   assert.equal(typeof ttsKokoroBatch, "function");
 
   const s1 = splitClosingNarration("Version 1.5 cut latency by 42.3%. Profit is opinion, cash is reality.");
@@ -1522,6 +1523,34 @@ await test("v1.1 Finale splitClosingNarration handles decimals/pivots & cache ke
   const kHor = computeAudioCacheKey({ ttsProvider: "kokoro", voice: "af_heart", narration: "Profit is opinion, cash is reality.", closingArchetype: "open_horizon" });
   assert.notEqual(kBase, kBtn, "Closing archetype must produce isolated audio cache key");
   assert.notEqual(kBtn, kHor, "Different closing archetypes must isolate audio cache keys");
+
+  // Regression check: synthesizeAndAlignScenes must synthesize the final scene in ONE un-stretched 1.0x take (no split/slow-mo)
+  const ttsCalls = [];
+  const tmpClosing = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-closing-voice-"));
+  try {
+    await synthesizeAndAlignScenes({
+      scenes: [
+        { id: "s1", narration: "First scene sets up the question clearly." },
+        { id: "s2", narration: "Second scene resolves the arc. Nobody cut this film: every stage had to earn the next." },
+      ],
+      workDir: tmpClosing,
+      ttsProvider: "kokoro",
+      aligner: "proportional",
+      endingArchetype: "systems_zoomout",
+      noCache: true,
+      ttsFn: async (text, outPath, opts) => {
+        ttsCalls.push({ text, speed: opts.speed, isClosing: opts.isClosing, sceneId: opts.scene?.id });
+        execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.2", "-c:a", "libmp3lame", "-b:a", "128k", outPath]);
+      },
+    });
+    assert.equal(ttsCalls.length, 2, "Final scene must be synthesized in ONE continuous take (never split mid-sentence)");
+    assert.equal(ttsCalls[0].speed, 1.0);
+    assert.equal(ttsCalls[0].isClosing, false);
+    assert.equal(ttsCalls[1].speed, 1.0, "Final scene voice speed must stay 1.0 (zero mechanical stretching)");
+    assert.equal(ttsCalls[1].isClosing, true, "Final scene must carry isClosing=true for natural prosody cues");
+  } finally {
+    await fs.rm(tmpClosing, { recursive: true, force: true }).catch(() => {});
+  }
 });
 
 // 26. v1.1 Finale: World-Matched Procedural BGM & All 6 Music-Theory Cadences
