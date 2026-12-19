@@ -590,48 +590,83 @@ Return STRICT JSON ONLY (no markdown fences, no commentary outside JSON):
 CRITICAL FLAWS RULE: Put an item in "criticalVideoAudioFlaws" ONLY for real playback dealbreakers (broken/missing/clipping audio, severe visual-audio desync, frozen scenes, unreadable flashing text, abrupt mid-thought ending cutoff, or incoherent narration). Return [] if playback is cleanly watchable and put minor polish ideas in "polishNotes".`;
 }
 
-function summarizeAxes(scoreObj, axesList, { legacyStoryFallback = false } = {}) {
-  const s = scoreObj || {};
+function summarizeAxesStrict(scoreObj, axesList, slotLabel) {
+  const s = scoreObj && typeof scoreObj === "object" && !Array.isArray(scoreObj) ? scoreObj : null;
   const vals = [];
   const picked = {};
+  const invalidAxes = [];
   for (const k of axesList) {
-    const n = Number(s[k]);
-    if (Number.isFinite(n)) {
-      vals.push(n);
-      picked[k] = n;
+    const raw = s ? s[k] : undefined;
+    const isNum = typeof raw === "number" && Number.isFinite(raw) && raw >= 0 && raw <= 10;
+    if (isNum) {
+      vals.push(raw);
+      picked[k] = raw;
+    } else {
+      invalidAxes.push(`${slotLabel}.${k}`);
     }
   }
-  if (vals.length === 0 && legacyStoryFallback && Number.isFinite(Number(s.storyAndEnding))) {
-    const leg = Number(s.storyAndEnding);
-    vals.push(leg);
-    picked.storyAndEnding = leg;
-  }
+  const complete = invalidAxes.length === 0 && vals.length === axesList.length;
   const avg = vals.length ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)) : 0;
   const min = vals.length ? Number(Math.min(...vals).toFixed(2)) : 0;
-  return { axes: picked, avg, min, count: vals.length };
+  return { axes: picked, avg, min, count: vals.length, complete, invalidAxes };
 }
 
-function mapWinnerRole(slotRaw, assignment) {
-  const slot = String(slotRaw || "TIE").trim().toUpperCase();
-  if (slot === assignment.candidateSlot) return "candidate";
-  if (slot === assignment.goldenSlot) return "golden";
-  return "tie";
+function parseStrictWinner(slotRaw, assignment, fieldName) {
+  const slot = typeof slotRaw === "string" ? slotRaw.trim().toUpperCase() : "";
+  if (slot === assignment.candidateSlot) return { valid: true, slot, role: "candidate" };
+  if (slot === assignment.goldenSlot) return { valid: true, slot, role: "golden" };
+  if (slot === "TIE") return { valid: true, slot: "TIE", role: "tie" };
+  return { valid: false, slot, role: "invalid", error: `Invalid ${fieldName} value "${String(slotRaw ?? "")}" (expected "A", "B", or "TIE")` };
+}
+
+function parseStrictFlawArray(container, slot, fieldName) {
+  const raw = container && typeof container === "object" ? container[slot] : undefined;
+  if (!Array.isArray(raw)) {
+    return { valid: false, flaws: [], error: `Missing or non-array ${fieldName}.${slot}` };
+  }
+  const flaws = raw.map((x) => String(x || "").trim()).filter(Boolean);
+  return { valid: true, flaws, error: null };
+}
+
+function isValidCleanQa(candidateQa) {
+  if (!candidateQa || typeof candidateQa !== "object") {
+    return { valid: false, clean: false, reason: "Candidate Chrome QA metrics missing (fail-closed)" };
+  }
+  const d = candidateQa.deskIssues;
+  const t = candidateQa.tabIssues;
+  const m = candidateQa.mobIssues;
+  const validNums = [d, t, m].every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0);
+  if (!validNums) {
+    return { valid: false, clean: false, reason: `Malformed candidate Chrome QA counts (${d}/${t}/${m})` };
+  }
+  if (d !== 0 || t !== 0 || m !== 0) {
+    return { valid: true, clean: false, reason: `Candidate failed hardened Chrome QA (${d}/${t}/${m})` };
+  }
+  return { valid: true, clean: true, reason: null };
 }
 
 /**
  * Unseal and enforce 5 INDEPENDENT fail-closed quality gates:
- *   1. Overall Blind Winner Gate
- *   2. Independent Visual Craft Gate (3 visual axes)
- *   3. Independent Storyline Gate (3 story axes — cannot hide weak story behind pretty visuals!)
- *   4. Independent MP4 Video+Audio Gate (when rawVideoJudge is provided)
- *   5. Hardened 3-Viewport Chrome QA (0/0/0) & Zero Critical Flaws Gate
+ *   1. Overall Blind Winner Gate (requires ALL 7 axes finite in [0,10] for BOTH A and B + strict winner)
+ *   2. Independent Visual Craft Gate (all 3 visual axes complete, >= 7.0, within 0.25 of Golden)
+ *   3. Independent Storyline Gate (all 3 story axes complete, >= 7.0, within 0.25 of Golden)
+ *   4. Independent MP4 Video+Audio Gate (required when videoRequired or rawVideoJudge is provided)
+ *   5. Hardened 3-Viewport Chrome QA (must be present & 0/0/0) + explicit criticalFlaws arrays empty
  */
-export function evaluateBlindAbVerdict(rawJudge, assignment, { candidateQa = null, rawVideoJudge = null } = {}) {
+export function evaluateBlindAbVerdict(
+  rawJudge,
+  assignment,
+  { candidateQa = null, rawVideoJudge = null, videoRequired = false } = {}
+) {
+  const schemaErrors = [];
   const buildRoleBlock = (slot) => {
-    const s = rawJudge?.scores?.[slot] || {};
-    const visual = summarizeAxes(s, EVAL_VISUAL_AXES);
-    const story = summarizeAxes(s, EVAL_STORY_AXES, { legacyStoryFallback: true });
-    const watch = Number.isFinite(Number(s.overallWatchability)) ? Number(s.overallWatchability) : null;
+    const s = rawJudge?.scores?.[slot];
+    const visual = summarizeAxesStrict(s, EVAL_VISUAL_AXES, slot);
+    const story = summarizeAxesStrict(s, EVAL_STORY_AXES, slot);
+    const watchSummary = summarizeAxesStrict(s, ["overallWatchability"], slot);
+    const watch = watchSummary.complete ? watchSummary.axes.overallWatchability : null;
+    const missing = [...visual.invalidAxes, ...story.invalidAxes, ...watchSummary.invalidAxes];
+    if (missing.length > 0) schemaErrors.push(`Missing/invalid score axes: ${missing.join(", ")}`);
     const allVals = [
       ...Object.values(visual.axes),
       ...Object.values(story.axes),
@@ -639,137 +674,193 @@ export function evaluateBlindAbVerdict(rawJudge, assignment, { candidateQa = nul
     ];
     const avg = allVals.length ? Number((allVals.reduce((a, b) => a + b, 0) / allVals.length).toFixed(2)) : 0;
     const min = allVals.length ? Number(Math.min(...allVals).toFixed(2)) : 0;
-    const criticalFlaws = Array.isArray(rawJudge?.criticalFlaws?.[slot])
-      ? rawJudge.criticalFlaws[slot].filter((x) => String(x || "").trim().length > 0)
-      : [];
+    const flawCheck = parseStrictFlawArray(rawJudge?.criticalFlaws, slot, "criticalFlaws");
+    if (!flawCheck.valid) schemaErrors.push(flawCheck.error);
     const polishNotes = Array.isArray(rawJudge?.polishNotes?.[slot])
       ? rawJudge.polishNotes[slot].filter((x) => String(x || "").trim().length > 0)
       : [];
-    return { slot, axes: s, visual, story, overallWatchability: watch, avg, min, criticalFlaws, polishNotes };
+    return {
+      slot,
+      axes: s || {},
+      visual,
+      story,
+      overallWatchability: watch,
+      avg,
+      min,
+      complete: missing.length === 0,
+      flawsValid: flawCheck.valid,
+      criticalFlaws: flawCheck.flaws,
+      polishNotes,
+    };
   };
 
   const gold = buildRoleBlock(assignment.goldenSlot);
   const cand = buildRoleBlock(assignment.candidateSlot);
-  const winnerSlot = String(rawJudge?.winner || "TIE").trim().toUpperCase();
-  const winnerRole = mapWinnerRole(winnerSlot, assignment);
-  const visualWinnerRole = rawJudge?.visualWinner
-    ? mapWinnerRole(rawJudge.visualWinner, assignment)
-    : (cand.visual.avg > gold.visual.avg + 0.1 ? "candidate" : gold.visual.avg > cand.visual.avg + 0.1 ? "golden" : "tie");
-  const storyWinnerRole = rawJudge?.storyWinner
-    ? mapWinnerRole(rawJudge.storyWinner, assignment)
-    : (cand.story.avg > gold.story.avg + 0.1 ? "candidate" : gold.story.avg > cand.story.avg + 0.1 ? "golden" : "tie");
+  const winParsed = parseStrictWinner(rawJudge?.winner, assignment, "winner");
+  if (!winParsed.valid) schemaErrors.push(winParsed.error);
+  const winnerSlot = winParsed.slot;
+  const winnerRole = winParsed.role;
 
-  const qaClean = candidateQa
-    ? (candidateQa.deskIssues === 0 && candidateQa.tabIssues === 0 && candidateQa.mobIssues === 0)
-    : true;
+  let visualWinnerRole;
+  if (rawJudge?.visualWinner !== undefined) {
+    const vw = parseStrictWinner(rawJudge.visualWinner, assignment, "visualWinner");
+    if (!vw.valid) schemaErrors.push(vw.error);
+    visualWinnerRole = vw.role;
+  } else {
+    visualWinnerRole = cand.visual.avg > gold.visual.avg + 0.1 ? "candidate" : gold.visual.avg > cand.visual.avg + 0.1 ? "golden" : "tie";
+  }
 
-  const rejectionReasons = [];
+  let storyWinnerRole;
+  if (rawJudge?.storyWinner !== undefined) {
+    const sw = parseStrictWinner(rawJudge.storyWinner, assignment, "storyWinner");
+    if (!sw.valid) schemaErrors.push(sw.error);
+    storyWinnerRole = sw.role;
+  } else {
+    storyWinnerRole = cand.story.avg > gold.story.avg + 0.1 ? "candidate" : gold.story.avg > cand.story.avg + 0.1 ? "golden" : "tie";
+  }
+
+  const qaCheck = isValidCleanQa(candidateQa);
+  const rejectionReasons = [...schemaErrors];
 
   // Gate 1: Overall Blind Winner & Score Floor
   const overallPass =
+    winParsed.valid &&
+    gold.complete &&
+    cand.complete &&
     winnerRole !== "golden" &&
     cand.min >= 7.0 &&
     cand.avg >= gold.avg - 0.25;
-  if (winnerRole === "golden") rejectionReasons.push(`Lost overall blind A/B to Golden Baseline (${cand.avg} vs ${gold.avg})`);
-  if (cand.min < 7.0) rejectionReasons.push(`Candidate minimum rubric axis below 7.0 (${cand.min})`);
-  if (cand.avg < gold.avg - 0.25) rejectionReasons.push(`Candidate overall average trailed Golden (${cand.avg} < ${(gold.avg - 0.25).toFixed(2)})`);
+  if (winParsed.valid && winnerRole === "golden") rejectionReasons.push(`Lost overall blind A/B to Golden Baseline (${cand.avg} vs ${gold.avg})`);
+  if (cand.complete && cand.min < 7.0) rejectionReasons.push(`Candidate minimum rubric axis below 7.0 (${cand.min})`);
+  if (gold.complete && cand.complete && cand.avg < gold.avg - 0.25) {
+    rejectionReasons.push(`Candidate overall average trailed Golden (${cand.avg} < ${(gold.avg - 0.25).toFixed(2)})`);
+  }
 
   // Gate 2: Independent Visual Craft Gate
   const visualPass =
-    cand.visual.count > 0 &&
+    gold.visual.complete &&
+    cand.visual.complete &&
+    visualWinnerRole !== "invalid" &&
     cand.visual.min >= 7.0 &&
     cand.visual.avg >= gold.visual.avg - 0.25;
-  if (cand.visual.count > 0 && cand.visual.min < 7.0) {
+  if (cand.visual.complete && cand.visual.min < 7.0) {
     rejectionReasons.push(`Visual gate failed: minimum visual axis below 7.0 (${cand.visual.min})`);
   }
-  if (cand.visual.count > 0 && cand.visual.avg < gold.visual.avg - 0.25) {
+  if (gold.visual.complete && cand.visual.complete && cand.visual.avg < gold.visual.avg - 0.25) {
     rejectionReasons.push(`Visual gate failed: visual avg trailed Golden (${cand.visual.avg} vs ${gold.visual.avg})`);
   }
 
   // Gate 3: Independent Storyline Gate (cannot hide weak story behind great visuals!)
   const storyPass =
-    cand.story.count > 0 &&
+    gold.story.complete &&
+    cand.story.complete &&
+    storyWinnerRole !== "invalid" &&
     cand.story.min >= 7.0 &&
     cand.story.avg >= gold.story.avg - 0.25;
-  if (cand.story.count > 0 && cand.story.min < 7.0) {
+  if (cand.story.complete && cand.story.min < 7.0) {
     rejectionReasons.push(`Storyline gate failed: minimum story axis below 7.0 (${cand.story.min})`);
   }
-  if (cand.story.count > 0 && cand.story.avg < gold.story.avg - 0.25) {
+  if (gold.story.complete && cand.story.complete && cand.story.avg < gold.story.avg - 0.25) {
     rejectionReasons.push(`Storyline gate failed: story avg trailed Golden (${cand.story.avg} vs ${gold.story.avg})`);
   }
 
-  // Gate 4: Hardened Chrome QA + Zero Critical Flaws
-  const flawsPass = cand.criticalFlaws.length === 0;
-  if (!flawsPass) {
+  // Gate 4: Hardened Chrome QA (mandatory!) + Zero Critical Flaws (explicit arrays required!)
+  const flawsPass = gold.flawsValid && cand.flawsValid && cand.criticalFlaws.length === 0;
+  if (cand.flawsValid && cand.criticalFlaws.length > 0) {
     rejectionReasons.push(`Candidate had ${cand.criticalFlaws.length} critical visual/story flaw(s): ${cand.criticalFlaws.join("; ")}`);
   }
-  if (!qaClean) {
-    rejectionReasons.push(`Candidate failed hardened Chrome QA (${candidateQa.deskIssues}/${candidateQa.tabIssues}/${candidateQa.mobIssues})`);
+  if (!qaCheck.clean) {
+    rejectionReasons.push(qaCheck.reason);
   }
 
-  // Gate 5: Optional Independent MP4 Video+Audio Blind Pass
+  // Gate 5: Independent MP4 Video+Audio Blind Pass (fail-closed when requested OR provided!)
   let videoAudio = null;
-  let motionAudioPass = true;
-  if (rawVideoJudge && typeof rawVideoJudge === "object") {
+  let motionAudioPass = null;
+  let pendingVideoVerdict = false;
+  const hasVideoPayload = rawVideoJudge !== null && rawVideoJudge !== undefined;
+  if (hasVideoPayload) {
+    const vReasons = [];
     const buildVideoBlock = (slot) => {
-      const s = rawVideoJudge?.scores?.[slot] || {};
-      const motionAudio = summarizeAxes(s, EVAL_MOTION_AUDIO_AXES);
-      const story = summarizeAxes(s, EVAL_STORY_AXES);
-      const watch = Number.isFinite(Number(s.overallWatchability)) ? Number(s.overallWatchability) : null;
+      const s = rawVideoJudge && typeof rawVideoJudge === "object" ? rawVideoJudge?.scores?.[slot] : null;
+      const motionAudio = summarizeAxesStrict(s, EVAL_MOTION_AUDIO_AXES, `video.${slot}`);
+      const story = summarizeAxesStrict(s, EVAL_STORY_AXES, `video.${slot}`);
+      const watchSummary = summarizeAxesStrict(s, ["overallWatchability"], `video.${slot}`);
+      const watch = watchSummary.complete ? watchSummary.axes.overallWatchability : null;
+      const missing = [...motionAudio.invalidAxes, ...story.invalidAxes, ...watchSummary.invalidAxes];
+      if (missing.length > 0) vReasons.push(`Missing/invalid MP4 judge axes: ${missing.join(", ")}`);
       const allVals = [...Object.values(motionAudio.axes), ...Object.values(story.axes), ...(watch !== null ? [watch] : [])];
       const avg = allVals.length ? Number((allVals.reduce((a, b) => a + b, 0) / allVals.length).toFixed(2)) : 0;
       const min = allVals.length ? Number(Math.min(...allVals).toFixed(2)) : 0;
-      const criticalFlaws = Array.isArray(rawVideoJudge?.criticalVideoAudioFlaws?.[slot])
-        ? rawVideoJudge.criticalVideoAudioFlaws[slot].filter((x) => String(x || "").trim().length > 0)
-        : [];
+      const flawCheck = parseStrictFlawArray(rawVideoJudge?.criticalVideoAudioFlaws, slot, "criticalVideoAudioFlaws");
+      if (!flawCheck.valid) vReasons.push(flawCheck.error);
       const polishNotes = Array.isArray(rawVideoJudge?.polishNotes?.[slot])
         ? rawVideoJudge.polishNotes[slot].filter((x) => String(x || "").trim().length > 0)
         : [];
-      return { slot, axes: s, motionAudio, story, overallWatchability: watch, avg, min, criticalFlaws, polishNotes };
+      return {
+        slot,
+        axes: s || {},
+        motionAudio,
+        story,
+        overallWatchability: watch,
+        avg,
+        min,
+        complete: missing.length === 0,
+        flawsValid: flawCheck.valid,
+        criticalFlaws: flawCheck.flaws,
+        polishNotes,
+      };
     };
     const vGold = buildVideoBlock(assignment.goldenSlot);
     const vCand = buildVideoBlock(assignment.candidateSlot);
-    const vWinnerSlot = String(rawVideoJudge?.winner || "TIE").trim().toUpperCase();
-    const vWinnerRole = mapWinnerRole(vWinnerSlot, assignment);
-
-    const vReasons = [];
-    if (vWinnerRole === "golden") vReasons.push(`Lost blind MP4 video+audio A/B to Golden (${vCand.avg} vs ${vGold.avg})`);
-    if (vCand.motionAudio.count > 0 && vCand.motionAudio.min < 7.0) {
+    const vWin = parseStrictWinner(rawVideoJudge?.winner, assignment, "video.winner");
+    if (!vWin.valid) vReasons.push(vWin.error);
+    if (vWin.valid && vWin.role === "golden") {
+      vReasons.push(`Lost blind MP4 video+audio A/B to Golden (${vCand.avg} vs ${vGold.avg})`);
+    }
+    if (vCand.motionAudio.complete && vCand.motionAudio.min < 7.0) {
       vReasons.push(`MP4 video+audio gate failed: motion/audio axis below 7.0 (${vCand.motionAudio.min})`);
     }
-    if (vCand.motionAudio.count > 0 && vCand.motionAudio.avg < vGold.motionAudio.avg - 0.35) {
+    if (vGold.motionAudio.complete && vCand.motionAudio.complete && vCand.motionAudio.avg < vGold.motionAudio.avg - 0.35) {
       vReasons.push(`MP4 video+audio gate failed: motion/audio avg trailed Golden (${vCand.motionAudio.avg} vs ${vGold.motionAudio.avg})`);
     }
-    if (vCand.story.count > 0 && vCand.story.min < 7.0) {
+    if (vCand.story.complete && vCand.story.min < 7.0) {
       vReasons.push(`MP4 live-story gate failed: real-time story axis below 7.0 (${vCand.story.min})`);
     }
-    if (vCand.story.count > 0 && vCand.story.avg < vGold.story.avg - 0.35) {
+    if (vGold.story.complete && vCand.story.complete && vCand.story.avg < vGold.story.avg - 0.35) {
       vReasons.push(`MP4 live-story gate failed: real-time story avg trailed Golden (${vCand.story.avg} vs ${vGold.story.avg})`);
     }
-    if (vCand.criticalFlaws.length > 0) {
+    if (vCand.complete && vCand.overallWatchability !== null && vCand.overallWatchability < 7.0) {
+      vReasons.push(`MP4 overallWatchability below 7.0 (${vCand.overallWatchability})`);
+    }
+    if (vCand.flawsValid && vCand.criticalFlaws.length > 0) {
       vReasons.push(`MP4 video+audio gate had ${vCand.criticalFlaws.length} critical playback flaw(s): ${vCand.criticalFlaws.join("; ")}`);
     }
     motionAudioPass = vReasons.length === 0;
     rejectionReasons.push(...vReasons);
     videoAudio = {
       passed: motionAudioPass,
-      winnerRole: vWinnerRole,
-      winnerSlot: vWinnerSlot,
+      winnerRole: vWin.role,
+      winnerSlot: vWin.slot,
       margin: String(rawVideoJudge?.margin || "narrow"),
       golden: vGold,
       candidate: vCand,
       verdictReason: String(rawVideoJudge?.verdictReason || "").trim(),
     };
+  } else if (videoRequired) {
+    pendingVideoVerdict = true;
+    motionAudioPass = false;
+    rejectionReasons.push("Pending required external MP4 video+audio blind verdict (run --score-existing --video-verdict-json)");
   }
 
   return {
     candidatePassed: rejectionReasons.length === 0,
+    pendingVideoVerdict,
     gates: {
       overall: overallPass,
       visual: visualPass,
       story: storyPass,
-      motionAudio: videoAudio ? motionAudioPass : null,
-      qa: qaClean && flawsPass,
+      motionAudio: motionAudioPass,
+      qa: qaCheck.clean && flawsPass,
     },
     winnerRole,
     winnerSlot,
@@ -904,7 +995,7 @@ export async function invokeBlindGeminiVideoJudge(
     if (!fileObj?.name || !fileObj?.uri) throw new Error("Unexpected Gemini upload response");
     uploadedNames.push(fileObj.name);
 
-    // Poll until file state is ACTIVE
+    // Poll until file state is ACTIVE (fail closed if FAILED or timed out still PROCESSING)
     const deadline = Date.now() + Math.min(timeoutMs, 120000);
     let current = fileObj;
     while (current.state === "PROCESSING" && Date.now() < deadline) {
@@ -912,15 +1003,21 @@ export async function invokeBlindGeminiVideoJudge(
       const pollRes = await fetch(`${baseUrl}/v1beta/${current.name}?key=${encodeURIComponent(key)}`);
       if (pollRes.ok) current = await pollRes.json();
     }
-    if (current.state === "FAILED") throw new Error(`Gemini video processing failed for ${displayName}`);
+    if (current.state !== "ACTIVE") {
+      throw new Error(`Gemini video processing did not reach ACTIVE for ${displayName} (state=${current.state || "unknown"})`);
+    }
     return current;
   }
 
   try {
-    const [fileA, fileB] = await Promise.all([
+    // Use Promise.allSettled so both uploads finish before finally deletes every remote file (zero leaks!)
+    const settled = await Promise.allSettled([
       uploadMp4(mp4PathA, "blind_video_A.mp4"),
       uploadMp4(mp4PathB, "blind_video_B.mp4"),
     ]);
+    const rejected = settled.find((r) => r.status === "rejected");
+    if (rejected) throw rejected.reason;
+    const [fileA, fileB] = settled.map((r) => r.value);
 
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
@@ -1014,8 +1111,9 @@ export async function finalizeBlindAbWithVideoVerdict(evalDir, rawVideoJudge) {
   }
   const parsedVideo = typeof rawVideoJudge === "string" ? parseJudgeJson(rawVideoJudge) : rawVideoJudge;
   const mergedVerdict = evaluateBlindAbVerdict(rawJudge, report.assignment, {
-    candidateQa: report.candidate?.qa || null,
+    candidateQa: report.candidate?.qa ?? null,
     rawVideoJudge: parsedVideo,
+    videoRequired: true,
   });
   report.rawVideoJudge = parsedVideo;
   report.videoJudgeMode = report.videoJudgeMode === "none" ? "external" : report.videoJudgeMode;
@@ -1024,9 +1122,12 @@ export async function finalizeBlindAbWithVideoVerdict(evalDir, rawVideoJudge) {
   return report;
 }
 
+const VALID_JUDGE_MODES = new Set(["claude", "none", "off"]);
+const VALID_VIDEO_JUDGE_MODES = new Set(["none", "off", "external", "gemini-api", "gemini-cli"]);
+
 /**
  * Full Blind A/B Multimodal Evaluation Pipeline (Visual + Storyline + Optional MP4 Video/Audio):
- *   1. Randomizes A vs B slot assignment and writes sealed ab_key.json
+ *   1. Randomizes A vs B slot assignment and writes sealed ab_key.json OUTSIDE the isolated blind_media/ judge cwd
  *   2. Captures high-res 4-beat Desktop + Mobile contact sheets, objective pixel craft & audio/story metrics, & optional 720p MP4s
  *   3. Runs independent blind Visual+Storyline judge (`claude`) AND optional MP4 Video+Audio judge (`external` | `gemini-api` | `gemini-cli`)
  *   4. Unseals result and returns 5-gate fail-closed candidatePassed verdict!
@@ -1045,26 +1146,42 @@ export async function runBlindAbEvaluation({
   videoJudgeModel = null,
   seed = null,
 } = {}) {
+  const jMode = String(judgeMode || "claude").trim().toLowerCase();
+  if (!VALID_JUDGE_MODES.has(jMode)) {
+    throw new Error(`Unsupported judgeMode "${judgeMode}". Expected one of: claude, none, off`);
+  }
+  const vMode = String(videoJudgeMode || "none").trim().toLowerCase();
+  if (!VALID_VIDEO_JUDGE_MODES.has(vMode)) {
+    throw new Error(`Unsupported videoJudgeMode "${videoJudgeMode}". Expected one of: none, off, external, gemini-api, gemini-cli`);
+  }
+
   const absOut = path.resolve(outDir || "./dist/blind_ab_eval");
+  const blindMediaDir = path.join(absOut, "blind_media");
   await fs.mkdir(absOut, { recursive: true });
+  // Clear any stale previous report/key so a reused --out dir can never pass on stale state
+  await fs.rm(path.join(absOut, "blind_ab_report.json"), { force: true }).catch(() => {});
+  await fs.rm(blindMediaDir, { recursive: true, force: true }).catch(() => {});
+  await fs.mkdir(blindMediaDir, { recursive: true });
+
   const assignment = assignBlindAbSlots({ goldenDir, candidateDir, seed });
+  // Keep ab_key.json strictly OUTSIDE blind_media/ (the judges' isolated working directory!)
   await fs.writeFile(path.join(absOut, "ab_key.json"), JSON.stringify(assignment, null, 2), "utf8");
 
-  const needMp4 = Boolean(renderMp4 || (videoJudgeMode && videoJudgeMode !== "none" && videoJudgeMode !== "off"));
+  const needMp4 = Boolean(renderMp4 || (vMode !== "none" && vMode !== "off"));
   const reuseA = assignment.A.role === "golden" ? reuseGoldenMp4 : reuseCandidateMp4;
   const reuseB = assignment.B.role === "golden" ? reuseGoldenMp4 : reuseCandidateMp4;
 
   const pool = await createChromeAuditPool();
   let bundleA, bundleB;
   try {
-    bundleA = await prepareBuildEvalBundle(assignment.A.dir, absOut, {
+    bundleA = await prepareBuildEvalBundle(assignment.A.dir, blindMediaDir, {
       slotLabel: "A",
       renderMp4: needMp4,
       reuseMp4Path: reuseA,
       topicTitle,
       pool,
     });
-    bundleB = await prepareBuildEvalBundle(assignment.B.dir, absOut, {
+    bundleB = await prepareBuildEvalBundle(assignment.B.dir, blindMediaDir, {
       slotLabel: "B",
       renderMp4: needMp4,
       reuseMp4Path: reuseB,
@@ -1080,7 +1197,7 @@ export async function runBlindAbEvaluation({
 
   let mp4JudgePromptPath = null;
   if (bundleA.mp4Path && bundleB.mp4Path) {
-    mp4JudgePromptPath = path.join(absOut, "blind_mp4_judge_prompt.txt");
+    mp4JudgePromptPath = path.join(blindMediaDir, "blind_mp4_judge_prompt.txt");
     await fs.writeFile(mp4JudgePromptPath, buildBlindMp4JudgePrompt({ bundleA, bundleB, topicTitle }), "utf8");
   }
 
@@ -1090,14 +1207,13 @@ export async function runBlindAbEvaluation({
   let judgeSec = 0;
   let videoJudgeSec = 0;
 
-  if (judgeMode !== "none" && judgeMode !== "off") {
+  if (jMode !== "none" && jMode !== "off") {
     const prompt = buildBlindAbJudgePrompt({ bundleA, bundleB, topicTitle });
-    const res = await invokeBlindClaudeVisionJudge(prompt, { model: judgeModel, workDir: absOut });
+    const res = await invokeBlindClaudeVisionJudge(prompt, { model: judgeModel, workDir: blindMediaDir });
     rawVisualStoryJudge = res.judge;
     judgeSec = res.sec;
   }
 
-  const vMode = String(videoJudgeMode || "none").trim().toLowerCase();
   if (vMode === "gemini-api" && bundleA.mp4Path && bundleB.mp4Path) {
     const vPrompt = buildBlindMp4JudgePrompt({ bundleA, bundleB, topicTitle });
     const vRes = await invokeBlindGeminiVideoJudge(vPrompt, {
@@ -1111,7 +1227,7 @@ export async function runBlindAbEvaluation({
     const vPrompt = buildBlindMp4JudgePrompt({ bundleA, bundleB, topicTitle });
     const vRes = await invokeBlindGeminiCliVideoJudge(vPrompt, {
       model: videoJudgeModel,
-      workDir: absOut,
+      workDir: blindMediaDir,
     });
     rawVideoJudge = vRes.judge;
     videoJudgeSec = vRes.sec;
@@ -1121,6 +1237,7 @@ export async function runBlindAbEvaluation({
     verdict = evaluateBlindAbVerdict(rawVisualStoryJudge, assignment, {
       candidateQa: candidateBundle.qa,
       rawVideoJudge,
+      videoRequired: vMode === "external" || vMode === "gemini-api" || vMode === "gemini-cli",
     });
   }
 

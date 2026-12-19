@@ -70,7 +70,16 @@ const report = await runBlindAbEvaluation({
   seed: argVal("--seed", null),
 });
 
+const evaluationStatus = !report.verdict
+  ? "not_evaluated"
+  : report.verdict.pendingVideoVerdict
+    ? "pending_video_verdict"
+    : report.verdict.candidatePassed
+      ? "passed"
+      : "rejected";
+
 console.log(JSON.stringify({
+  evaluationStatus,
   goldenSlot: report.golden.slot,
   candidateSlot: report.candidate.slot,
   goldenCraft: report.golden.craftMetrics,
@@ -85,6 +94,8 @@ console.log(JSON.stringify({
   verdict: report.verdict,
 }, null, 2));
 
-if (report.verdict && !report.verdict.candidatePassed) {
+if (!report.verdict || report.verdict.pendingVideoVerdict) {
+  process.exitCode = 2;
+} else if (!report.verdict.candidatePassed) {
   process.exitCode = 1;
 }

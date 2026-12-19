@@ -2919,13 +2919,66 @@ await test("Blind A/B Multimodal Eval Gate: independent Visual, Storyline & MP4 
   assert.equal(mp4Fail.gates.story, true);
   assert.equal(mp4Fail.gates.motionAudio, false);
 
-  // Case 5: Even winning Visual+Story+MP4 fails closed if Chrome QA > 0
+  // Case 5: Even winning Visual+Story+MP4 fails closed if Chrome QA > 0 OR missing (qa-null)
   const qaFailVerdict = evaluateBlindAbVerdict(strongVisualStory, assign, {
     candidateQa: { deskIssues: 1, tabIssues: 0, mobIssues: 0 },
     rawVideoJudge: strongMp4Verdict,
   });
   assert.equal(qaFailVerdict.candidatePassed, false);
   assert.equal(qaFailVerdict.gates.qa, false);
+
+  const qaNullVerdict = evaluateBlindAbVerdict(strongVisualStory, assign, { candidateQa: null });
+  assert.equal(qaNullVerdict.candidatePassed, false, "Missing Chrome QA (null) must fail closed");
+  assert.equal(qaNullVerdict.gates.qa, false);
+
+  // Case 6: Malformed / partial judge payloads MUST fail closed (zero silent pass loopholes!)
+  const onlyWatch = evaluateBlindAbVerdict(
+    { winner: "B", scores: { A: { overallWatchability: 7 }, B: { overallWatchability: 9 } }, criticalFlaws: { A: [], B: [] } },
+    assign,
+    { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
+  );
+  assert.equal(onlyWatch.candidatePassed, false, "Partial scores (only overallWatchability) must fail closed");
+
+  const omitWeak = evaluateBlindAbVerdict(
+    {
+      ...strongVisualStory,
+      scores: {
+        A: strongVisualStory.scores.A,
+        B: { ...strongVisualStory.scores.B, endingSatisfaction: "n/a" },
+      },
+    },
+    assign,
+    { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
+  );
+  assert.equal(omitWeak.candidatePassed, false, "Omitted/non-numeric weak axis must fail closed");
+
+  const emptyVideo = evaluateBlindAbVerdict(strongVisualStory, assign, {
+    candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 },
+    rawVideoJudge: {},
+  });
+  assert.equal(emptyVideo.candidatePassed, false, "Empty rawVideoJudge ({}) must fail closed");
+
+  const stringFlaws = evaluateBlindAbVerdict(
+    { ...strongVisualStory, criticalFlaws: { A: [], B: "slashed text" } },
+    assign,
+    { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
+  );
+  assert.equal(stringFlaws.candidatePassed, false, "Non-array criticalFlaws string must fail closed");
+
+  const badWinner = evaluateBlindAbVerdict(
+    { ...strongVisualStory, winner: "Video B" },
+    assign,
+    { candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 } }
+  );
+  assert.equal(badWinner.candidatePassed, false, "Non-canonical winner string ('Video B') must fail closed");
+
+  const pendingVideo = evaluateBlindAbVerdict(strongVisualStory, assign, {
+    candidateQa: { deskIssues: 0, tabIssues: 0, mobIssues: 0 },
+    rawVideoJudge: null,
+    videoRequired: true,
+  });
+  assert.equal(pendingVideo.candidatePassed, false, "Pending external video verdict must fail closed");
+  assert.equal(pendingVideo.pendingVideoVerdict, true);
 
   // Objective pixel craft & video/audio telemetry on real FFmpeg fixtures
   const tmpPx = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-eval-px-"));

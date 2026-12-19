@@ -167,7 +167,7 @@ Build Options:
                                     openai:gpt-4.1, ollama:gemma4:12b
   --director <spec>       Optional separate Director agent (Cinematographer & default Story Architect; defaults to --agent)
   --story-agent <spec>    Optional dedicated agent for Stage 1A Story Architect (defaults to --director)
-  --fast                  Lossless fast mode: Two-Pass Writers' Room + bespoke composeScene/artPanel code + parallel Stage 1B||2 + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
+  --fast                  Lossless fast mode: Two-Pass Writers' Room + full-bleed bespoke code + parallel Stage 1B||2 + fast surgical diff-patch repair (preserves 100% bespoke illustration quality)
   --split <mode>          Stage 0 Context Rebuilding & story split: auto (default, splits dense multi-arc topics into 2-4 linked episodes) | single (force 1 video) | series (force multi-part series)
   --max-episodes <n>      Maximum episodes when splitting via Stage 0 Context Rebuilder (2..4, default: 3)
   --series-concurrency <n> Parallel episodes rendered simultaneously in series mode (default: 2)

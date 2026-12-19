@@ -250,8 +250,9 @@ export function buildDomProbeExpression(vpId = "desktop", { openCanvas = false, 
     const opaqueOccluders = primarySvg ? [...primarySvg.querySelectorAll("rect")].map((el) => {
       if (!isVisible(el) || isIgnoredLayer(el)) return null;
       const op = effectiveOpacity(el);
-      if (op < 0.35) return null;
+      if (op < 0.55) return null;
       const cs = getComputedStyle(el);
+      if (parseFloat(cs.opacity || "1") < 0.85) return null;
       if (!cs.fill || cs.fill === "none" || cs.fill === "transparent" || cs.fill === "rgba(0, 0, 0, 0)" || cs.fill.startsWith("url(")) return null;
       if (parseFloat(cs.fillOpacity || "1") < 0.85) return null;
       const alphaMatch = cs.fill.match(/rgba\([^)]*,\s*([0-9.]+)\s*\)/);
@@ -887,7 +888,9 @@ export async function createChromeAuditPool() {
         for (let bi = 0; bi < beatStarts.length && missingFacts.length > 0; bi++) {
           const b0 = Number(beatStarts[bi]) || 0;
           const b1 = bi + 1 < beatStarts.length ? Number(beatStarts[bi + 1]) || durationSec : durationSec;
-          const midFrac = Math.max(0.05, Math.min(0.95, (b0 + Math.max(0.6, (b1 - b0) * 0.65)) / durationSec));
+          const span = Math.max(0.05, b1 - b0);
+          const midSec = b0 + span * 0.55;
+          const midFrac = Math.max(0.05, Math.min(0.95, midSec / durationSec));
           await send("Runtime.evaluate", { expression: `window.__qaStep(${midFrac.toFixed(4)}, "desktop")`, returnByValue: true });
           const dr = await send("Runtime.evaluate", { expression: deskDomExpr, returnByValue: true });
           if (dr.result?.value?.renderedText) renderedTexts.push(dr.result.value.renderedText);

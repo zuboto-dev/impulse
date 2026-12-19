@@ -80,9 +80,11 @@ export function evaluateBlindAbVerdict(
   opts?: {
     candidateQa?: { deskIssues: number; tabIssues: number; mobIssues: number } | null;
     rawVideoJudge?: Record<string, unknown> | null;
+    videoRequired?: boolean;
   }
 ): {
   candidatePassed: boolean;
+  pendingVideoVerdict: boolean;
   gates: {
     overall: boolean;
     visual: boolean;
