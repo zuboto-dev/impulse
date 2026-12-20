@@ -88,14 +88,16 @@ import {
 } from "../src/story-craft.mjs";
 import { parseFilmCriticJson, resolveCriticProviders, critiqueSceneFrames } from "../src/film-critic.mjs";
 import { IMPULSE_SYMBOLS, SYMBOL_DOMAINS, suggestSymbolsForTopic, SYMBOLS_BROWSER_SOURCE } from "../src/symbols.mjs";
-import { execFileSync, spawnSync } from "node:child_process";
-import { exportImpulseVideo, buildVideoExportHarnessHtml, VIDEO_EXPORT_PRESETS } from "../src/exporter-video.mjs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { exportImpulseVideo, buildVideoExportHarnessHtml, VIDEO_EXPORT_PRESETS, resolveVideoAudioMix } from "../src/exporter-video.mjs";
 import { exportImpulsePptx, exportImpulsePdf, buildMinimalZip } from "../src/exporter-deck.mjs";
 import { exportImpulseSlides, compileSlidesDeckBundle } from "../src/exporter-slides.mjs";
 import { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport } from "../src/ingest.mjs";
 import { extractThumbnailHook, generateImpulseThumbnails } from "../src/thumbnails.mjs";
 import {
   IMPULSE_VERSION,
+  resolveResumeManifestState,
+  canReuseCachedSceneQa,
   buildImpulseVideo,
   buildImpulseSeries,
   resolveFastSceneAgent,
@@ -3518,7 +3520,7 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
     const st = api.createStage(root, { fill: "#f5edd9", color: "#141413" });
     const rig = api.hero("demo_plate");
     st.svg.appendChild(rig.root);
-    return { update(S) { const vp = st.update(S.viewport); rig.fitToBox(20, 20, vp.w - 40, vp.h - 60); } };
+    return { update(S) { const vp = st.update(S.viewport); rig.fitToBox(20, 20, vp.w - 40, vp.h - 60); api.reveal(rig.root, S.beat(0)); } };
   }`;
   const sampleHero = `function hero_demo_plate(api, opts) {
     const p = (opts && opts.prefix) || "dp_";
@@ -3555,15 +3557,89 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
     1,
     "Closing-slide notes branch must appear exactly once (in updateNotesDrawer only)"
   );
+  // Slides bridge must read real playingTimeline/ccOn fields and call toggleCaptions(Boolean(on))
+  assert.ok(
+    slidesWithHeadTail.script.includes("playing: Boolean(st.playingTimeline)") &&
+      slidesWithHeadTail.script.includes("captions: Boolean(st.ccOn)") &&
+      slidesWithHeadTail.script.includes("toggleCaptions(Boolean(on))"),
+    "Slides Studio bridge must read st.playingTimeline/st.ccOn and toggle captions idempotently"
+  );
 
-  // 4. Live local Impulse Studio server: Loopback lock, CSRF/Host/Token guards, Range 206, Curation, Embed preservation, Validation, Hero edit & Export
+  // Audio mixer gain resolver parity for MP4/WebM exports (CLI + Studio)
+  const mutedMix = resolveVideoAudioMix(
+    { musicMode: "subtle", audioMix: { voiceMuted: true, voiceVolume: 0.7, bgmEnabled: true, bgmVolume: 0.4, sfxEnabled: false, sfxVolume: 0.5 } },
+    {}
+  );
+  assert.equal(mutedMix.voiceGain, 0);
+  assert.equal(mutedMix.bgmEnabled, true);
+  assert.equal(mutedMix.bgmGain, 0.4);
+  assert.equal(mutedMix.sfxEnabled, false);
+  assert.equal(mutedMix.sfxGain, 0);
+
+  // 4. Live local Impulse Studio server: Loopback lock, CSRF/Host/Token guards, Range 206, Curation, Stage Sync, Stale Export Guard & Export
   const studioDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-studio-unit-"));
   try {
     await fs.mkdir(path.join(studioDir, "stages", "03_heroes"), { recursive: true });
     await fs.mkdir(path.join(studioDir, "stages", "05_scenes"), { recursive: true });
     await fs.writeFile(path.join(studioDir, "narration.mp3"), Buffer.alloc(4096, 0x41));
+    await fs.writeFile(path.join(studioDir, "thumbnail_16x9.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
     const customEmbedPayload = { mountId: "imp", script: 'const DATA = {"audioSrc":"/api/files/file_custom_audio/content"};' };
     await fs.writeFile(path.join(studioDir, "pharos_embed.json"), JSON.stringify(customEmbedPayload, null, 2));
+    await fs.writeFile(
+      path.join(studioDir, "blueprint.json"),
+      JSON.stringify({
+        title: "Studio Unit Film",
+        vibe: "editorial",
+        chosenThemeId: "illustrated_field_manual",
+        endingArchetype: "bookend_mirror",
+        scenes: [{ id: "s1", shortLabel: "1 · Hook", layout: "editorial-poster", narration: "Hook line.", mustShowExact: ["1831"] }],
+      }, null, 2)
+    );
+    await fs.writeFile(
+      path.join(studioDir, "stages", "01_story.json"),
+      JSON.stringify({
+        pace: "short",
+        storyPlan: {
+          recommendedThemeId: "illustrated_field_manual",
+          endingArchetype: "bookend_mirror",
+          closingPayoff: "Initial payoff.",
+          scenes: [{ id: "s1", shortLabel: "1 · Hook", narration: "Hook line.", mustShowExact: ["1831"] }],
+        },
+      }, null, 2)
+    );
+    await fs.writeFile(
+      path.join(studioDir, "stages", "02_storyboard.json"),
+      JSON.stringify({
+        chosenThemeId: "illustrated_field_manual",
+        headerLock: "",
+        scenes: [{ id: "s1", shortLabel: "1 · Hook", layout: "editorial-poster", narration: "Hook line.", mustShowExact: ["1831"] }],
+      }, null, 2)
+    );
+    await fs.writeFile(
+      path.join(studioDir, "stages", "04_audio.json"),
+      JSON.stringify({
+        ttsProvider: "kokoro",
+        voice: "af_heart",
+        endingArchetype: "bookend_mirror",
+        scenesAudio: [{ sceneKey: "s1", durationSec: 8, beatStarts: [0.2, 3.0, 6.0] }],
+      }, null, 2)
+    );
+    await fs.writeFile(
+      path.join(studioDir, "stages", "workflow.json"),
+      JSON.stringify({
+        schemaVersion: "1.2",
+        id: "studio_unit",
+        title: "Studio Unit Film",
+        vibe: "editorial",
+        themeId: "illustrated_field_manual",
+        endingArchetype: "bookend_mirror",
+        verificationPassed: true,
+        durationSec: 8,
+        stages: {
+          scenes: [{ id: "s1", layout: "editorial-poster", fnName: "mount_st_s1", durationSec: 8, qaPassed: true }],
+        },
+      }, null, 2)
+    );
     await fs.writeFile(
       path.join(studioDir, "manifest.json"),
       JSON.stringify({
@@ -3702,7 +3778,14 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
       const slidesHtml = await (await fetch(`${studio.url}/preview/slides?viewport=tablet`)).text();
       assert.ok(slidesHtml.includes('data-imp-slides-head="chapter_index"') && slidesHtml.includes('data-imp-slides-tail="action_rule"'));
 
-      // Trigger real Slides export job and verify artifact download
+      // Verify CLI exportImpulseSlides resolves includeCover from manifest.headTail.slides when undefined
+      const cliSlidesOut = path.join(studioDir, "exports", "cli_slides.html");
+      const cliSlidesRes = await exportImpulseSlides({ buildDir: studioDir, outPath: cliSlidesOut });
+      assert.equal(cliSlidesRes.includeCover, true);
+      const cliSlidesHtml = await fs.readFile(cliSlidesOut, "utf8");
+      assert.ok(cliSlidesHtml.includes("data:image/jpeg;base64,"), "CLI exportImpulseSlides must include cover thumbnail when slides.includeCover is true");
+
+      // Trigger real Slides export job and verify artifact download + human displayName
       const expRes = await fetch(`${studio.url}/api/export`, {
         method: "POST",
         headers: authHeaders,
@@ -3717,9 +3800,278 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
         doneJob = jr.job;
       }
       assert.equal(doneJob.status, "done", `Slides export job failed: ${doneJob.error}`);
+      assert.equal(doneJob.result.displayName, "Browser Slides");
       const dlRes = await fetch(`${studio.url}${doneJob.result.url}`);
       assert.equal(dlRes.status, 200);
       assert.ok((await dlRes.text()).includes('data-imp-slides-head="chapter_index"'));
+
+      // Automated live Chrome UI regression test: failed multi-autosave MUST abort both triggerExport AND triggerResynthesize, and Retry recovers all failed saves
+      const chromeBin = detectChromeBinary();
+      if (chromeBin) {
+        const chromeDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "imp-studio-ui-test-"));
+        const chromeProc = spawn(chromeBin, [
+          "--headless=new", "--no-first-run", "--disable-gpu", "--remote-debugging-port=0",
+          `--user-data-dir=${chromeDataDir}`, ...getChromeSandboxArgs(), "about:blank",
+        ], { stdio: ["ignore", "pipe", "pipe"] });
+        let browserWs = null;
+        let pageWs = null;
+        try {
+          const wsUrl = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("Studio UI Chrome launch timeout")), 10000);
+            chromeProc.stderr.on("data", (d) => {
+              const m = String(d).match(/DevTools listening on (ws:\/\/[^\s]+)/);
+              if (m) { clearTimeout(timer); resolve(m[1]); }
+            });
+          });
+          let cdpSeq = 0;
+          const openCdp = async (url) => {
+            const ws = new WebSocket(url);
+            await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+            const pending = new Map();
+            ws.addEventListener("message", (ev) => {
+              const msg = JSON.parse(String(ev.data));
+              if (msg.id && pending.has(msg.id)) {
+                const { resolve, reject } = pending.get(msg.id);
+                pending.delete(msg.id);
+                if (msg.error) reject(new Error(msg.error.message));
+                else resolve(msg.result);
+              }
+            });
+            return {
+              ws,
+              send: (method, params = {}) => new Promise((resolve, reject) => {
+                const id = ++cdpSeq;
+                pending.set(id, { resolve, reject });
+                ws.send(JSON.stringify({ id, method, params }));
+              }),
+            };
+          };
+          const bCdp = await openCdp(wsUrl);
+          browserWs = bCdp.ws;
+          const { targetId } = await bCdp.send("Target.createTarget", { url: studio.url });
+          const targets = await (await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "/json/list"))).json();
+          const pTarget = targets.find((t) => t.id === targetId);
+          const pCdp = await openCdp(pTarget.webSocketDebuggerUrl);
+          pageWs = pCdp.ws;
+          await pCdp.send("Runtime.enable");
+          await new Promise((r) => setTimeout(r, 900));
+          const evalRes = await pCdp.send("Runtime.evaluate", {
+            awaitPromise: true,
+            returnByValue: true,
+            expression: `(async () => {
+              const origFetch = window.fetch.bind(window);
+              let failCurate = true;
+              let failScene = true;
+              let failBeats = false;
+              let exportCalls = 0;
+              let exportOkCalls = 0;
+              let resynthCalls = 0;
+              let beatSaveCalls = 0;
+              let codeApplyOk = false;
+              window.fetch = async (url, init) => {
+                const u = String(url);
+                const bodyTxt = typeof init?.body === "string" ? init.body : "";
+                if (failCurate && u.includes("/api/curate")) {
+                  return new Response(JSON.stringify({ ok: false, error: "Simulated curate failure" }), {
+                    status: 500, headers: { "Content-Type": "application/json" }
+                  });
+                }
+                if (u.includes("/api/scene/") && bodyTxt.includes("beatStarts")) {
+                  beatSaveCalls++;
+                  if (failBeats) {
+                    return new Response(JSON.stringify({ ok: false, error: "Simulated beat failure" }), {
+                      status: 500, headers: { "Content-Type": "application/json" }
+                    });
+                  }
+                } else if (failScene && u.includes("/api/scene/") && !bodyTxt.includes('"code"')) {
+                  return new Response(JSON.stringify({ ok: false, error: "Simulated scene failure" }), {
+                    status: 500, headers: { "Content-Type": "application/json" }
+                  });
+                }
+                if (u.includes("/api/export")) exportCalls++;
+                if (u.includes("/api/audio/resynthesize")) resynthCalls++;
+                const resp = await origFetch(url, init);
+                if (u.includes("/api/export") && resp.status === 202) exportOkCalls++;
+                if (u.includes("/api/scene/") && bodyTxt.includes('"code"') && resp.ok) codeApplyOk = true;
+                return resp;
+              };
+              // 1. Queue TWO failing autosaves (Look + Story shortLabel)
+              window.__impulseStudio.setStage("curate");
+              const sel = document.getElementById("selVibe");
+              sel.value = sel.value === "punchy" ? "editorial" : "punchy";
+              sel.dispatchEvent(new Event("change", { bubbles: true }));
+              window.__impulseStudio.setStage("story");
+              const inp = document.getElementById("inpSceneLabel");
+              inp.value = "1 · Edited Hook";
+              inp.dispatchEvent(new Event("input", { bubbles: true }));
+              // Trigger BOTH export and resynthesize before debounce finishes: both MUST abort!
+              await window.__impulseStudio.triggerExport("slides");
+              await window.__impulseStudio.triggerResynthesize({ ttsProvider: "kokoro", voice: "af_heart" });
+              const afterFail = {
+                exportCalls,
+                resynthCalls,
+                saveState: window.__impulseStudio.getState().saveState,
+                hasCurateDraft: Boolean(window.__impulseStudio.getDrafts().curate),
+                sceneDraftCount: window.__impulseStudio.getDrafts().scenes.length,
+              };
+              // 2. While Look + Story are still failed, apply valid Scene Code -> saveState MUST STAY "error" (never masked as "Saved"!)
+              window.__impulseStudio.setStage("code");
+              document.getElementById("btnApplyCode").click();
+              await new Promise((r) => setTimeout(r, 250));
+              const afterCodeWhileFailed = {
+                codeApplyOk,
+                saveState: window.__impulseStudio.getState().saveState,
+                saveLabel: document.getElementById("saveStatusText")?.textContent || "",
+              };
+              // 3. Also fail a beat-pin drag on the timeline -> Retry must recover ALL THREE (curate, scene, beat)!
+              failBeats = true;
+              const pin = document.querySelector(".beat-pin");
+              if (!pin) throw new Error("Missing .beat-pin on timeline");
+              const r = pin.getBoundingClientRect();
+              pin.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.left + 2, clientY: r.top + 2, pointerId: 1 }));
+              pin.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: r.left + 24, clientY: r.top + 2, pointerId: 1 }));
+              pin.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: r.left + 24, clientY: r.top + 2, pointerId: 1 }));
+              await new Promise((r2) => setTimeout(r2, 200));
+              const beatCallsBeforeRetry = beatSaveCalls;
+              // 4. Restore saves, click Retry (#saveStatus) once -> must recover Look + Story + Beat drag!
+              failCurate = false;
+              failScene = false;
+              failBeats = false;
+              document.getElementById("saveStatus").click();
+              for (let w = 0; w < 30; w++) {
+                await new Promise((r) => setTimeout(r, 100));
+                if (window.__impulseStudio.getState().saveState === "saved") break;
+              }
+              await window.__impulseStudio.triggerExport("slides");
+              const afterRecover = {
+                exportCalls,
+                exportOkCalls,
+                resynthCalls,
+                beatRetried: beatSaveCalls > beatCallsBeforeRetry,
+                saveState: window.__impulseStudio.getState().saveState,
+                hasCurateDraft: Boolean(window.__impulseStudio.getDrafts().curate),
+                sceneDraftCount: window.__impulseStudio.getDrafts().scenes.length,
+              };
+              return { afterFail, afterCodeWhileFailed, afterRecover };
+            })()`,
+          });
+          assert.ok(!evalRes.exceptionDetails, `Chrome probe JS exception: ${JSON.stringify(evalRes.exceptionDetails)}`);
+          const probe = evalRes.result.value;
+          assert.equal(probe.afterFail.exportCalls, 0, "Failed autosave must abort triggerExport (0 /api/export calls)");
+          assert.equal(probe.afterFail.resynthCalls, 0, "Failed autosave must abort triggerResynthesize (0 /api/audio/resynthesize calls)");
+          assert.equal(probe.afterFail.saveState, "error", "Failed autosave must set saveState=error");
+          assert.equal(probe.afterFail.hasCurateDraft, true, "Failed curate draft must stay preserved");
+          assert.equal(probe.afterFail.sceneDraftCount, 1, "Failed scene draft must stay preserved");
+          assert.equal(probe.afterCodeWhileFailed.codeApplyOk, true, "Scene-code apply fixture must genuinely succeed with HTTP 200");
+          assert.equal(probe.afterCodeWhileFailed.saveState, "error", "Successful scene-code apply must NOT mask an outstanding failed autosave");
+          assert.equal(probe.afterRecover.beatRetried, true, "Failed beat-pin drag must register a retry runner and recover on Retry");
+          assert.equal(probe.afterRecover.saveState, "saved", "Retry must recover all failed saves");
+          assert.equal(probe.afterRecover.hasCurateDraft, false, "Retry must flush curate draft");
+          assert.equal(probe.afterRecover.sceneDraftCount, 0, "Retry must flush scene draft");
+          assert.equal(probe.afterRecover.exportCalls, 1, "Export must fire once failed saves are recovered");
+          assert.equal(probe.afterRecover.exportOkCalls, 1, "Export after Retry must succeed with HTTP 202");
+        } finally {
+          try { pageWs?.close(); } catch {}
+          try { browserWs?.close(); } catch {}
+          chromeProc.kill("SIGKILL");
+          await fs.rm(chromeDataDir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+
+      // Stage blueprint sync + stale scene/audio guard regression test!
+      const sceneEditRes = await fetch(`${studio.url}/api/scene/s1`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          shortLabel: "1 · Updated Hook",
+          layout: "hero-chart",
+          narration: "Updated spoken narration line.",
+          mustShowExact: ["1831", "Prussian Blue"],
+          beatStarts: [0.3, 3.5, 6.2],
+        }),
+      });
+      const sceneEditJson = await sceneEditRes.json();
+      assert.equal(sceneEditJson.ok, true);
+      assert.equal(sceneEditJson.project.audioOutOfDate, true);
+      assert.deepEqual(sceneEditJson.project.scenesStale, ["s1"]);
+
+      const [cacheAfter, bpAfter, storyAfter, sbAfter, audAfter, wfAfter] = await Promise.all([
+        fs.readFile(path.join(studioDir, "scenes.cache.json"), "utf8").then(JSON.parse),
+        fs.readFile(path.join(studioDir, "blueprint.json"), "utf8").then(JSON.parse),
+        fs.readFile(path.join(studioDir, "stages", "01_story.json"), "utf8").then(JSON.parse),
+        fs.readFile(path.join(studioDir, "stages", "02_storyboard.json"), "utf8").then(JSON.parse),
+        fs.readFile(path.join(studioDir, "stages", "04_audio.json"), "utf8").then(JSON.parse),
+        fs.readFile(path.join(studioDir, "stages", "workflow.json"), "utf8").then(JSON.parse),
+      ]);
+      assert.equal(cacheAfter.finalScenes[0].qa, null, "QA invalidation must clear cached scene qa payload");
+      assert.equal(cacheAfter.finalScenes[0].qaInvalidated, true, "QA invalidation must mark cached scene qaInvalidated=true");
+      assert.equal(canReuseCachedSceneQa(cacheAfter.finalScenes[0], () => true), false, "Engine must refuse to reuse Studio-invalidated scene QA");
+      assert.equal(canReuseCachedSceneQa({ qa: { heroImg: "ok.jpg" }, qaInvalidated: true }, () => true), false, "Engine must refuse scene with qaInvalidated=true even if qa object exists");
+      assert.equal(canReuseCachedSceneQa({ qa: { heroImg: "ok.jpg" } }, () => true), true, "Engine must allow valid non-invalidated cached scene QA");
+      assert.equal(bpAfter.scenes[0].layout, "hero-chart");
+      assert.equal(storyAfter.storyPlan.scenes[0].narration, "Updated spoken narration line.");
+      assert.equal(sbAfter.scenes[0].layout, "hero-chart");
+      assert.deepEqual(audAfter.scenesAudio[0].beatStarts, [0.3, 3.5, 6.2]);
+      assert.equal(wfAfter.stages.scenes[0].layout, "hero-chart");
+      assert.equal(wfAfter.stages.scenes[0].qaPassed, false, "Layout change must invalidate scene qaPassed");
+      assert.equal(wfAfter.verificationPassed, false, "Invalidated scene QA must mark workflow verificationPassed=false");
+      assert.equal(wfAfter.musicMode, "off");
+      assert.equal(wfAfter.audioMix.voice, "bm_george");
+
+      // Resume / incremental rebuild state preservation (curated title, audioMix, audioOutOfDate, scenesStale)
+      const prevMan = {
+        title: "Curated Studio Title",
+        audioMix: { voiceVolume: 0.85, bgmEnabled: false, ttsProvider: "openai", voice: "old_voice", voiceStyle: "documentary" },
+        audioOutOfDate: true,
+        scenesStale: ["s1", "s2"],
+        revision: 7,
+      };
+      const partialRes = resolveResumeManifestState({
+        prevManifest: prevMan,
+        topicTitle: "Original Topic Title",
+        reusedCachedAudio: true,
+        rebuiltSceneIds: ["s1"],
+      });
+      assert.equal(partialRes.title, "Curated Studio Title", "Resume must preserve curated title");
+      assert.deepEqual(partialRes.audioMix, prevMan.audioMix, "Resume reusing cached audio must preserve full audioMix");
+      assert.equal(partialRes.audioOutOfDate, true, "Resume reusing cached narration must preserve audioOutOfDate=true");
+      assert.deepEqual(partialRes.scenesStale, ["s2"], "Partial --scene rebuild must only clear rebuilt scene from scenesStale");
+      assert.equal(partialRes.revision, 8, "Resume must increment revision cleanly");
+
+      const freshAudioRes = resolveResumeManifestState({
+        prevManifest: prevMan,
+        topicTitle: "Original Topic Title",
+        reusedCachedAudio: false,
+        rebuiltSceneIds: ["s1", "s2"],
+        freshTtsProvider: "kokoro",
+        freshVoice: "af_heart",
+      });
+      assert.equal(freshAudioRes.audioOutOfDate, false, "Fresh audio synthesis must clear audioOutOfDate");
+      assert.deepEqual(freshAudioRes.scenesStale, [], "Full rebuild must clear all scenesStale");
+      assert.deepEqual(
+        freshAudioRes.audioMix,
+        { voiceVolume: 0.85, bgmEnabled: false, ttsProvider: "kokoro", voice: "af_heart" },
+        "Fresh audio synthesis must preserve mixer faders while replacing stale TTS voice/provider"
+      );
+
+      const freshOnlyStaleVoiceRes = resolveResumeManifestState({
+        prevManifest: { audioMix: { voice: "old" }, audioOutOfDate: true },
+        reusedCachedAudio: false,
+      });
+      assert.equal(freshOnlyStaleVoiceRes.audioMix, null, "Fresh audio synthesis must clear audioMix when only stale TTS keys existed");
+      assert.equal(freshOnlyStaleVoiceRes.audioOutOfDate, false);
+
+      // Guard against undeclared targetScenes regression in src/engine.mjs
+      const engineSrc = await fs.readFile(new URL("../src/engine.mjs", import.meta.url), "utf8");
+      assert.ok(!/\btargetScenes\b/.test(engineSrc), "src/engine.mjs must not reference undeclared targetScenes");
+
+      // Export must reject stale narration/scenes with HTTP 409!
+      const staleExpRes = await fetch(`${studio.url}/api/export`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ format: "slides", viewport: "desktop" }),
+      });
+      assert.equal(staleExpRes.status, 409, "Export must reject stale narration/scenes with 409 Conflict");
     } finally {
       await studio.close();
     }

@@ -2840,12 +2840,11 @@ html.dark .${mid}-deck {
     prev() { prev(); },
     togglePlay() { if (st.playingTimeline) pause(); else play(); },
     setCaptions(on) {
-      const want = Boolean(on);
-      if (st.captions !== want) toggleCaptions();
+      toggleCaptions(Boolean(on));
     },
     setVoiceMuted(muted) {
       const wantVoiceOn = !muted;
-      if (st.voiceOn !== wantVoiceOn) toggleVoice();
+      if (st.voiceOn !== wantVoiceOn) toggleVoice(wantVoiceOn);
     },
     seek(tSec) {
       const target = Math.max(0, Number(tSec) || 0);
@@ -2868,8 +2867,8 @@ html.dark .${mid}-deck {
         })),
         sceneIdx: s.sceneIdx,
         viewport: s.viewport,
-        playing: Boolean(s.playing),
-        captions: Boolean(st.captions),
+        playing: Boolean(st.playingTimeline),
+        captions: Boolean(st.ccOn),
         voiceMuted: !st.voiceOn,
         slidesHead: DATA.slidesHead,
         slidesTail: DATA.slidesTail,
@@ -3098,7 +3097,17 @@ export async function exportImpulseSlides({
     if (!finalAssets[k]) finalAssets[k] = cleanVal;
   }
 
-  // Resolve cover thumbnail (`thumbnail_16x9.jpg`)
+  // Resolve cover thumbnail (`thumbnail_16x9.jpg`) using resolved Head/Tail contract so CLI & Studio match
+  const resolvedSlidesHT = resolveHeadTailConfig({
+    slidesHead: slidesHead || manifest?.headTail?.slides?.head || blueprint?.headTail?.slides?.head || "auto",
+    slidesTail: slidesTail || manifest?.headTail?.slides?.tail || blueprint?.headTail?.slides?.tail || "auto",
+    vibe,
+    title: manifest?.title || blueprint?.title || "",
+    domain: manifest?.thumbnailHook?.kicker || "",
+    includeCover,
+  });
+  const effectiveIncludeCover = resolvedSlidesHT.slides.includeCover;
+
   let coverDataUri = "";
   const coverOverride =
     overrideByKey.get("cover") ||
@@ -3109,7 +3118,7 @@ export async function exportImpulseSlides({
 
   if (coverOverride) {
     coverDataUri = coverOverride;
-  } else if (includeCover && fsSync.existsSync(thumbPath) && fsSync.statSync(thumbPath).isFile()) {
+  } else if (effectiveIncludeCover && fsSync.existsSync(thumbPath) && fsSync.statSync(thumbPath).isFile()) {
     if (embedAssets) {
       coverDataUri = await fileToDataUri(thumbPath, "image/jpeg");
     } else {
@@ -3261,6 +3270,7 @@ export async function exportImpulseSlides({
     format: "slides",
     outPath: absOutPath,
     slideCount,
+    includeCover: bundle.includeCover,
     slidesHead: bundle.slidesHead,
     slidesTail: bundle.slidesTail,
     bytes,

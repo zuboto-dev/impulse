@@ -27,6 +27,7 @@ import { deflateRawSync } from "node:zlib";
 import { MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
 import { getThemeSpec, normalizeThemeId } from "./themes.mjs";
+import { resolveHeadTailConfig } from "./story-craft.mjs";
 
 const DECK_IMPULSE_VERSION = (() => {
   try {
@@ -483,6 +484,14 @@ async function loadBuildContext(buildDir) {
     accentPrimary: toneLock?.accentPrimary || visualIdentity?.accentSecondary || "#0f766e",
     accentSecondary: toneLock?.accentSecondary || visualIdentity?.accentPrimary || "#d97706",
     dark: Boolean(toneLock?.dark),
+    slidesIncludeCover: resolveHeadTailConfig({
+      slidesHead: manifest?.headTail?.slides?.head || blueprint?.headTail?.slides?.head || "auto",
+      slidesTail: manifest?.headTail?.slides?.tail || blueprint?.headTail?.slides?.tail || "auto",
+      vibe: manifest?.vibe || blueprint?.vibe || topicSpecFile?.vibe || "editorial",
+      title: manifest?.title || blueprint?.title || "",
+      domain: topicSpecFile?.domain || manifest?.thumbnailHook?.kicker || "",
+      includeCover: manifest?.headTail?.slides?.includeCover,
+    }).slides.includeCover,
   };
 
   const heroAssets = Array.isArray(scenesCache?.heroAssets) ? scenesCache.heroAssets : [];
@@ -1130,7 +1139,7 @@ export async function captureDeckSlides({
   width = 1920,
   height = 1080,
   imageFormat = "png",
-  includeCover = true,
+  includeCover = undefined,
   chromeBinary,
   _session = null,
 } = {}) {
@@ -1157,13 +1166,14 @@ export async function captureDeckSlides({
         };
 
   const { meta, scenes, assets, heroAssets } = await loadBuildContext(buildDir);
+  const effectiveIncludeCover = typeof includeCover === "boolean" ? includeCover : Boolean(meta.slidesIncludeCover ?? true);
 
   const runCapture = async (session) => {
     const { sendTab, navigateAndWait, waitForImagesAndPaint, tmpDir } = session;
     const slides = [];
 
     // 1. Slide 0: Cover slide (uses existing thumbnail_16x9.png/.jpg when present; else renders clean Retina fallback cover)
-    if (includeCover) {
+    if (effectiveIncludeCover) {
       let coverBuf = null;
       let coverImgMeta = null;
       if (meta.thumbnail16x9Path) {
@@ -1995,7 +2005,7 @@ export async function exportImpulsePptx({
   outPath,
   mode = "scenes",
   includeNotes = true,
-  includeCover = true,
+  includeCover = undefined,
   width = 1920,
   height = 1080,
   imageFormat = "png",
@@ -2362,7 +2372,7 @@ export async function exportImpulsePdf({
   outPath,
   mode = "scenes",
   includeNotes = true,
-  includeCover = true,
+  includeCover = undefined,
   layout = "deck",
   width = 1920,
   height = 1080,

@@ -287,15 +287,29 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: { temperature: 0.25 },
     };
-    const res = await fetch(`${base}/models/${encodeURIComponent(modelId)}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const j = await res.json();
+    let res;
+    try {
+      res = await fetch(`${base}/models/${encodeURIComponent(modelId)}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      const e = new Error(`Gemini [${spec}:${label}] network error: ${err?.message || err}`, { cause: err });
+      e.isProviderTransportError = true;
+      throw e;
+    }
+    const rawBody = await res.text();
+    let j = {};
+    try { j = rawBody ? JSON.parse(rawBody) : {}; } catch {}
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
-    if (!res.ok) throw new Error(`Gemini [${spec}:${label}] HTTP ${res.status}: ${j.error?.message || ""}`);
+    if (!res.ok) {
+      const e = new Error(`Gemini [${spec}:${label}] HTTP ${res.status}: ${j.error?.message || rawBody.slice(0, 220)}`);
+      e.isProviderTransportError = true;
+      e.httpStatus = res.status;
+      throw e;
+    }
     const parts = j.candidates?.[0]?.content?.parts || [];
     const text = parts.map((p) => p.text || "").join("").trim();
     if (!text) throw new Error(`Gemini [${spec}:${label}] empty response`);
@@ -312,19 +326,33 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
       temperature: 0.2,
       messages: [{ role: "user", content: prompt }],
     };
-    const res = await fetch(`${base}/v1/messages`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const j = await res.json();
+    let res;
+    try {
+      res = await fetch(`${base}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      const e = new Error(`Anthropic [${spec}:${label}] network error: ${err?.message || err}`, { cause: err });
+      e.isProviderTransportError = true;
+      throw e;
+    }
+    const rawBody = await res.text();
+    let j = {};
+    try { j = rawBody ? JSON.parse(rawBody) : {}; } catch {}
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
-    if (!res.ok) throw new Error(`Anthropic [${spec}:${label}] HTTP ${res.status}: ${j.error?.message || ""}`);
+    if (!res.ok) {
+      const e = new Error(`Anthropic [${spec}:${label}] HTTP ${res.status}: ${j.error?.message || rawBody.slice(0, 220)}`);
+      e.isProviderTransportError = true;
+      e.httpStatus = res.status;
+      throw e;
+    }
     const text = (j.content || [])
       .filter((b) => b.type === "text")
       .map((b) => b.text)
@@ -363,15 +391,29 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
     const headers = { "Content-Type": "application/json" };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-    const res = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const j = await res.json();
+    let res;
+    try {
+      res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      const e = new Error(`${provider} [${spec}:${label}] network error: ${err?.message || err}`, { cause: err });
+      e.isProviderTransportError = true;
+      throw e;
+    }
+    const rawBody = await res.text();
+    let j = {};
+    try { j = rawBody ? JSON.parse(rawBody) : {}; } catch {}
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
-    if (!res.ok) throw new Error(`${provider} [${spec}:${label}] HTTP ${res.status}: ${j.error?.message || ""}`);
+    if (!res.ok) {
+      const e = new Error(`${provider} [${spec}:${label}] HTTP ${res.status}: ${j.error?.message || rawBody.slice(0, 220)}`);
+      e.isProviderTransportError = true;
+      e.httpStatus = res.status;
+      throw e;
+    }
     const text = (j.choices?.[0]?.message?.content || "").trim();
     if (!text) throw new Error(`${provider} [${spec}:${label}] empty response`);
     return { text, sec, spec };

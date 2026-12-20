@@ -18,6 +18,19 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+export class CriticTransportError extends Error {
+  constructor(message, opts = {}) {
+    super(message, opts?.cause ? { cause: opts.cause } : undefined);
+    this.name = "CriticTransportError";
+    this.isProviderTransportError = true;
+    this.httpStatus = opts?.status ?? null;
+  }
+}
+
+export function isProviderTransportError(err) {
+  return Boolean(err && err.isProviderTransportError === true);
+}
+
 function stripFences(raw) {
   const s = String(raw || "").trim();
   const m = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -155,17 +168,17 @@ async function callCodexCliVisionCritic(prompt, imgPaths) {
       let stderr = "";
       const timer = setTimeout(() => {
         child.kill("SIGTERM");
-        reject(new Error("Codex CLI Vision Critic timeout 120s"));
+        reject(new CriticTransportError("Codex CLI Vision Critic timeout 120s"));
       }, 120000);
       child.stderr.on("data", (d) => (stderr += d.toString()));
-      child.on("error", (err) => { clearTimeout(timer); reject(err); });
+      child.on("error", (err) => { clearTimeout(timer); reject(new CriticTransportError(err.message || String(err), { cause: err })); });
       child.on("close", (code) => { clearTimeout(timer); resolve({ code, stderr }); });
       child.stdin.write(prompt);
       child.stdin.end();
     });
     const text = (await fs.readFile(outFile, "utf8").catch(() => "")).trim();
     if (res.code !== 0 || !text) {
-      throw new Error(`Codex CLI Vision exit=${res.code}: ${res.stderr.slice(-220)}`);
+      throw new CriticTransportError(`Codex CLI Vision exit=${res.code}: ${res.stderr.slice(-220)}`);
     }
     return { provider: explicitModel ? `codex-cli:${explicitModel}` : "codex-cli:default", text };
   } finally {
@@ -184,15 +197,15 @@ async function callClaudeCliVisionCritic(prompt, imgPaths) {
     let stderr = "";
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
-      reject(new Error("Claude CLI Vision Critic timeout 120s"));
+      reject(new CriticTransportError("Claude CLI Vision Critic timeout 120s"));
     }, 120000);
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
-    child.on("error", (err) => { clearTimeout(timer); reject(err); });
+    child.on("error", (err) => { clearTimeout(timer); reject(new CriticTransportError(err.message || String(err), { cause: err })); });
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code !== 0 || !stdout.trim()) {
-        return reject(new Error(`Claude CLI Vision exit=${code}: ${stderr.slice(-220)}`));
+        return reject(new CriticTransportError(`Claude CLI Vision exit=${code}: ${stderr.slice(-220)}`));
       }
       resolve({ provider: `claude-cli:${model}`, text: stdout.trim() });
     });
@@ -203,7 +216,7 @@ async function callClaudeCliVisionCritic(prompt, imgPaths) {
 
 async function callGeminiApiVisionCritic(prompt, imgPaths) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) throw new Error("GEMINI_API_KEY missing");
+  if (!apiKey) throw new CriticTransportError("GEMINI_API_KEY missing");
   const model = process.env.IMPULSE_CRITIC_GEMINI_MODEL || "gemini-2.5-flash";
   const base = (process.env.IMPULSE_GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
@@ -211,41 +224,67 @@ async function callGeminiApiVisionCritic(prompt, imgPaths) {
   for (const p of imgPaths) {
     parts.push({ inline_data: { mime_type: "image/jpeg", data: (await fs.readFile(p)).toString("base64") } });
   }
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts }],
-      generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
-    }),
-  });
-  if (!res.ok) throw new Error(`Gemini API Vision HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch (err) {
+    throw new CriticTransportError(`Gemini API Vision network error: ${err?.message || err}`, { cause: err });
+  }
+  if (!res.ok) {
+    throw new CriticTransportError(`Gemini API Vision HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 220)}`, { status: res.status });
+  }
+  let data;
+  try {
+    data = await res.json();
+  } catch (err) {
+    throw new CriticTransportError(`Gemini API Vision invalid HTTP JSON envelope: ${err?.message || err}`, { cause: err });
+  }
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
   return { provider: `gemini-api:${model}`, text };
 }
 
 async function callOpenAiApiVisionCritic(prompt, imgPaths) {
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("OPENAI_API_KEY missing");
+  if (!apiKey) throw new CriticTransportError("OPENAI_API_KEY missing");
   const model = process.env.IMPULSE_CRITIC_OPENAI_MODEL || "gpt-4o-mini";
   const base = (process.env.IMPULSE_OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
   const content = [{ type: "text", text: prompt }];
   for (const p of imgPaths) {
     content.push({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${(await fs.readFile(p)).toString("base64")}`, detail: "high" } });
   }
-  const res = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      response_format: { type: "json_object" },
-      messages: [{ role: "user", content }],
-    }),
-  });
-  if (!res.ok) throw new Error(`OpenAI API Vision HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content }],
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch (err) {
+    throw new CriticTransportError(`OpenAI API Vision network error: ${err?.message || err}`, { cause: err });
+  }
+  if (!res.ok) {
+    throw new CriticTransportError(`OpenAI API Vision HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 220)}`, { status: res.status });
+  }
+  let data;
+  try {
+    data = await res.json();
+  } catch (err) {
+    throw new CriticTransportError(`OpenAI API Vision invalid HTTP JSON envelope: ${err?.message || err}`, { cause: err });
+  }
   return { provider: `openai-api:${model}`, text: String(data.choices?.[0]?.message?.content || "").trim() };
 }
 
@@ -285,7 +324,7 @@ export async function critiqueSceneFrames({ scene, layoutId, visualIdentity, mid
     if (["off", "none", "false", "self", "agy", "auto"].includes(mode)) {
       return { skipped: true, pass: true, reason: "critic handled by host agent or disabled" };
     }
-    throw new Error(`Requested Vision Film Critic "${criticMode}" is unavailable (CLI not installed or required API key unset). Use --critic self or --critic off to skip.`);
+    throw new CriticTransportError(`Requested Vision Film Critic "${criticMode}" is unavailable (CLI not installed or required API key unset). Use --critic self or --critic off to skip.`);
   }
 
   const t0 = performance.now();

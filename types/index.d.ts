@@ -674,6 +674,25 @@ export function ingestReportToTopicSpec(
 export function parseMarkdownReport(mdText: string, baseDir?: string): ParsedReportDocument;
 export function parseHtmlReport(htmlText: string, baseDir?: string): ParsedReportDocument;
 export function decodeHtmlEntities(input: string): string;
+export function resolveResumeManifestState(opts?: {
+  prevManifest?: Record<string, unknown> | null;
+  topicTitle?: string;
+  reusedCachedAudio?: boolean;
+  rebuiltSceneIds?: string[];
+  freshTtsProvider?: string;
+  freshVoice?: string;
+  freshVoiceStyle?: string;
+}): {
+  title: string;
+  audioMix: Record<string, unknown> | null;
+  audioOutOfDate: boolean;
+  scenesStale: string[];
+  revision?: number;
+};
+export function canReuseCachedSceneQa(
+  prevScene: Record<string, unknown> | null | undefined,
+  fileExists?: (p: string) => boolean
+): boolean;
 export {
   OPENING_HOOK_PRESETS,
   OPENING_HOOK_PRESET_IDS,

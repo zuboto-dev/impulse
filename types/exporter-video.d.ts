@@ -14,6 +14,28 @@ export function resolveBuildAssets(
   opts?: { manifest?: ImpulseManifest | Record<string, unknown> | null; cache?: Record<string, unknown> | null }
 ): Promise<Record<string, string>>;
 export function buildVideoExportHarnessHtml(opts: Record<string, unknown>): string;
+export function resolveVideoAudioMix(
+  manifest: ImpulseManifest | Record<string, unknown> | null | undefined,
+  opts?: {
+    includeSfx?: boolean;
+    includeMusic?: boolean;
+    musicMode?: "subtle" | "off";
+    audioMix?: Record<string, unknown> | null;
+    timelineMusicMode?: string;
+  }
+): {
+  voiceMuted: boolean;
+  voiceGain: number;
+  sfxEnabled: boolean;
+  sfxGain: number;
+  bgmEnabled: boolean;
+  bgmGain: number;
+};
 export function exportImpulseVideo(
-  opts: ExportVideoOptions & { includeSfx?: boolean; includeMusic?: boolean; musicMode?: "subtle" | "off" }
+  opts: ExportVideoOptions & {
+    includeSfx?: boolean;
+    includeMusic?: boolean;
+    musicMode?: "subtle" | "off";
+    audioMix?: Record<string, unknown> | null;
+  }
 ): Promise<Record<string, unknown>>;

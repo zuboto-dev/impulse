@@ -1261,6 +1261,62 @@ function isQaClean(qa, intakeBudget = "balanced") {
   };
 }
 
+/**
+ * Preserves Studio-curated metadata and stale flags across `--resume` / `--scene` builds.
+ * - Preserves curated `title` from `prevManifest`.
+ * - Preserves full `audioMix` and `audioOutOfDate` when cached narration was reused (`reusedCachedAudio === true`).
+ * - When fresh narration was synthesized (`reusedCachedAudio === false`), clears `audioOutOfDate`,
+ *   strips stale TTS voice/provider/style keys from `audioMix` (preserving user mixer faders and
+ *   applying fresh synthesis metadata when provided, or returning `null` if nothing remains).
+ * - Clears only the scene IDs actually rebuilt in this run from `scenesStale`.
+ */
+export function resolveResumeManifestState({
+  prevManifest = null,
+  topicTitle = "",
+  reusedCachedAudio = false,
+  rebuiltSceneIds = [],
+  freshTtsProvider = "",
+  freshVoice = "",
+  freshVoiceStyle = "",
+} = {}) {
+  const rebuiltSet = new Set(Array.isArray(rebuiltSceneIds) ? rebuiltSceneIds : []);
+  const prevTitle = prevManifest?.title && String(prevManifest.title).trim();
+  const title = prevTitle || topicTitle;
+  let audioMix = null;
+  if (prevManifest?.audioMix && typeof prevManifest.audioMix === "object") {
+    if (reusedCachedAudio) {
+      audioMix = { ...prevManifest.audioMix };
+    } else {
+      const { ttsProvider: _tp, voice: _v, voiceStyle: _vs, ...faders } = prevManifest.audioMix;
+      const nextMix = { ...faders };
+      if (freshTtsProvider) nextMix.ttsProvider = freshTtsProvider;
+      if (freshVoice) nextMix.voice = freshVoice;
+      if (freshVoiceStyle) nextMix.voiceStyle = freshVoiceStyle;
+      audioMix = Object.keys(nextMix).length > 0 ? nextMix : null;
+    }
+  }
+  const audioOutOfDate = Boolean(reusedCachedAudio && prevManifest?.audioOutOfDate);
+  const scenesStale = Array.isArray(prevManifest?.scenesStale)
+    ? prevManifest.scenesStale.filter((id) => !rebuiltSet.has(id))
+    : [];
+  const prevRevision = Number(prevManifest?.revision);
+  const revision = Number.isFinite(prevRevision) && prevRevision > 0 ? prevRevision + 1 : undefined;
+  return { title, audioMix, audioOutOfDate, scenesStale, revision };
+}
+
+/**
+ * Returns true only when a cached scene has a non-invalidated QA record whose proof image still exists on disk.
+ */
+export function canReuseCachedSceneQa(prevScene, fileExists = fsSync.existsSync) {
+  return Boolean(
+    prevScene &&
+    prevScene.qa &&
+    !prevScene.qaInvalidated &&
+    typeof prevScene.qa.heroImg === "string" &&
+    fileExists(prevScene.qa.heroImg)
+  );
+}
+
 export async function buildImpulseVideo(topicSpec, opts = {}) {
   const outDir = path.resolve(opts.outDir || "./impulse_out");
   const {
@@ -1359,19 +1415,27 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const cacheStatePath = path.join(outDir, "scenes.cache.json");
   const blueprintPath = path.join(outDir, "blueprint.json");
   let prevState = null;
+  let prevManifestForPreserve = null;
   if ((onlyScene || resume) && fsSync.existsSync(cacheStatePath)) {
     prevState = JSON.parse(await fs.readFile(cacheStatePath, "utf8"));
+  }
+  if (onlyScene || resume) {
+    try {
+      prevManifestForPreserve = JSON.parse(await fs.readFile(path.join(outDir, "manifest.json"), "utf8"));
+    } catch {}
   }
 
   let blueprint;
   let chosenTheme;
   let scenesAudio;
   let authoredHeroes = Array.isArray(prevState?.heroAssets) ? prevState.heroAssets : [];
+  let reusedCachedAudio = false;
 
   if ((onlyScene || resume) && prevState?.blueprint && prevState?.scenesAudio) {
     blueprint = prevState.blueprint;
     chosenTheme = IMPULSE_THEMES[blueprint.chosenTheme?.id] || IMPULSE_THEMES.architectural_cutaway;
     scenesAudio = prevState.scenesAudio;
+    reusedCachedAudio = true;
     console.log(`[Impulse:${slug}] ${onlyScene ? `Incremental rebuild (--scene ${onlyScene})` : "Resuming build (--resume)"}: reusing blueprint & cached narration...`);
   } else {
     let rawAudioList = null;
@@ -1659,7 +1723,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
     const aud = scenesAudio[i];
     const { fnName, prefix, layoutId, reused } = authored[i];
 
-    if (reused && prevState?.finalScenes?.[i]?.qa && fsSync.existsSync(prevState.finalScenes[i].qa.heroImg)) {
+    if (reused && canReuseCachedSceneQa(prevState?.finalScenes?.[i])) {
       console.log(`  [${sc.id} ${layoutId}] reused verified scene`);
       return prevState.finalScenes[i];
     }
@@ -1839,6 +1903,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
 
     // Stage 4B: Multimodal Vision Film Critic (Dailies Anti-Slop & Detail Polish with Zero-Regression Latch)
     let critic = { skipped: true, pass: true };
+    let criticPass1TransportError = false;
+    let criticPass2TransportError = false;
+    let polishTransportError = false;
     const preCriticState = isQaClean(qa, intakeBudget);
     if (!preCriticState.failing && criticMode !== "off") {
       try {
@@ -1879,7 +1946,16 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
 
           try {
             const polAgent = isDecl ? sceneAgentSpec : agentSpec;
-            const pol = await callImpulseModel(polishPrompt, polAgent, `critic_polish_${slug}_${sc.id}`);
+            let pol;
+            try {
+              pol = await callImpulseModel(polishPrompt, polAgent, `critic_polish_${slug}_${sc.id}`);
+            } catch (polCallErr) {
+              if (polCallErr?.isProviderTransportError === true) {
+                polishTransportError = true;
+                critic = { ...critic, polishTransportError: true };
+              }
+              throw polCallErr;
+            }
             perf.recordLlmCall({ stage: "stage4b_critic_polish", agentSpec: polAgent, promptChars: polishPrompt.length, responseChars: (pol.text || "").length, sec: pol.sec });
             let candidate;
             let candidateSpec = sceneSpec;
@@ -1934,19 +2010,40 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
               code = candidate;
               sceneSpec = candidateSpec;
               qa = polQa;
-              const postCritic = await critiqueSceneFrames({
-                scene: sc,
-                layoutId,
-                visualIdentity: blueprint.visualIdentity,
-                midImg: qa.deskImgs?.[2],
-                heroImg: qa.heroImg,
-                mobileHeroImg: qa.mobileHeroImg,
-                criticMode,
-              }).catch(() => critic);
+              let postCritic;
+              try {
+                postCritic = await critiqueSceneFrames({
+                  scene: sc,
+                  layoutId,
+                  visualIdentity: blueprint.visualIdentity,
+                  midImg: qa.deskImgs?.[2],
+                  heroImg: qa.heroImg,
+                  mobileHeroImg: qa.mobileHeroImg,
+                  criticMode,
+                });
+              } catch (c2Err) {
+                if (c2Err?.isProviderTransportError === true) {
+                  criticPass2TransportError = true;
+                }
+                console.warn(`  [${sc.id} ${layoutId} post-critic] failed (${c2Err?.message || c2Err})`);
+                postCritic = {
+                  ...critic,
+                  pass: false,
+                  error: c2Err?.message || String(c2Err),
+                  criticPass2TransportError,
+                };
+              }
               console.log(
                 `  [${sc.id} ${layoutId} polished] ACCEPTED (0/0/0 Chrome preserved) | critic avg ${critic.avgScore} -> ${postCritic.avgScore}/10`
               );
-              critic = { ...postCritic, polished: true, initialAvgScore: critic.avgScore };
+              critic = {
+                ...postCritic,
+                polished: true,
+                initialAvgScore: critic.avgScore,
+                criticPass1TransportError,
+                criticPass2TransportError,
+                polishTransportError,
+              };
               repairLog.push({ round: "critic", kind: "vision-polish", accepted: true, notes: artNotes, sec: pol.sec });
             } else {
               console.log(
@@ -1959,6 +2056,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
           }
         }
       } catch (cErr) {
+        if (cErr?.isProviderTransportError === true) {
+          criticPass1TransportError = true;
+        }
         if (isExplicitCritic) {
           console.warn(`  [${sc.id} critic] FAILED (${cErr.message})`);
           critic = {
@@ -1977,11 +2077,22 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             detailGaps: [],
             revisionNotes: "",
             error: cErr?.message || String(cErr),
+            criticPass1TransportError,
+            criticPass2TransportError,
+            polishTransportError,
           };
         } else {
           console.warn(`  [${sc.id} critic] skipped (${cErr.message})`);
         }
       }
+    }
+    if (!critic.skipped) {
+      critic = {
+        ...critic,
+        criticPass1TransportError: Boolean(critic.criticPass1TransportError || criticPass1TransportError),
+        criticPass2TransportError: Boolean(critic.criticPass2TransportError || criticPass2TransportError),
+        polishTransportError: Boolean(critic.polishTransportError || polishTransportError),
+      };
     }
 
     return {
@@ -2384,6 +2495,21 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     .map((s) => s.critic.avgScore);
   const avgCriticScore = criticScores.length ? Number((criticScores.reduce((a, b) => a + b, 0) / criticScores.length).toFixed(1)) : null;
 
+  const rebuiltSceneIds = targetIndices.map((idx) => blueprint.scenes[idx]?.id).filter(Boolean);
+  const resumeState = (onlyScene || resume)
+    ? resolveResumeManifestState({
+        prevManifest: prevManifestForPreserve,
+        topicTitle: topicSpec.title,
+        reusedCachedAudio,
+        rebuiltSceneIds,
+        freshTtsProvider: reusedCachedAudio ? "" : ttsProvider,
+        freshVoice: reusedCachedAudio ? "" : voice,
+        freshVoiceStyle: reusedCachedAudio ? "" : voiceStyle,
+      })
+    : { title: topicSpec.title, audioMix: null, audioOutOfDate: false, scenesStale: [], revision: undefined };
+  const effectiveTitle = resumeState.title;
+  if (blueprint && typeof blueprint === "object") blueprint.title = effectiveTitle;
+
   const activeVibe = blueprint.vibe || vibe;
   const resolvedHeadTail = resolveHeadTailConfig({
     videoHead: requestedOpening !== "auto" ? requestedOpening : (blueprint.headTail?.video?.head || "auto"),
@@ -2392,7 +2518,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     slidesTail: requestedSlidesTail !== "auto" ? requestedSlidesTail : (blueprint.headTail?.slides?.tail || "auto"),
     narrativeArcId: blueprint.narrativeArcId,
     domain: topicSpec.domain,
-    title: topicSpec.title,
+    title: effectiveTitle,
     vibe: activeVibe,
   });
   const compactHeadTail = {
@@ -2408,7 +2534,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
 
   const baseCompileOpts = {
     mountId,
-    title: topicSpec.title,
+    title: effectiveTitle,
     themeId: chosenTheme.id,
     themeName: chosenTheme.name,
     themeBackdrop: chosenTheme.backdrop,
@@ -2462,7 +2588,11 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     license: "Apache-2.0",
     id: slug,
     outDir: path.resolve(outDir),
-    title: topicSpec.title,
+    title: effectiveTitle,
+    ...(resumeState.audioMix ? { audioMix: resumeState.audioMix } : {}),
+    ...(resumeState.audioOutOfDate ? { audioOutOfDate: true } : {}),
+    ...(resumeState.scenesStale.length ? { scenesStale: resumeState.scenesStale } : {}),
+    ...(resumeState.revision ? { revision: resumeState.revision } : {}),
     agentSpec,
     directorSpec,
     storySpec,
@@ -2516,6 +2646,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
       avgFrameMs,
       maxFrameMs,
       criticFailures: totalCriticFailures,
+      criticPass1TransportError: finalScenes.some((s) => Boolean(s.critic?.criticPass1TransportError)),
+      criticPass2TransportError: finalScenes.some((s) => Boolean(s.critic?.criticPass2TransportError)),
+      polishTransportError: finalScenes.some((s) => Boolean(s.critic?.polishTransportError)),
       pauseLeaks: totalLeaks,
       pauseChecks: totalChecks,
       repairs: totalRepairs,
@@ -2553,6 +2686,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             polished: Boolean(s.critic.polished),
             aiSlopFlags: s.critic.aiSlopFlags,
             detailGaps: s.critic.detailGaps,
+            criticPass1TransportError: Boolean(s.critic.criticPass1TransportError),
+            criticPass2TransportError: Boolean(s.critic.criticPass2TransportError),
+            polishTransportError: Boolean(s.critic.polishTransportError),
             ...(s.critic.error ? { error: s.critic.error } : {}),
           },
     })),
@@ -2571,9 +2707,14 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     schemaVersion: "1.2",
     engineVersion: IMPULSE_VERSION,
     id: slug,
-    title: topicSpec.title,
+    title: effectiveTitle,
     pace: activePace,
     vibe: activeVibe,
+    musicMode: activeMusicMode,
+    ...(resumeState.audioMix ? { audioMix: resumeState.audioMix } : {}),
+    audioOutOfDate: resumeState.audioOutOfDate,
+    scenesStale: resumeState.scenesStale,
+    ...(resumeState.revision ? { revision: resumeState.revision } : {}),
     intakeBudget,
     openingPreset: compactHeadTail.video.head,
     endingArchetype: activeEndingId,

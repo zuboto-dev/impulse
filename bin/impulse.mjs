@@ -457,7 +457,7 @@ async function main() {
     const crf = Number(argVal("--crf", "16"));
     const maxDurationSec = argVal("--max-sec") ? Number(argVal("--max-sec")) : null;
     const includeSubtitles = !hasFlag("--no-subtitles");
-    const includeSfx = !hasFlag("--no-sfx");
+    const includeSfx = hasFlag("--no-sfx") ? false : undefined;
     const musicMode = hasFlag("--no-music") ? "off" : argVal("--music", undefined);
     const mode = String(argVal("--mode", "scenes")).toLowerCase();
     const includeNotes = !hasFlag("--no-notes");

@@ -14,6 +14,7 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -85,6 +86,218 @@ async function writeFileAtomic(filePath, content) {
   const tmp = `${filePath}.studio.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   await fs.writeFile(tmp, content, "utf8");
   await fs.rename(tmp, filePath);
+}
+
+async function copyFileAtomic(srcPath, destPath) {
+  await fs.mkdir(path.dirname(destPath), { recursive: true });
+  const tmp = `${destPath}.studio.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  await fs.copyFile(srcPath, tmp);
+  await fs.rename(tmp, destPath);
+}
+
+/**
+ * Centralized stage-blueprint persistence helper.
+ * Atomically keeps `scenes.cache.json`, `manifest.json`, `blueprint.json`,
+ * `stages/01_story.json`, `stages/02_storyboard.json`, `stages/04_audio.json`,
+ * and `stages/workflow.json` in lockstep after EVERY Studio mutation.
+ */
+async function syncStageBlueprints(absBuildDir, { cache, manifest, invalidateQaSceneIds = [] } = {}) {
+  const cachePath = path.join(absBuildDir, "scenes.cache.json");
+  const manifestPath = path.join(absBuildDir, "manifest.json");
+  const blueprintPath = path.join(absBuildDir, "blueprint.json");
+  const stagesDir = path.join(absBuildDir, "stages");
+  const storyPath = path.join(stagesDir, "01_story.json");
+  const storyboardPath = path.join(stagesDir, "02_storyboard.json");
+  const audioPath = path.join(stagesDir, "04_audio.json");
+  const workflowPath = path.join(stagesDir, "workflow.json");
+
+  const finalScenes = Array.isArray(cache?.finalScenes) ? cache.finalScenes : [];
+  const scenesAudio = Array.isArray(cache?.scenesAudio) ? cache.scenesAudio : [];
+
+  manifest.revision = Math.max(1, Number(manifest.revision || 0) + 1);
+  const invalidSet = new Set(Array.isArray(invalidateQaSceneIds) ? invalidateQaSceneIds : []);
+  if (invalidSet.size > 0) {
+    if (manifest.verification && typeof manifest.verification === "object") {
+      manifest.verification.passed = false;
+    }
+    for (const sc of finalScenes) {
+      if (sc && invalidSet.has(sc.id)) {
+        sc.qa = null;
+        sc.qaInvalidated = true;
+      }
+    }
+    if (Array.isArray(manifest.scenes)) {
+      for (const ms of manifest.scenes) {
+        if (ms && invalidSet.has(ms.id)) ms.qaInvalidated = true;
+      }
+    }
+  }
+
+  // Keep cache.blueprint scenes synced with finalScenes
+  if (cache?.blueprint && Array.isArray(cache.blueprint.scenes)) {
+    cache.blueprint.title = manifest.title || cache.blueprint.title;
+    cache.blueprint.vibe = manifest.vibe || cache.blueprint.vibe;
+    cache.blueprint.chosenThemeId = manifest.themeId || cache.blueprint.chosenThemeId;
+    cache.blueprint.headerLock = manifest.headerLock ?? cache.blueprint.headerLock;
+    cache.blueprint.closingPayoff = manifest.closingPayoff ?? cache.blueprint.closingPayoff;
+    cache.blueprint.musicMode = manifest.musicMode ?? cache.blueprint.musicMode;
+    cache.blueprint.endingArchetype = manifest.endingArchetype || cache.blueprint.endingArchetype;
+    cache.blueprint.headTail = manifest.headTail || cache.blueprint.headTail;
+    cache.blueprint.scenes.forEach((bpSc, i) => {
+      const sc = finalScenes.find((x) => x.id === bpSc.id) || finalScenes[i];
+      if (!sc) return;
+      if (sc.shortLabel) bpSc.shortLabel = sc.shortLabel;
+      if (typeof sc.narration === "string") bpSc.narration = sc.narration;
+      if (sc.layout) bpSc.layout = sc.layout;
+      if (Array.isArray(sc.mustShowExact)) bpSc.mustShowExact = sc.mustShowExact;
+    });
+  }
+
+  // Primary cache + manifest
+  await writeFileAtomic(cachePath, JSON.stringify(cache, null, 2));
+  await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2));
+
+  // Root blueprint.json (if present or cache.blueprint exists)
+  if (cache?.blueprint && (fsSync.existsSync(blueprintPath) || fsSync.existsSync(stagesDir))) {
+    const existingBp = (await readJsonSafe(blueprintPath)) || {};
+    const mergedBp = { ...existingBp, ...cache.blueprint };
+    await writeFileAtomic(blueprintPath, JSON.stringify(mergedBp, null, 2));
+  }
+
+  // stages/01_story.json
+  const storyStage = await readJsonSafe(storyPath);
+  if (storyStage && typeof storyStage === "object") {
+    const sp = storyStage.storyPlan && typeof storyStage.storyPlan === "object" ? storyStage.storyPlan : storyStage;
+    if (manifest.endingArchetype) sp.endingArchetype = manifest.endingArchetype;
+    if (typeof manifest.closingPayoff === "string") sp.closingPayoff = manifest.closingPayoff;
+    if (manifest.themeId) sp.recommendedThemeId = manifest.themeId;
+    if (Array.isArray(sp.scenes)) {
+      sp.scenes.forEach((sSc, i) => {
+        const sc = finalScenes.find((x) => x.id === sSc.id) || finalScenes[i];
+        if (!sc) return;
+        if (sc.shortLabel) sSc.shortLabel = sc.shortLabel;
+        if (typeof sc.narration === "string") sSc.narration = sc.narration;
+        if (Array.isArray(sc.mustShowExact)) sSc.mustShowExact = sc.mustShowExact;
+      });
+    }
+    await writeFileAtomic(storyPath, JSON.stringify(storyStage, null, 2));
+  }
+
+  // stages/02_storyboard.json
+  const sbStage = await readJsonSafe(storyboardPath);
+  if (sbStage && typeof sbStage === "object") {
+    if (manifest.themeId) sbStage.chosenThemeId = manifest.themeId;
+    if (typeof manifest.headerLock === "string") sbStage.headerLock = manifest.headerLock;
+    if (Array.isArray(sbStage.scenes)) {
+      sbStage.scenes.forEach((sbSc, i) => {
+        const sc = finalScenes.find((x) => x.id === sbSc.id) || finalScenes[i];
+        if (!sc) return;
+        if (sc.shortLabel) sbSc.shortLabel = sc.shortLabel;
+        if (typeof sc.narration === "string") sbSc.narration = sc.narration;
+        if (sc.layout) sbSc.layout = sc.layout;
+        if (Array.isArray(sc.mustShowExact)) sbSc.mustShowExact = sc.mustShowExact;
+      });
+    }
+    await writeFileAtomic(storyboardPath, JSON.stringify(sbStage, null, 2));
+  }
+
+  // stages/04_audio.json
+  const audStage = await readJsonSafe(audioPath);
+  if (audStage && typeof audStage === "object") {
+    if (manifest.audioMix?.ttsProvider) audStage.ttsProvider = manifest.audioMix.ttsProvider;
+    if (manifest.audioMix?.voice) audStage.voice = manifest.audioMix.voice;
+    if (manifest.audioMix?.voiceStyle) audStage.voiceStyle = manifest.audioMix.voiceStyle;
+    if (manifest.endingArchetype) audStage.endingArchetype = manifest.endingArchetype;
+    if (Array.isArray(audStage.scenesAudio)) {
+      audStage.scenesAudio.forEach((sa, i) => {
+        const sc = finalScenes[i];
+        const ca = scenesAudio[i];
+        if (ca?.durationSec !== undefined) sa.durationSec = ca.durationSec;
+        else if (sc?.durationSec !== undefined) sa.durationSec = sc.durationSec;
+        if (Array.isArray(sc?.beatStarts) && sc.beatStarts.length >= 2) sa.beatStarts = sc.beatStarts;
+        else if (Array.isArray(ca?.beatStarts) && ca.beatStarts.length >= 2) sa.beatStarts = ca.beatStarts;
+        if (Array.isArray(ca?.chunks)) sa.chunks = ca.chunks;
+        if (ca?.wordMap && typeof ca.wordMap === "object") sa.wordMap = ca.wordMap;
+      });
+    }
+    await writeFileAtomic(audioPath, JSON.stringify(audStage, null, 2));
+  }
+
+  // stages/workflow.json
+  const workflow = await readJsonSafe(workflowPath);
+  if (workflow && typeof workflow === "object") {
+    workflow.title = manifest.title || workflow.title;
+    workflow.themeId = manifest.themeId || workflow.themeId;
+    workflow.vibe = manifest.vibe || workflow.vibe;
+    workflow.musicMode = manifest.musicMode ?? workflow.musicMode;
+    if (manifest.audioMix) workflow.audioMix = manifest.audioMix;
+    if (manifest.openingPreset) workflow.openingPreset = manifest.openingPreset;
+    if (manifest.endingArchetype) workflow.endingArchetype = manifest.endingArchetype;
+    if (manifest.headTail) workflow.headTail = manifest.headTail;
+    if (manifest.headerLock !== undefined) workflow.headerLock = manifest.headerLock;
+    if (manifest.durationSec !== undefined) workflow.durationSec = manifest.durationSec;
+    workflow.audioOutOfDate = Boolean(manifest.audioOutOfDate);
+    workflow.scenesStale = Array.isArray(manifest.scenesStale) ? manifest.scenesStale : [];
+    workflow.revision = manifest.revision;
+    if (invalidSet.size > 0) workflow.verificationPassed = false;
+    if (Array.isArray(workflow.stages?.scenes)) {
+      workflow.stages.scenes.forEach((ws, i) => {
+        const sc = finalScenes.find((x) => x.id === ws.id) || finalScenes[i];
+        if (!sc) return;
+        if (sc.layout) ws.layout = sc.layout;
+        if (sc.durationSec !== undefined) ws.durationSec = sc.durationSec;
+        if (invalidSet.has(ws.id)) ws.qaPassed = false;
+      });
+    }
+    await writeFileAtomic(workflowPath, JSON.stringify(workflow, null, 2));
+  }
+}
+
+/**
+ * Creates a lightweight immutable snapshot directory of the build's current committed revision
+ * so background exports are 100% isolated from concurrent Studio edits.
+ */
+async function createImmutableExportSnapshot(absBuildDir) {
+  const snapDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-export-snap-"));
+  const rootFiles = [
+    "scenes.cache.json",
+    "manifest.json",
+    "blueprint.json",
+    "topic.json",
+    "topicSpec.json",
+    "topic_spec.json",
+    "narration.mp3",
+    "thumbnail_16x9.jpg",
+    "thumbnail_16x9.png",
+    "thumbnail_9x16.jpg",
+    "thumbnail_9x16.png",
+  ];
+  for (const fname of rootFiles) {
+    const src = path.join(absBuildDir, fname);
+    if (!fsSync.existsSync(src)) continue;
+    const dst = path.join(snapDir, fname);
+    try {
+      await fs.link(src, dst);
+    } catch {
+      await fs.copyFile(src, dst);
+    }
+  }
+  const assetsSrc = path.join(absBuildDir, "assets");
+  if (fsSync.existsSync(assetsSrc)) {
+    const assetsDst = path.join(snapDir, "assets");
+    await fs.mkdir(assetsDst, { recursive: true });
+    for (const ent of await fs.readdir(assetsSrc, { withFileTypes: true })) {
+      if (!ent.isFile()) continue;
+      const s = path.join(assetsSrc, ent.name);
+      const d = path.join(assetsDst, ent.name);
+      try {
+        await fs.link(s, d);
+      } catch {
+        await fs.copyFile(s, d);
+      }
+    }
+  }
+  return snapDir;
 }
 
 function safeResolveChild(rootDir, unsafeRelPath) {
@@ -569,7 +782,9 @@ export async function loadStudioProject(buildDir) {
     themeId: themeSpec.id,
     themeName: themeSpec.name,
     musicMode,
+    revision: Number(manifest?.revision || 1),
     audioOutOfDate: Boolean(manifest?.audioOutOfDate),
+    scenesStale: Array.isArray(manifest?.scenesStale) ? manifest.scenesStale : [],
     audioPeaks,
     audioMix: {
       voiceVolume: Number(manifest?.audioMix?.voiceVolume ?? 1),
@@ -1101,18 +1316,7 @@ export async function startImpulseStudio({
             cache.blueprint.headTail = compactHT;
           }
 
-          await writeFileAtomic(cachePath, JSON.stringify(cache, null, 2));
-          await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2));
-          if (workflow) {
-            workflow.title = manifest.title || workflow.title;
-            workflow.themeId = manifest.themeId || workflow.themeId;
-            workflow.vibe = manifest.vibe || workflow.vibe;
-            workflow.openingPreset = compactHT.video.head;
-            workflow.endingArchetype = compactHT.video.tail;
-            workflow.headTail = compactHT;
-            workflow.headerLock = manifest.headerLock ?? workflow.headerLock;
-            await writeFileAtomic(workflowPath, JSON.stringify(workflow, null, 2));
-          }
+          await syncStageBlueprints(absBuildDir, { cache, manifest });
           await recompileBuildPlayer(absBuildDir);
           return loadStudioProject(absBuildDir);
         });
@@ -1134,10 +1338,15 @@ export async function startImpulseStudio({
           const sc = cache.finalScenes[idx];
           const bpSc = cache.blueprint?.scenes?.[idx];
           const manSc = manifest.scenes?.[idx];
+          const staleSet = new Set(Array.isArray(manifest.scenesStale) ? manifest.scenesStale : []);
+          const invalidateQa = [];
+          const hasCodeEdit = typeof body.code === "string";
 
-          if (typeof body.code === "string") {
+          if (hasCodeEdit) {
             validateImpulseSceneJs(body.code, sc.fnName);
             sc.code = body.code;
+            staleSet.delete(sc.id);
+            invalidateQa.push(sc.id);
             const stageSceneFile = path.join(absBuildDir, "stages", "05_scenes", `${sc.id}.js`);
             await writeFileAtomic(stageSceneFile, body.code);
           }
@@ -1156,12 +1365,22 @@ export async function startImpulseStudio({
             if (manSc) manSc.narration = sc.narration;
           }
           if (typeof body.layout === "string" && IMPULSE_LAYOUTS[body.layout]) {
+            if (body.layout !== sc.layout && !hasCodeEdit) {
+              staleSet.add(sc.id);
+              invalidateQa.push(sc.id);
+            }
             sc.layout = body.layout;
             if (bpSc) bpSc.layout = body.layout;
             if (manSc) manSc.layout = body.layout;
           }
           if (Array.isArray(body.mustShowExact)) {
-            sc.mustShowExact = body.mustShowExact.map((x) => String(x || "").trim()).filter(Boolean);
+            const nextFacts = body.mustShowExact.map((x) => String(x || "").trim()).filter(Boolean);
+            const prevFacts = Array.isArray(sc.mustShowExact) ? sc.mustShowExact : [];
+            if (JSON.stringify(nextFacts) !== JSON.stringify(prevFacts) && !hasCodeEdit) {
+              staleSet.add(sc.id);
+              invalidateQa.push(sc.id);
+            }
+            sc.mustShowExact = nextFacts;
             if (bpSc) bpSc.mustShowExact = sc.mustShowExact;
           }
           if (Array.isArray(body.beatStarts) && body.beatStarts.length >= 2) {
@@ -1174,10 +1393,8 @@ export async function startImpulseStudio({
             if (manSc) manSc.beatStarts = cleanBeats;
           }
 
-          await writeFileAtomic(cachePath, JSON.stringify(cache, null, 2));
-          if (fsSync.existsSync(manifestPath)) {
-            await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2));
-          }
+          manifest.scenesStale = [...staleSet];
+          await syncStageBlueprints(absBuildDir, { cache, manifest, invalidateQaSceneIds: invalidateQa });
           await recompileBuildPlayer(absBuildDir);
           return loadStudioProject(absBuildDir);
         });
@@ -1189,7 +1406,9 @@ export async function startImpulseStudio({
         const body = await readRequestJson(req);
         const updated = await serializeMutation(async () => {
           const cachePath = path.join(absBuildDir, "scenes.cache.json");
+          const manifestPath = path.join(absBuildDir, "manifest.json");
           const cache = await readJsonSafe(cachePath);
+          const manifest = (await readJsonSafe(manifestPath)) || {};
           if (!cache || !Array.isArray(cache.heroAssets)) throw new Error("No heroAssets in build");
           const hero = cache.heroAssets.find((h) => h.id === heroId);
           if (!hero) throw new Error(`Hero rig "${heroId}" not found`);
@@ -1199,7 +1418,10 @@ export async function startImpulseStudio({
           validateImpulseHeroJs(body.code, hero.fnName || `hero_${hero.id}`);
           hero.code = body.code;
           await writeFileAtomic(path.join(absBuildDir, "stages", "03_heroes", `${hero.id}.js`), body.code);
-          await writeFileAtomic(cachePath, JSON.stringify(cache, null, 2));
+          const affectedScenes = Array.isArray(hero.usedInScenes) && hero.usedInScenes.length
+            ? hero.usedInScenes
+            : (cache.finalScenes || []).map((s) => s.id);
+          await syncStageBlueprints(absBuildDir, { cache, manifest, invalidateQaSceneIds: affectedScenes });
           await recompileBuildPlayer(absBuildDir);
           return loadStudioProject(absBuildDir);
         });
@@ -1217,20 +1439,24 @@ export async function startImpulseStudio({
           const tmpAudDir = path.join(absBuildDir, ".tmp_studio_audio");
           try {
             await fs.mkdir(tmpAudDir, { recursive: true });
-            const project = await loadStudioProject(absBuildDir);
-            const cachePath = path.join(absBuildDir, "scenes.cache.json");
-            const manifestPath = path.join(absBuildDir, "manifest.json");
-            const cache = await readJsonSafe(cachePath);
-            const manifest = (await readJsonSafe(manifestPath)) || {};
-            const bpScenes = Array.isArray(cache?.blueprint?.scenes) ? cache.blueprint.scenes : [];
-            const synthScenes = cache.finalScenes.map((sc, idx) => ({
-              ...(bpScenes[idx] || {}),
-              id: sc.id,
-              narration: sc.narration || bpScenes[idx]?.narration || "",
-              layout: sc.layout || bpScenes[idx]?.layout || "editorial-poster",
-              pauseAfterSec: bpScenes[idx]?.pauseAfterSec ?? 0.55,
-              voiceTone: bpScenes[idx]?.voiceTone || (idx === 0 ? "hook" : idx === cache.finalScenes.length - 1 ? "verdict" : "mechanism"),
-            }));
+            const { project, synthScenes, narrationSnapshot } = await serializeMutation(async () => {
+              const p = await loadStudioProject(absBuildDir);
+              const c = await readJsonSafe(path.join(absBuildDir, "scenes.cache.json"));
+              const bpScenes = Array.isArray(c?.blueprint?.scenes) ? c.blueprint.scenes : [];
+              const scenesForSynth = (c?.finalScenes || []).map((sc, idx) => ({
+                ...(bpScenes[idx] || {}),
+                id: sc.id,
+                narration: String(sc.narration || bpScenes[idx]?.narration || "").trim(),
+                layout: sc.layout || bpScenes[idx]?.layout || "editorial-poster",
+                pauseAfterSec: bpScenes[idx]?.pauseAfterSec ?? 0.55,
+                voiceTone: bpScenes[idx]?.voiceTone || (idx === 0 ? "hook" : idx === c.finalScenes.length - 1 ? "verdict" : "mechanism"),
+              }));
+              return {
+                project: p,
+                synthScenes: scenesForSynth,
+                narrationSnapshot: scenesForSynth.map((s) => s.narration),
+              };
+            });
 
             const rawAudio = await synthesizeAndAlignScenes({
               scenes: synthScenes,
@@ -1250,11 +1476,26 @@ export async function startImpulseStudio({
               return { ...aud, beatStarts };
             });
 
-            await stitchMasterNarration(newScenesAudio, path.join(absBuildDir, "narration.mp3"));
+            const stagedMp3 = path.join(tmpAudDir, "narration_staged.mp3");
+            await stitchMasterNarration(newScenesAudio, stagedMp3);
 
             await serializeMutation(async () => {
+              const cachePath = path.join(absBuildDir, "scenes.cache.json");
+              const manifestPath = path.join(absBuildDir, "manifest.json");
               const latestCache = await readJsonSafe(cachePath);
               const latestManifest = (await readJsonSafe(manifestPath)) || {};
+              const latestNarrations = (latestCache?.finalScenes || []).map((sc) => String(sc.narration || "").trim());
+              const narrationsMatch =
+                latestNarrations.length === narrationSnapshot.length &&
+                latestNarrations.every((n, idx) => n === narrationSnapshot[idx]);
+
+              if (!narrationsMatch) {
+                latestManifest.audioOutOfDate = true;
+                await syncStageBlueprints(absBuildDir, { cache: latestCache, manifest: latestManifest });
+                throw new Error("Narration script changed while audio was generating. Please regenerate again.");
+              }
+
+              await copyFileAtomic(stagedMp3, path.join(absBuildDir, "narration.mp3"));
               latestCache.scenesAudio = newScenesAudio;
               let totalDur = 0;
               latestCache.finalScenes = latestCache.finalScenes.map((sc, idx) => {
@@ -1283,12 +1524,11 @@ export async function startImpulseStudio({
                   beatStarts: newScenesAudio[idx]?.beatStarts ?? ms.beatStarts,
                 }));
               }
-              await writeFileAtomic(cachePath, JSON.stringify(latestCache, null, 2));
-              await writeFileAtomic(manifestPath, JSON.stringify(latestManifest, null, 2));
               await writeFileAtomic(
                 path.join(absBuildDir, "stages", "04_audio.json"),
                 JSON.stringify({ schemaVersion: "1.2", ttsProvider, voice, voiceStyle, endingArchetype: project.headTail.video.tail, scenesAudio: newScenesAudio }, null, 2)
               );
+              await syncStageBlueprints(absBuildDir, { cache: latestCache, manifest: latestManifest });
               await recompileBuildPlayer(absBuildDir);
             });
 
@@ -1314,14 +1554,51 @@ export async function startImpulseStudio({
         if (!allowed.includes(format)) {
           return sendJson(res, 400, { ok: false, error: `Unsupported export format: ${format}` });
         }
-        const project = await loadStudioProject(absBuildDir);
+        // Wait for any in-flight mutation & take an immutable revision snapshot before launching export!
+        const { project, snapDir, revisionError } = await serializeMutation(async () => {
+          const p = await loadStudioProject(absBuildDir);
+          if (p.audioOutOfDate && !body.allowStaleAudio && ["mp4", "webm", "slides"].includes(format)) {
+            return {
+              project: p,
+              snapDir: null,
+              revisionError: {
+                code: "STALE_AUDIO",
+                error: "Narration script changed since audio was last generated. Regenerate narration in Sound before exporting.",
+              },
+            };
+          }
+          if (Array.isArray(p.scenesStale) && p.scenesStale.length > 0 && !body.allowStaleScenes) {
+            return {
+              project: p,
+              snapDir: null,
+              revisionError: {
+                code: "STALE_SCENES",
+                error: `Visual code is out of date for ${p.scenesStale.join(", ")} after layout or on-screen fact edits. Update scene code or rebuild before exporting.`,
+              },
+            };
+          }
+          const dir = await createImmutableExportSnapshot(absBuildDir);
+          return { project: p, snapDir: dir, revisionError: null };
+        });
+
+        if (revisionError) {
+          return sendJson(res, 409, { ok: false, ...revisionError });
+        }
+
         const viewport = ["desktop", "tablet", "mobile"].includes(body.viewport) ? body.viewport : "desktop";
         const resolution = body.resolution === "720p" ? "720p" : "1080p";
         const mode = body.mode === "beats" ? "beats" : "scenes";
         const includeSubtitles = body.includeSubtitles !== false;
-        const includeSfx = body.includeSfx !== false;
-        const includeMusic = body.includeMusic !== false && project.musicMode !== "off";
-        const job = createJob("export", { format, viewport, resolution, mode });
+        const effectiveAudioMix = {
+          ...(project.audioMix || {}),
+          ...(body.audioMix && typeof body.audioMix === "object" ? body.audioMix : {}),
+        };
+        const includeSfx = body.includeSfx !== undefined ? Boolean(body.includeSfx) : effectiveAudioMix.sfxEnabled !== false;
+        const includeMusic =
+          body.includeMusic !== undefined
+            ? Boolean(body.includeMusic)
+            : project.musicMode !== "off" && effectiveAudioMix.bgmEnabled !== false;
+        const job = createJob("export", { format, viewport, resolution, mode, revision: project.revision });
 
         serializeExport(async () => {
           try {
@@ -1331,7 +1608,7 @@ export async function startImpulseStudio({
             if (format === "slides") {
               const outFile = path.join(exportsDir, "slides.html");
               result = await exportImpulseSlides({
-                buildDir: absBuildDir,
+                buildDir: snapDir,
                 outPath: outFile,
                 defaultViewport: viewport,
                 slidesHead: project.headTail.slides.head,
@@ -1341,7 +1618,7 @@ export async function startImpulseStudio({
             } else if (format === "pptx") {
               const outFile = path.join(exportsDir, `deck_${mode}.pptx`);
               result = await exportImpulsePptx({
-                buildDir: absBuildDir,
+                buildDir: snapDir,
                 outPath: outFile,
                 mode,
                 includeCover: project.headTail.slides.includeCover,
@@ -1349,7 +1626,7 @@ export async function startImpulseStudio({
             } else if (format === "pdf") {
               const outFile = path.join(exportsDir, `deck_${mode}.pdf`);
               result = await exportImpulsePdf({
-                buildDir: absBuildDir,
+                buildDir: snapDir,
                 outPath: outFile,
                 mode,
                 includeCover: project.headTail.slides.includeCover,
@@ -1358,7 +1635,7 @@ export async function startImpulseStudio({
               const ext = format;
               const outFile = path.join(exportsDir, `${project.id}_${viewport}_${resolution}.${ext}`);
               result = await exportImpulseVideo({
-                buildDir: absBuildDir,
+                buildDir: snapDir,
                 outPath: outFile,
                 format,
                 viewport,
@@ -1371,6 +1648,7 @@ export async function startImpulseStudio({
                 includeSfx,
                 includeMusic,
                 musicMode: includeMusic ? "subtle" : "off",
+                audioMix: effectiveAudioMix,
               });
             }
             const outPath = result?.outPath || result?.outputs?.[0]?.outPath || null;
@@ -1380,6 +1658,7 @@ export async function startImpulseStudio({
             job.finishedAt = new Date().toISOString();
             job.result = {
               format,
+              revision: project.revision,
               fileName: outBase,
               displayName: outMeta?.displayName || outBase,
               downloadName: outMeta?.downloadName || outBase,
@@ -1391,6 +1670,8 @@ export async function startImpulseStudio({
             job.status = "error";
             job.finishedAt = new Date().toISOString();
             job.error = String(err?.message || err);
+          } finally {
+            await fs.rm(snapDir, { recursive: true, force: true }).catch(() => {});
           }
         });
 

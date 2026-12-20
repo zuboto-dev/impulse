@@ -1016,6 +1016,18 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     font-family: var(--mono);
     white-space: pre-wrap;
   }
+  .warn-banner {
+    padding: 10px;
+    border: 1px solid var(--warn);
+    border-radius: 6px;
+    background: var(--warn-soft);
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
 
   /* Right Preview Stage + 132px Timeline */
   .stage-col {
@@ -1400,11 +1412,11 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     overflow: hidden;
   }
 
-  /* Toast */
+  /* Toast (positioned above 132px timeline so it never obscures controls or clips) */
   .toast {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 144px;
     z-index: 99;
     padding: 9px 13px;
     border-radius: 6px;
@@ -1930,27 +1942,88 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     txt.textContent = label || (state === "saving" ? "Saving..." : state === "dirty" ? "Unsaved changes" : state === "error" ? "Couldn't save" : "Saved");
   }
 
+  const pendingSaveRunners = { curate: null, scenes: Object.create(null), audioMix: null };
+  const failedSaveRunners = { curate: null, scenes: Object.create(null), beats: Object.create(null), audioMix: null };
+  const activeSavePromises = new Set();
+  let codeApplyError = false;
+
+  function hasFailedSaves() {
+    return (
+      Boolean(failedSaveRunners.curate) ||
+      Object.keys(failedSaveRunners.scenes).length > 0 ||
+      Object.keys(failedSaveRunners.beats).length > 0 ||
+      Boolean(failedSaveRunners.audioMix)
+    );
+  }
+
+  function syncSaveStatus({ saving = false, completing = false } = {}) {
+    if (hasFailedSaves() || codeApplyError) {
+      setSaveStatus("error", "Couldn't save");
+      return;
+    }
+    const otherActive = activeSavePromises.size > (completing ? 1 : 0);
+    const hasPendingRunners =
+      Boolean(pendingSaveRunners.curate) ||
+      Object.keys(pendingSaveRunners.scenes).length > 0 ||
+      Boolean(pendingSaveRunners.audioMix);
+    if (saving || otherActive || hasPendingRunners) {
+      setSaveStatus("saving", "Saving...");
+      return;
+    }
+    if (Object.keys(S.drafts.code).length > 0 || Object.keys(S.drafts.heroCode).length > 0) {
+      setSaveStatus("dirty", "Unapplied code");
+      return;
+    }
+    if (Object.keys(S.drafts.scenes).length > 0 || Boolean(S.drafts.curate) || Boolean(S.pendingAudioMix)) {
+      setSaveStatus("saving", "Saving...");
+      return;
+    }
+    setSaveStatus("saved", "Saved");
+  }
+
+  function trackSave(promise) {
+    activeSavePromises.add(promise);
+    promise.finally(() => {
+      activeSavePromises.delete(promise);
+      syncSaveStatus();
+    });
+    return promise;
+  }
+
+  async function retryFailedSaves() {
+    const tasks = [];
+    if (failedSaveRunners.curate) tasks.push(failedSaveRunners.curate());
+    for (const sid of Object.keys(failedSaveRunners.scenes)) {
+      if (failedSaveRunners.scenes[sid]) tasks.push(failedSaveRunners.scenes[sid]());
+    }
+    for (const sid of Object.keys(failedSaveRunners.beats)) {
+      if (failedSaveRunners.beats[sid]) tasks.push(failedSaveRunners.beats[sid]());
+    }
+    if (failedSaveRunners.audioMix) tasks.push(failedSaveRunners.audioMix());
+    if (tasks.length) {
+      await Promise.allSettled(tasks);
+      syncSaveStatus();
+    }
+  }
+
   function updateRailDots() {
     const hasStoryDraft = Object.keys(S.drafts.scenes).length > 0;
     const hasCurateDraft = Boolean(S.drafts.curate);
     const hasHeroDraft = Object.keys(S.drafts.heroCode).length > 0;
     const hasCodeDraft = Object.keys(S.drafts.code).length > 0;
+    const scenesStale = Array.isArray(S.project?.scenesStale) && S.project.scenesStale.length > 0;
     const audioErr = S.audioJob && S.audioJob.status === "error";
     const audioStale = Boolean(S.project && S.project.audioOutOfDate);
     const expErr = S.exportJob && S.exportJob.status === "error";
 
-    $("dotStory").className = "stage-dot" + (hasStoryDraft ? " edited" : "");
+    $("dotStory").className = "stage-dot" + (hasStoryDraft ? " edited" : scenesStale ? " stale" : "");
     $("dotCurate").className = "stage-dot" + (hasCurateDraft ? " edited" : "");
     $("dotHeroes").className = "stage-dot" + (hasHeroDraft ? " edited" : "");
     $("dotBeats").className = "stage-dot" + (audioErr ? " error" : audioStale ? " stale" : "");
     $("dotCode").className = "stage-dot" + (hasCodeDraft ? " edited" : "");
     $("dotExport").className = "stage-dot" + (expErr ? " error" : "");
 
-    if (hasCodeDraft || hasHeroDraft) {
-      if (S.saveState === "saved") setSaveStatus("dirty", "Unapplied code");
-    } else if (S.saveState === "dirty") {
-      setSaveStatus("saved", "Saved");
-    }
+    syncSaveStatus();
   }
 
   function bridge() {
@@ -2111,14 +2184,81 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     return data;
   }
 
+  function hasUnsavedWork() {
+    return (
+      hasFailedSaves() ||
+      codeApplyError ||
+      Object.keys(S.drafts.code).length > 0 ||
+      Object.keys(S.drafts.heroCode).length > 0 ||
+      Object.keys(S.drafts.scenes).length > 0 ||
+      Boolean(S.drafts.curate) ||
+      Boolean(S.pendingAudioMix) ||
+      activeSavePromises.size > 0
+    );
+  }
+
+  window.addEventListener("beforeunload", (ev) => {
+    if (hasUnsavedWork()) {
+      ev.preventDefault();
+      ev.returnValue = "";
+    }
+  });
+
+  async function flushPendingSaves() {
+    let hadFailure = false;
+    for (let pass = 0; pass < 4; pass++) {
+      const tasks = [];
+      if (pendingSaveRunners.curate) {
+        clearTimeout(S.autosaveTimers.curate);
+        const fn = pendingSaveRunners.curate;
+        pendingSaveRunners.curate = null;
+        tasks.push(fn());
+      }
+      for (const sid of Object.keys(pendingSaveRunners.scenes)) {
+        const fn = pendingSaveRunners.scenes[sid];
+        if (!fn) continue;
+        clearTimeout(S.autosaveTimers.scenes[sid]);
+        delete pendingSaveRunners.scenes[sid];
+        tasks.push(fn());
+      }
+      if (pendingSaveRunners.audioMix) {
+        clearTimeout(audioMixTimer);
+        const fn = pendingSaveRunners.audioMix;
+        pendingSaveRunners.audioMix = null;
+        tasks.push(fn());
+      }
+      const inFlight = [...activeSavePromises];
+      const batch = [...tasks, ...inFlight];
+      if (!batch.length) break;
+      const settled = await Promise.allSettled(batch);
+      if (settled.some((r) => r.status === "rejected" || r.value === false)) {
+        hadFailure = true;
+      }
+      const hasMoreRunners =
+        Boolean(pendingSaveRunners.curate) ||
+        Object.keys(pendingSaveRunners.scenes).length > 0 ||
+        Boolean(pendingSaveRunners.audioMix) ||
+        activeSavePromises.size > 0;
+      if (!hasMoreRunners) break;
+    }
+    const stillDirty =
+      Object.keys(S.drafts.scenes).length > 0 ||
+      Boolean(S.drafts.curate) ||
+      Boolean(S.pendingAudioMix);
+    if (hadFailure || hasFailedSaves() || codeApplyError || S.saveState === "error" || stillDirty) {
+      return { ok: false, reason: "Pending edits failed to save — retry saving before exporting" };
+    }
+    return { ok: true };
+  }
+
   // Draft-protected debounced autosave for Look settings (merges theme + dropdowns + text!)
   function queueCurateSave(patch, { immediate = false } = {}) {
     const merged = { ...(getCurateEffective() || {}), ...patch };
     S.drafts.curate = merged;
-    updateRailDots();
-    setSaveStatus("saving", "Saving...");
     clearTimeout(S.autosaveTimers.curate);
-    const run = async () => {
+    const run = () => trackSave((async () => {
+      pendingSaveRunners.curate = null;
+      if (!S.drafts.curate) return true;
       const snap = { ...S.drafts.curate };
       const payload = {
         themeId: snap.themeId,
@@ -2133,22 +2273,28 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       try {
         const data = await apiPost("/api/curate", payload);
         S.project = data.project;
-        // Clear draft ONLY if nothing newer was typed while saving!
         if (JSON.stringify(S.drafts.curate) === JSON.stringify(snap)) {
           S.drafts.curate = null;
         }
-        S.lastFailedSave = null;
-        setSaveStatus("saved", "Saved");
+        failedSaveRunners.curate = null;
+        S.lastFailedSave = hasFailedSaves() ? retryFailedSaves : null;
+        syncSaveStatus({ completing: true });
         updateRailDots();
         S.slidesList = computeExpectedSlidesList();
         if (S.surface === "slides") renderTimeline();
         reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null);
+        return true;
       } catch (err) {
-        S.lastFailedSave = run;
-        setSaveStatus("error", "Couldn't save");
+        failedSaveRunners.curate = run;
+        S.lastFailedSave = retryFailedSaves;
+        syncSaveStatus({ completing: true });
         showToast("Couldn't save: " + err.message);
+        return false;
       }
-    };
+    })());
+    pendingSaveRunners.curate = run;
+    updateRailDots();
+    syncSaveStatus({ saving: true });
     if (immediate) run();
     else S.autosaveTimers.curate = setTimeout(run, 400);
   }
@@ -2165,10 +2311,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     };
     const next = { ...prev, ...patch };
     S.drafts.scenes[sceneId] = next;
-    updateRailDots();
-    setSaveStatus("saving", "Saving...");
     clearTimeout(S.autosaveTimers.scenes[sceneId]);
-    const run = async () => {
+    const run = () => trackSave((async () => {
+      delete pendingSaveRunners.scenes[sceneId];
+      if (!S.drafts.scenes[sceneId]) return true;
       const snap = { ...S.drafts.scenes[sceneId] };
       try {
         const data = await apiPost("/api/scene/" + encodeURIComponent(sceneId), {
@@ -2181,16 +2327,28 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         if (JSON.stringify(S.drafts.scenes[sceneId]) === JSON.stringify(snap)) {
           delete S.drafts.scenes[sceneId];
         }
-        S.lastFailedSave = null;
-        setSaveStatus("saved", "Saved");
+        delete failedSaveRunners.scenes[sceneId];
+        S.lastFailedSave = hasFailedSaves() ? retryFailedSaves : null;
+        syncSaveStatus({ completing: true });
         updateRailDots();
         renderTimeline();
+        const staleEl = $("storyStaleTag");
+        if (staleEl) {
+          const isStale = Array.isArray(S.project?.scenesStale) && S.project.scenesStale.includes(sceneId);
+          staleEl.style.display = isStale ? "" : "none";
+        }
+        return true;
       } catch (err) {
-        S.lastFailedSave = run;
-        setSaveStatus("error", "Couldn't save");
+        failedSaveRunners.scenes[sceneId] = run;
+        S.lastFailedSave = retryFailedSaves;
+        syncSaveStatus({ completing: true });
         showToast("Couldn't save: " + err.message);
+        return false;
       }
-    };
+    })());
+    pendingSaveRunners.scenes[sceneId] = run;
+    updateRailDots();
+    syncSaveStatus({ saving: true });
     S.autosaveTimers.scenes[sceneId] = setTimeout(run, 400);
   }
 
@@ -2198,9 +2356,9 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   let audioMixTimer = null;
   function queueAudioMixSave(extra = {}) {
     S.pendingAudioMix = { ...(S.pendingAudioMix || {}), ...extra };
-    setSaveStatus("saving", "Saving...");
     clearTimeout(audioMixTimer);
-    const run = async () => {
+    const run = () => trackSave((async () => {
+      pendingSaveRunners.audioMix = null;
       const mergedExtra = { ...(S.pendingAudioMix || {}) };
       try {
         const data = await apiPost("/api/curate", {
@@ -2220,13 +2378,21 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         if (JSON.stringify(S.pendingAudioMix || {}) === JSON.stringify(mergedExtra)) {
           S.pendingAudioMix = null;
         }
-        S.lastFailedSave = null;
-        setSaveStatus("saved", "Saved");
+        failedSaveRunners.audioMix = null;
+        S.lastFailedSave = hasFailedSaves() ? retryFailedSaves : null;
+        syncSaveStatus({ completing: true });
+        updateRailDots();
+        return true;
       } catch (err) {
-        S.lastFailedSave = run;
-        setSaveStatus("error", "Couldn't save");
+        failedSaveRunners.audioMix = run;
+        S.lastFailedSave = retryFailedSaves;
+        syncSaveStatus({ completing: true });
+        showToast("Couldn't save sound settings: " + err.message);
+        return false;
       }
-    };
+    })());
+    pendingSaveRunners.audioMix = run;
+    syncSaveStatus({ saving: true });
     audioMixTimer = setTimeout(run, 400);
   }
 
@@ -2520,7 +2686,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         pin.innerHTML = '<span class="beat-diamond"></span>';
         pin.onpointerdown = (ev) => {
           ev.stopPropagation();
-          pin.setPointerCapture(ev.pointerId);
+          try { pin.setPointerCapture(ev.pointerId); } catch (_) {}
           pin.classList.add("dragging");
           const startX = ev.clientX;
           let moved = false;
@@ -2546,18 +2712,27 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
             const nextBeats = [...(sc.beatStarts || [])];
             nextBeats[bi] = Number(newLocal.toFixed(2));
             nextBeats.sort((a, b) => a - b);
-            setSaveStatus("saving", "Saving...");
-            try {
-              const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { beatStarts: nextBeats });
-              S.project = data.project;
-              setSaveStatus("saved", "Saved");
-              renderTimeline();
-              reloadPreview(sc.startSec + newLocal);
-              showToast("Moved beat " + (bi + 1) + " to " + fmtTime(sc.startSec + newLocal));
-            } catch (err) {
-              setSaveStatus("error", "Couldn't save");
-              showToast("Couldn't save beat: " + err.message);
-            }
+            const saveBeats = () => trackSave((async () => {
+              syncSaveStatus({ saving: true });
+              try {
+                const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { beatStarts: nextBeats });
+                S.project = data.project;
+                delete failedSaveRunners.beats[sc.id];
+                S.lastFailedSave = hasFailedSaves() ? retryFailedSaves : null;
+                syncSaveStatus({ completing: true });
+                renderTimeline();
+                reloadPreview(sc.startSec + newLocal);
+                showToast("Moved beat " + (bi + 1) + " to " + fmtTime(sc.startSec + newLocal));
+                return true;
+              } catch (err) {
+                failedSaveRunners.beats[sc.id] = saveBeats;
+                S.lastFailedSave = retryFailedSaves;
+                syncSaveStatus({ completing: true });
+                showToast("Couldn't save beat: " + err.message);
+                return false;
+              }
+            })());
+            saveBeats();
           };
           pin.addEventListener("pointermove", onMove);
           pin.addEventListener("pointerup", onUp);
@@ -2688,11 +2863,13 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       const eff = getSceneEffective(sc);
       const wordCount = String(eff.narration || "").trim().split(/\\s+/).filter(Boolean).length;
 
+      const isSceneStale = Array.isArray(p.scenesStale) && p.scenesStale.includes(sc.id);
       const secScenes = document.createElement("div");
       secScenes.className = "section";
       secScenes.innerHTML =
         '<div class="sec-head"><span class="sec-title">Scene ' + (S.editingSceneIdx + 1) + ' of ' + p.scenes.length + '</span>' +
         '<span style="display:inline-flex;align-items:center;gap:6px;">' +
+        '<span class="pill-tag warn" id="storyStaleTag" style="' + (isSceneStale ? "" : "display:none;") + '">Needs rebuild</span>' +
         '<button type="button" class="link-btn" id="playingBadge" style="display:none;"></button>' +
         '<span class="field-hint">' + sc.durationSec.toFixed(1) + 's</span></span></div>';
       secScenes.appendChild(buildSceneTabs());
@@ -2708,7 +2885,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         '<div class="field"><label for="inpMustShow">On-screen facts <span class="field-hint">comma-separated</span></label><input type="text" id="inpMustShow" value="' + esc((eff.mustShowExact || []).join(", ")) + '" placeholder="e.g. 1831, 5,000 prints" /></div>' +
         '<div class="field"><label for="selSceneLayout">Visual layout</label><select id="selSceneLayout">' +
         c.layouts.map((l) => '<option value="' + esc(l.id) + '"' + (eff.layout === l.id ? " selected" : "") + ">" + esc(HUMAN_LAYOUT_NAMES[l.id] || cleanPresetName(l.name)) + "</option>").join("") +
-        "</select></div>";
+        "</select></div>" +
+        '<div class="help-note">Changing layout or on-screen facts updates the blueprint and flags this scene for visual rebuild in Code or CLI.</div>';
       drawerBody.appendChild(secForm);
 
       const syncStoryDraft = () => {
@@ -2835,6 +3013,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
           const latest = (S.project?.heroAssets || []).find((x) => x.id === h.id) || h;
           if (val === latest.code) delete S.drafts.heroCode[h.id];
           else S.drafts.heroCode[h.id] = val;
+          codeApplyError = false;
           updateRailDots();
           syncHeroFooter();
         };
@@ -2853,29 +3032,29 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
         $("btnDiscardHero").onclick = () => {
           delete S.drafts.heroCode[h.id];
+          codeApplyError = false;
           updateRailDots();
           renderDrawer();
         };
         $("btnApplyHero").onclick = async () => {
           $("heroErr").innerHTML = "";
           const sentCode = $("txtHeroCode").value;
-          setSaveStatus("saving", "Saving...");
+          codeApplyError = false;
+          syncSaveStatus({ saving: true });
           try {
             const data = await apiPost("/api/hero/" + encodeURIComponent(h.id), { code: sentCode });
             S.project = data.project;
             const curDraft = S.drafts.heroCode[h.id];
             if (curDraft === undefined || curDraft === sentCode) {
               delete S.drafts.heroCode[h.id];
-              setSaveStatus("saved", "Saved");
-            } else {
-              setSaveStatus("dirty", "Unapplied code");
             }
             updateRailDots();
             reloadPreview(S.playheadT);
             showToast("Updated " + h.name + " across all scenes");
             syncHeroFooter();
           } catch (err) {
-            setSaveStatus("error", "Couldn't save");
+            codeApplyError = true;
+            syncSaveStatus();
             $("heroErr").innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
           }
         };
@@ -3135,6 +3314,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         const latest = (S.project?.scenes || []).find((x) => x.id === sc.id) || sc;
         if (val === latest.code) delete S.drafts.code[sc.id];
         else S.drafts.code[sc.id] = val;
+        codeApplyError = false;
         updateRailDots();
         syncCodeFooter();
         const tabs = drawerBody.querySelectorAll(".scene-tab");
@@ -3149,6 +3329,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
       $("btnDiscardCode").onclick = () => {
         delete S.drafts.code[sc.id];
+        codeApplyError = false;
         updateRailDots();
         renderDrawer();
       };
@@ -3216,6 +3397,37 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         drawerBody.appendChild(secOpts);
       }
 
+      // Export Preflight Guard (unapplied code, stale narration audio, or stale visual scenes)
+      const unappliedCode = Object.keys(S.drafts.code).length > 0 || Object.keys(S.drafts.heroCode).length > 0;
+      const staleAudioBlocks = Boolean(p.audioOutOfDate && ["mp4", "webm", "slides"].includes(activeFmt.fmt));
+      const staleScenesList = Array.isArray(p.scenesStale) ? p.scenesStale : [];
+      const blockedByPreflight = unappliedCode || staleAudioBlocks || staleScenesList.length > 0;
+
+      if (blockedByPreflight) {
+        const secPre = document.createElement("div");
+        secPre.className = "section";
+        const msgs = [];
+        if (unappliedCode) msgs.push("Apply or discard your unapplied code edits before exporting.");
+        if (staleAudioBlocks) msgs.push("Narration script changed since audio was generated — regenerate narration in Sound first.");
+        if (staleScenesList.length > 0) {
+          const nums = staleScenesList.map((id) => { const m = String(id).match(/(\\d+)/); return m ? m[1] : id; });
+          msgs.push("Visual layout or facts changed for scene" + (nums.length > 1 ? "s " : " ") + nums.join(", ") + " — update scene code or rebuild before exporting.");
+        }
+        secPre.innerHTML =
+          '<div class="warn-banner" id="exportPreflightWarn">' +
+          '<div><strong>Resolve before exporting</strong></div>' +
+          msgs.map((m) => "<div>" + esc(m) + "</div>").join("") +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          (unappliedCode ? '<button type="button" class="btn-outline" id="btnGoCodeFix" style="height:28px;">Review code</button>' : "") +
+          (staleAudioBlocks ? '<button type="button" class="btn-outline" id="btnGoSoundFix" style="height:28px;">Go to Sound</button>' : "") +
+          (staleScenesList.length > 0 ? '<button type="button" class="btn-outline" id="btnGoStoryFix" style="height:28px;">Review scenes</button>' : "") +
+          "</div></div>";
+        drawerBody.appendChild(secPre);
+        if ($("btnGoCodeFix")) $("btnGoCodeFix").onclick = () => setStage(Object.keys(S.drafts.code).length ? "code" : "heroes");
+        if ($("btnGoSoundFix")) $("btnGoSoundFix").onclick = () => setStage("beats");
+        if ($("btnGoStoryFix")) $("btnGoStoryFix").onclick = () => setStage("code");
+      }
+
       // Active Job Status
       if (S.exportJob && (S.exportJob.status === "running" || S.exportJob.error)) {
         const secJob = document.createElement("div");
@@ -3243,7 +3455,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       const running = S.exportJob && S.exportJob.status === "running";
       drawerFoot.classList.remove("hidden");
       drawerFoot.innerHTML =
-        '<button type="button" class="btn-primary btn-full" id="btnRunExport"' + (running ? " disabled" : "") + ">" +
+        '<button type="button" class="btn-primary btn-full" id="btnRunExport"' + (running || blockedByPreflight ? " disabled" : "") + ">" +
         (running ? "Exporting..." : ("Export " + esc(activeFmt.title))) +
         "</button>";
       $("btnRunExport").onclick = () => triggerExport(activeFmt.fmt);
@@ -3260,7 +3472,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     const sentCode = ed.value;
     const errEl = $("sceneCodeErr");
     if (errEl) errEl.innerHTML = "";
-    setSaveStatus("saving", "Saving...");
+    codeApplyError = false;
+    syncSaveStatus({ saving: true });
     try {
       const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { code: sentCode });
       S.project = data.project;
@@ -3268,9 +3481,6 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       const stillMatches = curDraft === undefined || curDraft === sentCode;
       if (stillMatches) {
         delete S.drafts.code[sc.id];
-        setSaveStatus("saved", "Saved");
-      } else {
-        setSaveStatus("dirty", "Unapplied code");
       }
       updateRailDots();
       reloadPreview(sc.startSec + sc.durationSec * 0.5);
@@ -3278,13 +3488,19 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       const liveEd = $("txtSceneCode");
       if (stillMatches && liveEd && liveEd.getAttribute("data-scene-id") === sc.id) renderDrawer();
     } catch (err) {
-      setSaveStatus("error", "Couldn't save");
+      codeApplyError = true;
+      syncSaveStatus();
       if (errEl) errEl.innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
     }
   }
 
   async function triggerResynthesize(opts) {
     try {
+      const flush = await flushPendingSaves();
+      if (!flush.ok) {
+        showToast(flush.reason || "Pending edits failed to save — retry before regenerating narration");
+        return;
+      }
       const data = await apiPost("/api/audio/resynthesize", opts);
       S.audioJob = data.job;
       renderDrawer();
@@ -3313,14 +3529,43 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
   async function triggerExport(fmt) {
     try {
+      if (Object.keys(S.drafts.code).length > 0 || Object.keys(S.drafts.heroCode).length > 0) {
+        showToast("Apply or discard unapplied code changes before exporting");
+        return;
+      }
+      const flush = await flushPendingSaves();
+      if (!flush.ok) {
+        showToast(flush.reason || "Pending edits failed to save — retry before exporting");
+        if (S.stage === "export") renderDrawer();
+        return;
+      }
+      const needsAudio = fmt === "mp4" || fmt === "webm" || fmt === "slides";
+      if (needsAudio && S.project?.audioOutOfDate) {
+        showToast("Regenerate narration in Sound before exporting " + fmt.toUpperCase());
+        if (S.stage === "export") renderDrawer();
+        return;
+      }
+      if (Array.isArray(S.project?.scenesStale) && S.project.scenesStale.length > 0) {
+        showToast("Rebuild stale scenes before exporting");
+        if (S.stage === "export") renderDrawer();
+        return;
+      }
       const data = await apiPost("/api/export", {
         format: fmt,
         viewport: S.viewport,
         resolution: S.exportRes,
         mode: S.exportMode,
         includeSubtitles: S.captions,
-        includeSfx: S.sfxOn,
-        includeMusic: S.bgmOn,
+        includeSfx: !S.masterMuted && S.sfxOn,
+        includeMusic: !S.masterMuted && S.bgmOn,
+        audioMix: {
+          voiceMuted: S.masterMuted || !S.voiceOn,
+          voiceVolume: Number((S.voicePct / 100).toFixed(2)),
+          bgmEnabled: !S.masterMuted && S.bgmOn,
+          bgmVolume: Number((S.bgmPct / 100).toFixed(2)),
+          sfxEnabled: !S.masterMuted && S.sfxOn,
+          sfxVolume: Number((S.sfxPct / 100).toFixed(2)),
+        },
       });
       S.exportJob = data.job;
       updateRailDots();
@@ -3400,7 +3645,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     refreshTelemetry();
   };
   $("saveStatus").onclick = () => {
-    if (S.saveState === "error" && typeof S.lastFailedSave === "function") S.lastFailedSave();
+    if (S.saveState === "error" || hasFailedSaves()) retryFailedSaves();
   };
 
   $("btnPlay").onclick = () => {
@@ -3611,6 +3856,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     toggleDrawer,
     seekTo,
     triggerExport,
+    triggerResynthesize,
     refreshProject,
     startTour,
     closeTour,
