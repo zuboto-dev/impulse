@@ -3611,6 +3611,7 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
     try {
       const uiHtml = await (await fetch(`${studio.url}/`)).text();
       assert.ok(uiHtml.includes("Impulse Studio") && uiHtml.includes("__impulseStudio"));
+      assert.ok(uiHtml.includes("btnGuide") && uiHtml.includes("TOUR_STEPS"), "Studio UI must include interactive onboarding tour");
       assert.ok(!/https?:\/\//.test(uiHtml), "Studio UI must remain 100% self-contained without external http(s) URLs");
 
       // Security checks: CSRF text/plain, cross-origin, missing token must all be rejected

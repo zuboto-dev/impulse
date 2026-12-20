@@ -761,6 +761,104 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     opacity: 1;
     transform: translateY(0);
   }
+
+  /* Interactive Onboarding Tour */
+  .tour-ring {
+    position: fixed;
+    z-index: 90;
+    pointer-events: none;
+    border: 2px solid var(--accent);
+    border-radius: 6px;
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 0 9999px rgba(15, 23, 42, 0.34);
+    transition: top 220ms var(--ease-out), left 220ms var(--ease-out), width 220ms var(--ease-out), height 220ms var(--ease-out), opacity 160ms var(--ease-out);
+    opacity: 0;
+  }
+  html.dark .tour-ring {
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 0 9999px rgba(0, 0, 0, 0.52);
+  }
+  .tour-ring.visible { opacity: 1; }
+  .tour-card {
+    position: fixed;
+    z-index: 95;
+    width: 348px;
+    max-width: calc(100vw - 24px);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.24);
+    padding: 14px 16px;
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    transition: top 200ms var(--ease-out), left 200ms var(--ease-out);
+  }
+  .tour-card.visible { display: flex; }
+  .tour-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tour-step-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .tour-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .tour-body {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+  .tour-body strong { color: var(--ink); }
+  .tour-tip {
+    font-size: 11.5px;
+    color: var(--mute);
+    background: var(--surface-2);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+  .tour-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 4px;
+    border-top: 1px solid var(--rule);
+  }
+  .tour-dots {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .tour-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--rule-strong);
+  }
+  .tour-dot.active {
+    width: 16px;
+    border-radius: 3px;
+    background: var(--accent);
+  }
+  .tour-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
   @media (max-width: 1100px) {
     .workbench { grid-template-columns: 176px minmax(0, 1fr) 310px; }
   }
@@ -799,6 +897,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     </div>
 
     <div class="tb-right">
+      <button type="button" class="tool-btn" id="btnGuide" title="Interactive Studio Walkthrough (?)">Guide</button>
       <button type="button" class="tool-btn" id="btnXray" aria-pressed="false" title="Toggle Live DOM X-Ray (X)">X-Ray</button>
       <button type="button" class="tool-btn active" id="btnCc" aria-pressed="true" title="Toggle Captions (C)">CC</button>
       <button type="button" class="tool-btn active" id="btnSfx" aria-pressed="true" title="Toggle SFX (M)">SFX</button>
@@ -840,6 +939,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         <div class="kbd-row"><span>16:9 · 4:3 · 9:16</span><kbd>1 2 3</kbd></div>
         <div class="kbd-row"><span>DOM X-Ray</span><kbd>X</kbd></div>
         <div class="kbd-row"><span>Step Beats</span><kbd>&larr; &rarr;</kbd></div>
+        <div class="kbd-row"><span>Studio Guide</span><kbd>?</kbd></div>
       </div>
     </nav>
 
@@ -877,6 +977,23 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     </aside>
   </main>
 </div>
+<div class="tour-ring" id="tourRing" aria-hidden="true"></div>
+<div class="tour-card" id="tourCard" role="dialog" aria-modal="false" aria-labelledby="tourTitle">
+  <div class="tour-top">
+    <span class="tour-step-pill" id="tourStepPill">Step 1 / 7</span>
+    <button type="button" class="tool-btn" id="tourSkip" style="padding:2px 7px;font-size:11px;">Skip (Esc)</button>
+  </div>
+  <div class="tour-title" id="tourTitle"></div>
+  <p class="tour-body" id="tourBody"></p>
+  <div class="tour-tip" id="tourTip"></div>
+  <div class="tour-foot">
+    <div class="tour-dots" id="tourDots"></div>
+    <div class="tour-actions">
+      <button type="button" class="tool-btn" id="tourPrev">Back</button>
+      <button type="button" class="primary-btn" id="tourNext">Next</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -898,6 +1015,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     exportJob: null,
     pollTimer: null,
     telemetryTimer: null,
+    tourIdx: -1,
+    tourPreXray: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1582,10 +1701,185 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     if (b && b.setSfx) b.setSfx(S.sfx);
   };
 
+  const TOUR_STORAGE_KEY = "impulse_studio_onboarded_v1";
+  const TOUR_STEPS = [
+    {
+      selector: ".tb-center",
+      title: "1. One project, two surfaces & three screens",
+      body: "Switch between your narrated <strong>Video</strong> and interactive <strong>Browser Slides</strong>, and preview <strong>16:9</strong> desktop, <strong>4:3</strong> tablet, and <strong>9:16</strong> mobile in real time.",
+      tip: "Try pressing 1, 2, or 3 on your keyboard anytime to check responsive framing.",
+      onEnter() {
+        setStage("curate");
+        if (S.surface !== "video") setSurface("video");
+        setViewport("desktop");
+      },
+    },
+    {
+      selector: ".timeline",
+      title: "2. Scrub scenes and individual beats",
+      body: "Each block on the bottom filmstrip is a scene (<strong>S1–S5</strong>). Click a scene or its beat buttons (<strong>b1</strong>, <strong>b2</strong>, <strong>b3</strong>) to jump straight to that visual reveal.",
+      tip: "Press Space to play or pause, and Left / Right arrows to step beat by beat.",
+      onEnter() {
+        if (S.project?.scenes?.[0]) seekTo(S.project.scenes[0].startSec + 4.5, 0);
+      },
+    },
+    {
+      selector: ".inspector",
+      title: "3. Curate Video vs. Slides independently",
+      body: "Use the right panel to pick separate <strong>Opening (Head)</strong> and <strong>Ending (Tail)</strong> styles for Videos and Slides, swap across <strong>9 Visual Worlds</strong>, or toggle music — instant 0-cost hot reload.",
+      tip: "Example: Cold-Open Paradox for Video, Chapter Roadmap Cover + Q&A slide for Slides.",
+      onEnter() {
+        setStage("curate");
+      },
+    },
+    {
+      selector: ".inspector",
+      title: "4. Edit script, labels & beat timings",
+      body: "Switch to <strong>02 · Story &amp; Script</strong> (or <strong>04 · Audio &amp; Beats</strong>) in the left rail to tighten titles, narration copy, layout format, or beat timestamps without regenerating the whole video.",
+      tip: "All edits write atomically to your build's stages/ files and hot-reload the live stage.",
+      onEnter() {
+        setStage("story");
+      },
+    },
+    {
+      selector: ".inspector",
+      title: "5. Inspect Shared Hero Artwork Plates",
+      body: "In <strong>03 · Shared Hero Rigs</strong>, inspect the reusable master SVG plates mounted across scenes via <code>api.hero()</code> so boats, maps, and landmarks stay 100% identical across cuts.",
+      tip: "Editing a master hero plate updates every scene that mounts it simultaneously.",
+      onEnter() {
+        setStage("heroes");
+      },
+    },
+    {
+      selector: "#frameShell",
+      title: "6. Verify alignment live with DOM X-Ray",
+      body: "Click <strong>X-Ray</strong> (or press <strong>X</strong>) to reveal bounding boxes, the subtitle safety fence, live SVG node counts, and which master hero plate is mounted on screen.",
+      tip: "Great for catching mobile label overlaps or checking Hero Rig mounts before exporting.",
+      onEnter() {
+        setStage("curate");
+        if (!S.xray) $("btnXray").click();
+        if (S.project?.scenes?.length >= 4) seekTo(S.project.scenes[3].startSec + 8.0, 3);
+      },
+    },
+    {
+      selector: ".inspector",
+      title: "7. Export all formats in one click",
+      body: "Open <strong>06 · Export &amp; Deliver</strong> to render <strong>Browser Slides</strong>, <strong>MP4</strong>, <strong>WebM</strong>, <strong>GIF</strong>, <strong>PowerPoint .pptx</strong>, or <strong>Executive .pdf</strong> — each honoring your Video or Slides presets.",
+      tip: "You can reopen this walkthrough anytime by clicking Guide in the top bar or pressing ?.",
+      onEnter() {
+        if (S.xray !== S.tourPreXray) $("btnXray").click();
+        setStage("export");
+      },
+    },
+  ];
+
+  function positionTourUi() {
+    const ring = $("tourRing");
+    const card = $("tourCard");
+    if (S.tourIdx < 0 || S.tourIdx >= TOUR_STEPS.length) {
+      ring.classList.remove("visible");
+      card.classList.remove("visible");
+      return;
+    }
+    const step = TOUR_STEPS[S.tourIdx];
+    const target = document.querySelector(step.selector);
+    if (!target) return;
+    const r = target.getBoundingClientRect();
+    const pad = 4;
+    ring.style.top = Math.max(4, r.top - pad) + "px";
+    ring.style.left = Math.max(4, r.left - pad) + "px";
+    ring.style.width = Math.min(window.innerWidth - 8, r.width + pad * 2) + "px";
+    ring.style.height = Math.min(window.innerHeight - 8, r.height + pad * 2) + "px";
+    ring.classList.add("visible");
+
+    card.classList.add("visible");
+    const cw = card.offsetWidth || 348;
+    const ch = card.offsetHeight || 210;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left;
+    let top;
+
+    if (step.selector === ".inspector") {
+      // Place cleanly to the left of the right inspector, vertically centered
+      left = Math.max(16, r.left - cw - 18);
+      top = Math.max(60, Math.min(vh - ch - 20, r.top + 36));
+    } else if (step.selector === ".timeline") {
+      // Place directly above the timeline bar, centered
+      left = Math.max(16, Math.min(vw - cw - 16, r.left + (r.width - cw) / 2));
+      top = Math.max(60, r.top - ch - 18);
+    } else if (step.selector === ".tb-center") {
+      // Place cleanly below the top bar center
+      left = Math.max(16, Math.min(vw - cw - 16, r.left + (r.width - cw) / 2));
+      top = Math.min(vh - ch - 16, r.bottom + 14);
+    } else {
+      // Stage highlight: place in bottom-left of viewport over left rail/matte without covering canvas center
+      left = Math.max(16, Math.min(vw - cw - 16, r.left + 14));
+      top = Math.max(60, Math.min(vh - ch - 110, r.bottom - ch - 12));
+    }
+    card.style.left = Math.round(left) + "px";
+    card.style.top = Math.round(top) + "px";
+  }
+
+  function renderTourStep(idx) {
+    if (idx < 0 || idx >= TOUR_STEPS.length) {
+      closeTour(true);
+      return;
+    }
+    S.tourIdx = idx;
+    const step = TOUR_STEPS[idx];
+    if (typeof step.onEnter === "function") step.onEnter();
+    $("tourStepPill").textContent = "Step " + (idx + 1) + " / " + TOUR_STEPS.length;
+    $("tourTitle").textContent = step.title;
+    $("tourBody").innerHTML = step.body;
+    $("tourTip").textContent = step.tip;
+    $("tourPrev").disabled = idx === 0;
+    $("tourNext").textContent = idx === TOUR_STEPS.length - 1 ? "Finish" : "Next";
+    const dots = $("tourDots");
+    dots.innerHTML = TOUR_STEPS.map((_, di) => '<span class="tour-dot' + (di === idx ? " active" : "") + '"></span>').join("");
+    requestAnimationFrame(positionTourUi);
+  }
+
+  function startTour(idx = 0) {
+    S.tourPreXray = S.xray;
+    renderTourStep(idx);
+  }
+
+  function closeTour(markDone = true) {
+    if (S.tourIdx >= 0 && S.xray !== S.tourPreXray && S.tourIdx === 5) {
+      $("btnXray").click();
+    }
+    S.tourIdx = -1;
+    $("tourRing").classList.remove("visible");
+    $("tourCard").classList.remove("visible");
+    if (markDone) {
+      try { localStorage.setItem(TOUR_STORAGE_KEY, "1"); } catch (_) {}
+    }
+  }
+
+  $("btnGuide").onclick = () => startTour(0);
+  $("tourSkip").onclick = () => closeTour(true);
+  $("tourPrev").onclick = () => { if (S.tourIdx > 0) renderTourStep(S.tourIdx - 1); };
+  $("tourNext").onclick = () => {
+    if (S.tourIdx < TOUR_STEPS.length - 1) renderTourStep(S.tourIdx + 1);
+    else closeTour(true);
+  };
+  window.addEventListener("resize", () => { if (S.tourIdx >= 0) positionTourUi(); });
+
   // Keyboard shortcuts (instant, zero animation delay)
   document.addEventListener("keydown", (ev) => {
     const tag = (ev.target && ev.target.tagName || "").toUpperCase();
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (S.tourIdx >= 0) {
+      if (ev.key === "Escape") { ev.preventDefault(); closeTour(true); return; }
+      if (ev.key === "ArrowRight" || ev.key === "Enter") { ev.preventDefault(); $("tourNext").click(); return; }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); $("tourPrev").click(); return; }
+    }
+    if (ev.key === "?") {
+      ev.preventDefault();
+      startTour(0);
+      return;
+    }
     if (ev.code === "Space") {
       ev.preventDefault();
       $("btnPlay").click();
@@ -1631,6 +1925,9 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     seekTo,
     triggerExport,
     refreshProject,
+    startTour,
+    closeTour,
+    goToTourStep: renderTourStep,
     toggleXray: () => $("btnXray").click(),
     getState: () => ({
       surface: S.surface,
@@ -1640,6 +1937,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       xray: S.xray,
       captions: S.captions,
       sfx: S.sfx,
+      tourIdx: S.tourIdx,
       title: S.project?.title || "",
       sceneCount: S.project?.scenes?.length || 0,
       heroCount: S.project?.heroAssets?.length || 0,
@@ -1659,6 +1957,13 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     renderInspector();
     reloadPreview();
     S.telemetryTimer = setInterval(refreshTelemetry, 250);
+    // Auto-launch calm first-visit onboarding walkthrough (skipped if already completed or ?notour=1)
+    const params = new URLSearchParams(window.location.search || "");
+    let seenTour = false;
+    try { seenTour = localStorage.getItem(TOUR_STORAGE_KEY) === "1"; } catch (_) {}
+    if (!seenTour && params.get("notour") !== "1") {
+      setTimeout(() => startTour(0), 420);
+    }
   }
 
   init().catch((err) => {
