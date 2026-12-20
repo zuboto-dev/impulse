@@ -829,8 +829,13 @@ html.dark .${mountId}-wrap {
         fill: hit ? "rgba(225,29,72,0.25)" : "rgba(15,118,110,0.12)", stroke: hit ? "#e11d48" : "#0f766e", "stroke-width": hit ? 2 : 1,
       }));
     }
-    xrayEl.appendChild(api.el("rect", { x: 10, y: 8, width: 266, height: 22, rx: 2, fill: "rgba(15,23,42,0.88)" }));
-    xrayEl.appendChild(api.el("text", { x: 18, y: 23, fill: col ? "#fb7185" : "#2dd4bf", "font-size": 11.5, "font-weight": 700, "font-family": "ui-monospace,monospace" }, "DOM X-RAY (" + vpSpec.id + "): " + boxes.length + " labels | " + col + " overlaps"));
+    const badgeTxt = "DOM X-RAY (" + vpSpec.id + "): " + boxes.length + " labels | " + col + " overlaps";
+    const badgeW = Math.max(240, Math.round(badgeTxt.length * 6.9 + 18));
+    const badgeY = Math.max(8, vpSpec.subFenceY - 28);
+    const badgeG = api.el("g", { "data-imp-xray-badge": "1" });
+    badgeG.appendChild(api.el("rect", { x: 10, y: badgeY, width: badgeW, height: 22, rx: 3, fill: "rgba(15,23,42,0.9)" }));
+    badgeG.appendChild(api.el("text", { x: 18, y: badgeY + 15, fill: col ? "#fb7185" : "#2dd4bf", "font-size": 11, "font-weight": 700, "font-family": "ui-monospace,monospace" }, badgeTxt));
+    xrayEl.appendChild(badgeG);
   }
 
   function mount(i) {
@@ -1179,11 +1184,16 @@ html.dark .${mountId}-wrap {
 
   if (typeof ResizeObserver !== "undefined" && wrapEl) {
     const ro = new ResizeObserver((entries) => {
-      if (st.vpMode !== "auto") return;
       const w = entries[0]?.contentRect?.width || wrapEl.clientWidth || 960;
-      applyViewport(pickAutoVp(w));
+      if (st.vpMode === "auto") {
+        applyViewport(pickAutoVp(w));
+      } else {
+        renderAt(clock.currentTime());
+        if (st.xray) drawXray();
+      }
     });
     ro.observe(wrapEl);
+    if (frameEl && frameEl !== wrapEl) ro.observe(frameEl);
   }
 
   function isFullscreenActive() {
@@ -1315,6 +1325,36 @@ html.dark .${mountId}-wrap {
     },
     setVoiceMuted(muted) {
       if (audioEl) audioEl.muted = Boolean(muted);
+    },
+    setMasterMuted(muted) {
+      const m = Boolean(muted);
+      if (audioEl) audioEl.muted = m;
+      if (typeof sfx.setEnabled === "function") sfx.setEnabled(!m && (sfxOn || bgmOn));
+      if (m && typeof sfx.stopBgm === "function") sfx.stopBgm(0.08);
+      else if (!m && bgmOn && clock && clock.isPlaying()) syncBgm(true);
+    },
+    previewSegment(startSec, endSec) {
+      dismissCover();
+      const s0 = Math.max(0, Math.min(DATA.durationSec || 0, Number(startSec) || 0));
+      const s1 = Math.max(s0 + 0.4, Math.min(DATA.durationSec || s0 + 5, Number(endSec) || (s0 + 5)));
+      if (st._segTimer) { clearInterval(st._segTimer); st._segTimer = null; }
+      clock.seek(s0);
+      if (!clock.isPlaying()) {
+        clock.play();
+        syncPlayUi(true);
+        syncBgm(true);
+      }
+      st._segTimer = setInterval(() => {
+        if (!clock.isPlaying() || clock.currentTime() >= s1 - 0.05) {
+          clearInterval(st._segTimer);
+          st._segTimer = null;
+          if (clock.isPlaying()) {
+            clock.pause();
+            syncPlayUi(false);
+            syncBgm(false);
+          }
+        }
+      }, 60);
     },
     setVoiceVolume(vol) {
       if (audioEl) audioEl.volume = Math.max(0, Math.min(1, Number(vol) || 0));

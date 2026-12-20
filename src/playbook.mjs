@@ -552,7 +552,16 @@ export function sanitizeImpulseSceneJs(code) {
 }
 
 export function validateImpulseSceneJs(code, fnName) {
-  new Function("root", "api", code + `\nif (typeof ${fnName} !== "function") throw new Error("Missing ${fnName}");`);
+  const safeFn = String(fnName || "").trim();
+  if (!safeFn || !/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(safeFn)) {
+    throw new Error(`Invalid scene function name: ${fnName}`);
+  }
+  const src = String(code || "");
+  const fnDeclRe = new RegExp(`(?:\\bfunction\\s+${safeFn}\\s*\\(|\\b(?:const|let|var)\\s+${safeFn}\\s*=)`);
+  if (!fnDeclRe.test(src)) {
+    throw new Error(`Scene code must define function ${safeFn}(root, api)`);
+  }
+  new Function("root", "api", src + `\nif (typeof ${safeFn} !== "function") throw new Error("Missing ${safeFn}");`);
   const forbidden = [
     { name: "fetch(", re: /\bfetch\s*\(/ },
     { name: "XMLHttpRequest", re: /\bXMLHttpRequest\b/ },

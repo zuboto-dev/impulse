@@ -1,11 +1,13 @@
 /**
  * impulse/src/studio-ui.mjs — Zero-Dependency Impulse Studio Web UI (Apache-2.0)
  *
- * Tactile Swiss editorial studio workbench for end-to-end Impulse workflow inspection,
- * Head/Tail curation (independent Video vs. Slides presets), Shared Hero SVG Rig
- * inspection, beat scrubbing, live DOM X-Ray, scene code hot-reload, and 1-click export.
+ * Tactile Swiss editorial studio workbench with docked Left Stage Rail (72px) +
+ * Adjacent Left Editor Drawer (360px / 520px) + Full-Bleed Right Preview Stage &
+ * 132px Multi-Layer Timeline (ruler, proportional scene clips, draggable true-position
+ * beat markers, real narration waveform, 60fps draggable playhead, and full slide strip).
  *
- * 100% self-contained HTML/CSS/JS, zero external CDN/font requests, full light & dark mode parity.
+ * 100% self-contained HTML/CSS/JS, zero external CDN/font requests, zero http(s) URLs,
+ * full light & dark mode parity, draft-protected autosave, and WCAG AA contrast.
  */
 
 function escHtml(s) {
@@ -28,41 +30,49 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   :root {
     --bg: #f6f5f2;
     --surface: #ffffff;
-    --surface-2: #f1efe9;
-    --mat: #ebe8e1;
+    --surface-rail: #f7f6f2;
+    --surface-2: #efede7;
+    --surface-hover: #e8e5dd;
+    --mat: #eae7df;
     --ink: #141413;
     --ink-2: #3b3a36;
-    --mute: #6b6860;
-    --rule: #e3e0d8;
-    --rule-strong: #cdc8bd;
+    --mute: #615e57;
+    --rule: #e2dfd7;
+    --rule-strong: #c9c4b8;
     --accent: #0f766e;
-    --accent-soft: rgba(15, 118, 110, 0.1);
+    --accent-soft: rgba(15, 118, 110, 0.11);
     --accent-ink: #ffffff;
     --warn: #b45309;
+    --warn-soft: rgba(180, 83, 9, 0.12);
     --danger: #b91c1c;
-    --ok: #0f766e;
-    --shadow-stage: 0 12px 36px rgba(20, 20, 19, 0.1), 0 1px 3px rgba(20, 20, 19, 0.08);
+    --danger-soft: rgba(185, 28, 28, 0.1);
+    --shadow-stage: 0 10px 32px rgba(20, 20, 19, 0.09), 0 1px 3px rgba(20, 20, 19, 0.07);
+    --shadow-pop: 0 12px 32px rgba(20, 20, 19, 0.14), 0 1px 3px rgba(20, 20, 19, 0.08);
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   }
   html.dark {
-    --bg: #0c0f14;
-    --surface: #131822;
-    --surface-2: #19202d;
-    --mat: #090b0f;
+    --bg: #0f131a;
+    --surface: #151b24;
+    --surface-rail: #11161f;
+    --surface-2: #1c2432;
+    --surface-hover: #242e3f;
+    --mat: #10141b;
     --ink: #f1f5f9;
     --ink-2: #cbd5e1;
-    --mute: #8a97ab;
-    --rule: #212a38;
+    --mute: #94a3b8;
+    --rule: #232d3d;
     --rule-strong: #324055;
     --accent: #2dd4bf;
-    --accent-soft: rgba(45, 212, 191, 0.14);
+    --accent-soft: rgba(45, 212, 191, 0.15);
     --accent-ink: #081214;
     --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.16);
     --danger: #f87171;
-    --ok: #2dd4bf;
-    --shadow-stage: 0 18px 48px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --danger-soft: rgba(248, 113, 113, 0.14);
+    --shadow-stage: 0 16px 42px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
@@ -81,25 +91,74 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     font: inherit;
     color: inherit;
   }
-  input[type="range"] {
-    width: 100%;
-    accent-color: var(--accent);
-    cursor: pointer;
-  }
   button {
     cursor: pointer;
     border: 1px solid transparent;
     background: transparent;
-    border-radius: 4px;
+    border-radius: 6px;
     transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 110ms var(--ease-out);
   }
   button:active:not(:disabled) { transform: scale(0.97); }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button:disabled { opacity: 0.44; cursor: not-allowed; }
   button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
 
+  /* Custom Range Sliders — zero browser-blue, zero harsh dark track */
+  input[type="range"].mix-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  input[type="range"].mix-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--accent) var(--pct, 100%), var(--rule-strong) var(--pct, 100%));
+  }
+  input[type="range"].mix-slider.is-muted::-webkit-slider-runnable-track {
+    background: var(--rule-strong);
+  }
+  input[type="range"].mix-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--surface);
+    border: 2px solid var(--accent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    transition: transform 110ms var(--ease-out);
+  }
+  input[type="range"].mix-slider.is-muted::-webkit-slider-thumb {
+    border-color: var(--mute);
+  }
+  input[type="range"].mix-slider:hover::-webkit-slider-thumb { transform: scale(1.12); }
+  input[type="range"].mix-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--rule-strong);
+    border: 0;
+  }
+  input[type="range"].mix-slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  input[type="range"].mix-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--surface);
+    border: 2px solid var(--accent);
+  }
+
+  /* Shell Layout */
   .app {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -108,16 +167,16 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     width: 100vw;
   }
 
-  /* Top bar */
+  /* Top Bar (48px — clean 3 zones) */
   .topbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 12px;
-    padding: 0 14px;
+    padding: 0 12px 0 16px;
     background: var(--surface);
     border-bottom: 1px solid var(--rule);
-    z-index: 20;
+    z-index: 30;
   }
   .tb-left {
     display: flex;
@@ -125,44 +184,54 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     gap: 10px;
     min-width: 0;
   }
-  .brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-weight: 700;
-    font-size: 13px;
-    letter-spacing: -0.015em;
-    flex-shrink: 0;
-  }
   .brand-mark {
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
     background: var(--ink);
     color: var(--surface);
     display: grid;
     place-items: center;
-  }
-  .tb-sep {
-    width: 1px;
-    height: 18px;
-    background: var(--rule);
     flex-shrink: 0;
   }
   .proj-title {
     font-weight: 600;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    max-width: 360px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--ink);
   }
-  .proj-meta {
+  .save-pill {
     font-size: 11px;
+    font-weight: 500;
     color: var(--mute);
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: transparent;
+    border: 0;
   }
+  .save-pill.is-saving { color: var(--ink-2); }
+  .save-pill.is-dirty { color: var(--warn); background: var(--warn-soft); }
+  .save-pill.is-error { color: var(--danger); background: var(--danger-soft); cursor: pointer; }
+  .save-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mute);
+    opacity: 0.6;
+  }
+  .save-pill.is-saving .save-dot { background: var(--accent); opacity: 1; }
+  .save-pill.is-dirty .save-dot { background: var(--warn); opacity: 1; }
+  .save-pill.is-error .save-dot { background: var(--danger); opacity: 1; }
+
   .tb-center {
     display: flex;
     align-items: center;
@@ -170,169 +239,789 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
   .seg {
     display: inline-flex;
-    padding: 2px;
+    align-items: center;
+    height: 32px;
+    padding: 3px;
     background: var(--surface-2);
     border: 1px solid var(--rule);
-    border-radius: 5px;
+    border-radius: 6px;
     gap: 2px;
   }
   .seg button {
-    padding: 4px 10px;
+    height: 24px;
+    padding: 0 10px;
     font-size: 12px;
     font-weight: 500;
     color: var(--mute);
-    border-radius: 3px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
   }
+  .seg button:hover:not(.active) { color: var(--ink); }
   .seg button.active {
     background: var(--surface);
     color: var(--ink);
     border-color: var(--rule);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   }
+
   .tb-right {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 8px;
+    position: relative;
   }
-  .tool-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 5px 9px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--ink-2);
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
     border: 1px solid var(--rule);
     background: var(--surface);
-  }
-  .tool-btn:hover { background: var(--surface-2); }
-  .tool-btn.active {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .primary-btn {
+    color: var(--ink-2);
+    border-radius: 6px;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    font-size: 12px;
-    font-weight: 600;
-    background: var(--accent);
-    color: var(--accent-ink);
-    border-color: var(--accent);
-  }
-  .primary-btn:hover { filter: brightness(1.06); }
-
-  /* Main 3-pane workbench */
-  .workbench {
-    display: grid;
-    grid-template-columns: 212px minmax(0, 1fr) 364px;
-    min-height: 0;
-    height: 100%;
-  }
-
-  /* Left workflow stage rail */
-  .rail {
-    background: var(--surface);
-    border-right: 1px solid var(--rule);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    padding: 10px 8px;
-    gap: 4px;
-    overflow-y: auto;
-  }
-  .rail-head {
-    padding: 4px 8px 6px;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--mute);
-    letter-spacing: 0.02em;
-  }
-  .stage-btn {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    text-align: left;
-    padding: 8px 9px;
-    border-radius: 5px;
-    color: var(--ink-2);
-  }
-  .stage-btn:hover { background: var(--surface-2); }
-  .stage-btn.active {
-    background: var(--accent-soft);
-    color: var(--ink);
-    border-color: rgba(15, 118, 110, 0.25);
-  }
-  html.dark .stage-btn.active {
-    border-color: rgba(45, 212, 191, 0.35);
-  }
-  .stage-num {
-    width: 22px;
-    height: 22px;
-    border-radius: 4px;
-    border: 1px solid var(--rule-strong);
-    display: grid;
-    place-items: center;
-    font-size: 10.5px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    color: var(--mute);
+    justify-content: center;
     flex-shrink: 0;
   }
-  .stage-btn.active .stage-num {
-    background: var(--accent);
-    color: var(--accent-ink);
-    border-color: var(--accent);
+  .icon-btn:hover { background: var(--surface-2); color: var(--ink); }
+  .icon-btn.neutral-on {
+    background: var(--surface-2);
+    border-color: var(--rule-strong);
+    color: var(--ink);
   }
-  .stage-copy {
-    min-width: 0;
-    flex: 1;
-  }
-  .stage-name {
+  .btn-outline {
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12px;
     font-weight: 600;
-    font-size: 12.5px;
-    line-height: 1.25;
-  }
-  .stage-sub {
-    font-size: 11px;
-    color: var(--mute);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
-  .rail-foot {
-    margin-top: auto;
-    padding: 10px 8px 4px;
-    border-top: 1px solid var(--rule);
-    font-size: 11px;
-    color: var(--mute);
-    display: grid;
+  .btn-outline:hover:not(:disabled) { background: var(--surface-2); }
+  .btn-primary {
+    height: 32px;
+    padding: 0 14px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-ink);
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn-primary.is-open {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--rule-strong);
+  }
+  .btn-primary.is-open:hover:not(:disabled) {
+    filter: none;
+    background: var(--surface-2);
+  }
+  .btn-full { width: 100%; }
+
+  /* Popovers (Help & Overflow Menu) */
+  .popover {
+    position: fixed;
+    top: 52px;
+    right: 12px;
+    width: 264px;
+    background: var(--surface);
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
+    padding: 8px;
+    z-index: 60;
+    display: none;
+    flex-direction: column;
     gap: 4px;
+  }
+  .popover.open { display: flex; }
+  .pop-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    color: var(--ink);
+    text-align: left;
+  }
+  .pop-item:hover { background: var(--surface-2); }
+  .pop-sep { height: 1px; background: var(--rule); margin: 4px 0; }
+  .pop-head {
+    padding: 4px 10px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mute);
+  }
+  .kbd-list {
+    padding: 4px 10px 6px;
+    display: grid;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
   }
   .kbd-row {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 8px;
   }
   kbd {
     font-family: var(--mono);
-    font-size: 10px;
-    padding: 1px 4px;
+    font-size: 11px;
+    padding: 1px 5px;
     border: 1px solid var(--rule-strong);
+    border-radius: 4px;
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+  .pop-badge {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--mute);
+  }
+  .pop-badge.on { color: var(--accent); font-weight: 600; }
+
+  /* Main Workbench: 72px Left Rail + 360px/520px Left Drawer + Flexible Canvas/Timeline */
+  .workbench {
+    position: relative;
+    display: grid;
+    grid-template-columns: 72px 360px minmax(0, 1fr);
+    min-height: 0;
+    height: 100%;
+  }
+  .workbench.drawer-wide {
+    grid-template-columns: 72px 520px minmax(0, 1fr);
+  }
+  .workbench.drawer-collapsed {
+    grid-template-columns: 72px 0px minmax(0, 1fr);
+  }
+
+  /* Left Stage Rail (72px) — Joined Seamlessly to Drawer */
+  .rail {
+    background: var(--surface-rail);
+    border-right: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px 0;
+    gap: 2px;
+    min-height: 0;
+    z-index: 12;
+  }
+  .stage-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 58px;
+    padding: 6px 4px;
+    border-radius: 0;
+    border: 0;
+    border-left: 2px solid transparent;
+    color: var(--mute);
+    background: transparent;
+  }
+  .stage-btn:hover {
+    color: var(--ink);
+    background: var(--surface-2);
+  }
+  .stage-btn.active {
+    background: var(--surface);
+    color: var(--ink);
+    border-left: 2px solid var(--accent);
+    margin-right: -1px;
+    padding-right: 5px;
+    z-index: 2;
+  }
+  .workbench.drawer-collapsed .stage-btn.active {
+    margin-right: 0;
+    padding-right: 4px;
+    background: var(--surface-2);
+  }
+  .stage-btn svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+  .stage-btn.active svg { color: var(--accent); }
+  .stage-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+  .stage-dot {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: none;
+  }
+  .stage-dot.edited { display: block; background: var(--accent); }
+  .stage-dot.stale { display: block; background: var(--warn); }
+  .stage-dot.error { display: block; background: var(--danger); }
+
+  /* Adjacent Left Editor Drawer (360px / 520px) */
+  .drawer {
+    background: var(--surface);
+    border-right: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    z-index: 10;
+  }
+  .workbench.drawer-collapsed .drawer {
+    border-right: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .drawer-head {
+    flex: 0 0 52px;
+    height: 52px;
+    padding: 0 12px 0 16px;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--surface);
+  }
+  .drawer-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .drawer-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pill-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--mute);
+    white-space: nowrap;
+  }
+  .pill-tag.warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .drawer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .drawer-foot {
+    flex: 0 0 56px;
+    height: 56px;
+    padding: 0 16px;
+    border-top: 1px solid var(--rule);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .drawer-foot.hidden { display: none; }
+
+  /* Get Started Checklist (Calm, non-blocking, inside drawer top) */
+  .checklist {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .checklist-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .checklist-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .checklist-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mute);
+    font-variant-numeric: tabular-nums;
+  }
+  .checklist-dismiss {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    color: var(--mute);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+  }
+  .checklist-dismiss:hover { background: var(--surface-2); color: var(--ink); }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 26px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: var(--ink-2);
+    text-align: left;
+  }
+  .check-row:hover { background: var(--surface-2); color: var(--ink); }
+  .check-row.done { color: var(--mute); }
+  .check-row.done span.check-txt { text-decoration: line-through; }
+  .check-box {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1.5px solid var(--rule-strong);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    color: var(--accent-ink);
+  }
+  .check-row.done .check-box {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  /* Hairline-divided Drawer Sections (NO nested cards inside panels!) */
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .section + .section {
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+  }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sec-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .link-btn {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--accent);
+    padding: 2px 4px;
+    border-radius: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .link-btn:hover { background: var(--accent-soft); }
+
+  /* Form Controls (32px height, 6px radius, 12px labels, 13px inputs) */
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .field label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .field-hint {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--mute);
+    font-variant-numeric: tabular-nums;
+  }
+  .field input[type="text"],
+  .field select {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .field textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.48;
+    min-height: 104px;
+    resize: vertical;
+  }
+  .field textarea.code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.45;
+    min-height: 420px;
+    tab-size: 2;
+  }
+  .row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .help-note {
+    font-size: 12px;
+    color: var(--mute);
+    line-height: 1.45;
+  }
+
+  /* Scene Strip Tabs inside Story / Code */
+  .scene-tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .scene-tab {
+    height: 28px;
+    min-width: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    position: relative;
+  }
+  .scene-tab:hover:not(.active) { background: var(--surface-2); }
+  .scene-tab.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .scene-tab.has-draft::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--warn);
+  }
+  .scene-tab.active.has-draft::after { background: var(--accent-ink); }
+
+  /* Visual World Swatches */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .theme-swatch {
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 6px;
+    background: var(--bg);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .theme-swatch:hover { border-color: var(--rule-strong); }
+  .theme-swatch.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+    background: var(--surface);
+  }
+  .swatch-bar {
+    height: 16px;
     border-radius: 3px;
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    display: flex;
+    overflow: hidden;
+  }
+  .swatch-name {
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+
+  /* Artwork Plates (Clean Hairline Rows) */
+  .art-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .art-item + .art-item {
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+  }
+  .art-thumb {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    display: block;
+    border-radius: 6px;
+    border: 1px solid var(--rule);
+    background: var(--mat);
+  }
+  .art-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .art-usage {
+    font-size: 12px;
+    color: var(--mute);
+  }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 999px;
     background: var(--surface-2);
     color: var(--ink-2);
   }
 
-  /* Center stage + scrubber */
+  /* Sound Mixer Channels — Identical Rows (0-100) */
+  .mix-row {
+    display: grid;
+    grid-template-columns: 20px 52px 28px minmax(0, 1fr) 36px;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+  }
+  .mix-icon {
+    color: var(--mute);
+    display: grid;
+    place-items: center;
+  }
+  .mix-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .mix-mute {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid var(--rule);
+    background: var(--surface-2);
+    color: var(--ink);
+    display: grid;
+    place-items: center;
+  }
+  .mix-mute:hover { background: var(--surface-hover); }
+  .mix-mute.muted {
+    background: transparent;
+    color: var(--mute);
+    border-color: var(--rule);
+  }
+  .mix-pct {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    color: var(--ink-2);
+  }
+  .mix-pct.muted { color: var(--mute); }
+
+  .sfx-chips {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  .sfx-chip {
+    flex: 1 1 auto;
+    height: 30px;
+    padding: 0 7px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .sfx-chip svg { flex-shrink: 0; }
+  .sfx-chip:hover {
+    background: var(--surface-2);
+    border-color: var(--rule-strong);
+    color: var(--ink);
+  }
+
+  /* Export Format Selector & Single-Line Finished Files */
+  .exp-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .exp-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg);
+    text-align: left;
+  }
+  .exp-opt:hover { border-color: var(--rule-strong); background: var(--surface-2); }
+  .exp-opt.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+    background: var(--surface);
+  }
+  .exp-opt-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+  .exp-opt strong { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .exp-opt span { font-size: 11.5px; color: var(--mute); }
+  .exp-radio {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1.5px solid var(--rule-strong);
+    flex-shrink: 0;
+  }
+  .exp-opt.selected .exp-radio {
+    border-color: var(--accent);
+    border-width: 4px;
+  }
+
+  .file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: 12px;
+  }
+  .file-row:last-child { border-bottom: 0; }
+  .file-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .file-size {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--mute);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .file-acts {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .file-acts a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .file-acts a:hover { text-decoration: underline; }
+
+  .err-banner {
+    padding: 8px 10px;
+    border: 1px solid var(--danger);
+    border-radius: 6px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 11.5px;
+    font-family: var(--mono);
+    white-space: pre-wrap;
+  }
+
+  /* Right Preview Stage + 132px Timeline */
   .stage-col {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 92px;
+    grid-template-rows: minmax(0, 1fr) 132px;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
@@ -344,32 +1033,32 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 20px 24px;
+    padding: 24px;
     min-height: 0;
     min-width: 0;
     overflow: hidden;
   }
   .stage-frame-shell {
     position: relative;
-    flex-shrink: 1;
+    flex-shrink: 0;
     background: var(--surface);
     border: 1px solid var(--rule-strong);
     border-radius: 4px;
     box-shadow: var(--shadow-stage);
     overflow: hidden;
-    transition: width 180ms var(--ease-out), height 180ms var(--ease-out);
   }
+  /* Exact 100cqw/100cqh (content-box inside 24px viewport padding) -> 960x540 at 1440x900! */
   .stage-frame-shell.vp-desktop {
-    width: min(calc(100cqw - 48px), calc((100cqh - 48px) * 16 / 9));
-    height: min(calc(100cqh - 48px), calc((100cqw - 48px) * 9 / 16));
+    width: min(100cqw, calc(100cqh * 16 / 9));
+    height: min(100cqh, calc(100cqw * 9 / 16));
   }
   .stage-frame-shell.vp-tablet {
-    width: min(calc(100cqw - 48px), calc((100cqh - 48px) * 4 / 3));
-    height: min(calc(100cqh - 48px), calc((100cqw - 48px) * 3 / 4));
+    width: min(100cqw, calc(100cqh * 4 / 3));
+    height: min(100cqh, calc(100cqw * 3 / 4));
   }
   .stage-frame-shell.vp-mobile {
-    height: min(calc(100cqh - 40px), calc((100cqw - 48px) * 16 / 9));
-    width: min(calc(100cqw - 48px), calc((100cqh - 40px) * 9 / 16));
+    width: min(100cqw, calc(100cqh * 9 / 16));
+    height: min(100cqh, calc(100cqw * 16 / 9));
   }
   .stage-frame-shell iframe {
     display: block;
@@ -380,14 +1069,14 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
   .xray-hud {
     position: absolute;
-    top: 8px;
+    top: 6px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 14;
     background: rgba(15, 23, 42, 0.92);
     color: #f8fafc;
-    border: 1px solid rgba(45, 212, 191, 0.55);
-    border-radius: 4px;
+    border: 1px solid rgba(45, 212, 191, 0.5);
+    border-radius: 6px;
     padding: 4px 10px;
     font-family: var(--mono);
     font-size: 11px;
@@ -396,352 +1085,319 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     align-items: center;
     white-space: nowrap;
     pointer-events: none;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
   }
   .xray-hud.visible { display: inline-flex; }
   .xray-hud b { color: #2dd4bf; font-weight: 600; }
 
-  /* Filmstrip & Beat Scrubber */
+  /* 132px Multi-Layer Timeline */
   .timeline {
+    height: 132px;
     background: var(--surface);
     border-top: 1px solid var(--rule);
-    padding: 8px 14px 10px;
+    padding: 6px 16px 10px;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 6px;
     min-width: 0;
-    overflow: hidden;
+    user-select: none;
   }
-  .tl-bar {
+  .tl-controls {
+    height: 36px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
   }
-  .tl-controls {
+  .tl-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .tl-play {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--surface);
+    border: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .tl-play:hover { opacity: 0.88; }
+  .tl-step {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .tl-step:hover { background: var(--surface-2); color: var(--ink); }
+  .tl-clock {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
+    padding-left: 4px;
+    white-space: nowrap;
+  }
+  .tl-right {
     display: flex;
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
   }
-  .tl-clock {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink-2);
-    min-width: 84px;
-  }
-  .tl-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--ink);
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .tl-track {
-    display: flex;
-    gap: 4px;
-    height: 36px;
-    align-items: stretch;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .tl-seg {
-    position: relative;
-    min-width: 0;
-    background: var(--surface-2);
+  .tl-speed {
+    height: 28px;
+    padding: 0 8px;
     border: 1px solid var(--rule);
-    border-radius: 4px;
-    padding: 3px 7px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    text-align: left;
-    overflow: hidden;
-  }
-  .tl-seg:hover { border-color: var(--rule-strong); }
-  .tl-seg.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .tl-seg-top {
-    display: flex;
-    justify-content: space-between;
-    font-size: 10.5px;
-    font-weight: 600;
-    color: var(--ink-2);
-    gap: 4px;
-  }
-  .tl-seg-name {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .tl-beats {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-  }
-  .beat-dot {
-    font-family: var(--mono);
-    font-size: 9.5px;
-    padding: 1px 4px;
-    border-radius: 2px;
+    border-radius: 6px;
     background: var(--surface);
-    border: 1px solid var(--rule-strong);
-    color: var(--mute);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
   }
-  .beat-dot:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+  .tl-toggle {
+    height: 28px;
+    padding: 0 9px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--mute);
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .tl-toggle:hover { background: var(--surface-2); color: var(--ink); }
+  .tl-toggle.on {
+    background: var(--surface-2);
+    border-color: var(--rule-strong);
+    color: var(--ink);
   }
 
-  /* Right Contextual Inspector */
-  .inspector {
-    background: var(--surface);
-    border-left: 1px solid var(--rule);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  .insp-head {
-    padding: 11px 14px;
-    border-bottom: 1px solid var(--rule);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .insp-title {
-    font-weight: 700;
-    font-size: 13px;
-  }
-  .insp-sub {
-    font-size: 11px;
-    color: var(--mute);
-  }
-  .insp-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .field label {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--ink-2);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .field label span.hint {
-    font-weight: 400;
-    color: var(--mute);
-    font-size: 11px;
-  }
-  .field input[type="text"],
-  .field input[type="number"],
-  .field select,
-  .field textarea {
+  /* Video Timeline Track (14px ruler + 42px clips + 24px waveform = 80px) */
+  .tl-track-wrap {
+    position: relative;
+    height: 80px;
     width: 100%;
-    padding: 7px 9px;
-    border: 1px solid var(--rule-strong);
-    border-radius: 4px;
-    background: var(--bg);
-    color: var(--ink);
-    font-size: 12.5px;
-  }
-  .field textarea {
-    resize: vertical;
-    min-height: 76px;
-    line-height: 1.45;
-  }
-  .field textarea.code {
-    font-family: var(--mono);
-    font-size: 11px;
-    min-height: 240px;
-    line-height: 1.42;
-    tab-size: 2;
-  }
-  .group-box {
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    padding: 11px;
-    background: var(--bg);
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    cursor: pointer;
   }
-  .group-title {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--ink);
+  .tl-ruler {
+    position: relative;
+    height: 14px;
+    border-bottom: 1px solid var(--rule);
+    overflow: hidden;
+  }
+  .tl-tick {
+    position: absolute;
+    top: 0;
+    height: 100%;
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    padding-left: 4px;
+    border-left: 1px solid var(--rule-strong);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: var(--mute);
+    pointer-events: none;
   }
-  .badge {
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 2px 6px;
-    border-radius: 3px;
+  .tl-clips {
+    position: relative;
+    height: 42px;
+    display: flex;
+    gap: 3px;
+    padding: 2px 0;
+    min-width: 0;
+  }
+  .tl-clip {
+    container-type: inline-size;
+    position: relative;
+    height: 38px;
+    min-width: 0;
     background: var(--surface-2);
     border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 4px 7px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .tl-clip:hover { border-color: var(--rule-strong); }
+  .tl-clip.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .tl-clip-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.22;
+    white-space: normal;
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+  .tl-clip-dur {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--mute);
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.22;
+  }
+  @container (max-width: 185px) {
+    .tl-clip-dur { display: none; }
+  }
+
+  /* True-Position Draggable Beat Markers (8px diamond at clip/wave seam, 24px hit area) */
+  .tl-beats-layer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 44px;
+    height: 24px;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .beat-pin {
+    position: absolute;
+    top: 0;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: auto;
+    display: grid;
+    place-items: center;
+    cursor: ew-resize;
+  }
+  .beat-pin:active { transform: none; }
+  .beat-diamond {
+    width: 8px;
+    height: 8px;
+    transform: rotate(45deg);
+    border-radius: 1.5px;
+    background: var(--surface);
+    border: 1.5px solid var(--ink-2);
+    transition: transform 110ms var(--ease-out), border-color 110ms var(--ease-out), background-color 110ms var(--ease-out);
+  }
+  .beat-pin:hover .beat-diamond,
+  .beat-pin.dragging .beat-diamond {
+    transform: rotate(45deg) scale(1.25);
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  /* 24px Real Narration Waveform */
+  .tl-wave {
+    position: relative;
+    height: 24px;
+    width: 100%;
+    border-top: 1px solid var(--rule);
+    background: var(--bg);
+    border-radius: 0 0 4px 4px;
+    overflow: hidden;
+  }
+  .tl-wave canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* 2px Accent Playhead spanning ruler + clips + waveform */
+  .tl-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0%;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 6;
+  }
+  .tl-playhead::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: -5px;
+    width: 12px;
+    height: 10px;
+    background: var(--accent);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  /* Slides Timeline Strip (one tile per actual slide: Cover + Scenes + Closing) */
+  .tl-slides {
+    height: 80px;
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+    overflow-x: auto;
+    padding: 4px 0;
+  }
+  .slide-tile {
+    flex: 1 1 0;
+    min-width: 104px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: left;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .slide-tile:hover { border-color: var(--rule-strong); background: var(--surface-2); }
+  .slide-tile.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+    background: var(--accent-soft);
+  }
+  .slide-tile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
     color: var(--mute);
     font-variant-numeric: tabular-nums;
   }
-  .badge.accent {
-    background: var(--accent-soft);
-    border-color: rgba(15, 118, 110, 0.3);
-    color: var(--accent);
-  }
-  .theme-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .theme-swatch {
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    padding: 6px;
-    background: var(--surface);
-    text-align: left;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .theme-swatch:hover { border-color: var(--rule-strong); }
-  .theme-swatch.active {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-  .swatch-bar {
-    height: 14px;
-    border-radius: 2px;
-    border: 1px solid rgba(128, 128, 128, 0.25);
-    display: flex;
-    overflow: hidden;
-  }
-  .swatch-name {
-    font-size: 10.5px;
+  .slide-tile.active .slide-tile-top { color: var(--accent); }
+  .slide-tile-title {
+    font-size: 11.5px;
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.25;
     color: var(--ink);
-  }
-  .hero-card {
-    border: 1px solid var(--rule);
-    border-radius: 5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    background: var(--bg);
-  }
-  .hero-card img {
-    display: block;
-    width: 100%;
-    height: auto;
-    border-bottom: 1px solid var(--rule);
-  }
-  .hero-card-body {
-    padding: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .layer-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .layer-chip {
-    font-family: var(--mono);
-    font-size: 10px;
-    padding: 2px 5px;
-    border-radius: 3px;
-    background: var(--surface);
-    border: 1px solid var(--rule);
-    color: var(--ink-2);
-  }
-  .export-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .export-card {
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    padding: 10px;
-    background: var(--surface);
-    text-align: left;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .export-card:hover {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .export-card strong { font-size: 12.5px; color: var(--ink); }
-  .export-card span { font-size: 11px; color: var(--mute); }
-  .file-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 9px;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    background: var(--surface);
-    font-size: 11.5px;
-  }
-  .file-row a {
-    color: var(--accent);
-    text-decoration: none;
-    font-weight: 600;
-  }
-  .file-row a:hover { text-decoration: underline; }
-  .err-banner {
-    padding: 8px 10px;
-    border: 1px solid var(--danger);
-    border-radius: 4px;
-    background: rgba(185, 28, 28, 0.08);
-    color: var(--danger);
-    font-size: 11.5px;
-    font-family: var(--mono);
-    white-space: pre-wrap;
-  }
-  .row-2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .scene-picker {
-    display: flex;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-  .scene-pill {
-    padding: 4px 8px;
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    font-size: 11.5px;
-    font-weight: 600;
-    background: var(--bg);
-    color: var(--mute);
-  }
-  .scene-pill.active {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
   }
 
   /* Toast */
@@ -751,7 +1407,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     bottom: 16px;
     z-index: 99;
     padding: 9px 13px;
-    border-radius: 5px;
+    border-radius: 6px;
     background: var(--ink);
     color: var(--surface);
     font-size: 12px;
@@ -760,112 +1416,60 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     opacity: 0;
     transform: translateY(8px);
     pointer-events: none;
-    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
   }
-  .toast.show {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  .toast.show { opacity: 1; transform: translateY(0); }
 
-  /* Interactive Onboarding Tour */
+  /* Optional Quick Tour (only launched from ? menu — never auto-blocks!) */
   .tour-ring {
     position: fixed;
     z-index: 90;
     pointer-events: none;
     border: 2px solid var(--accent);
     border-radius: 6px;
-    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 0 9999px rgba(15, 23, 42, 0.34);
-    transition: top 220ms var(--ease-out), left 220ms var(--ease-out), width 220ms var(--ease-out), height 220ms var(--ease-out), opacity 160ms var(--ease-out);
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 0 9999px rgba(15, 23, 42, 0.28);
+    transition: top 200ms var(--ease-out), left 200ms var(--ease-out), width 200ms var(--ease-out), height 200ms var(--ease-out), opacity 150ms var(--ease-out);
     opacity: 0;
-  }
-  html.dark .tour-ring {
-    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 0 9999px rgba(0, 0, 0, 0.52);
   }
   .tour-ring.visible { opacity: 1; }
   .tour-card {
     position: fixed;
     z-index: 95;
-    width: 348px;
+    width: 320px;
     max-width: calc(100vw - 24px);
     background: var(--surface);
     color: var(--ink);
     border: 1px solid var(--rule-strong);
-    border-radius: 6px;
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.24);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
     padding: 14px 16px;
     display: none;
     flex-direction: column;
     gap: 10px;
-    transition: top 200ms var(--ease-out), left 200ms var(--ease-out);
   }
   .tour-card.visible { display: flex; }
-  .tour-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .tour-step-pill {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 3px;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .tour-title {
-    font-size: 13.5px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-  }
-  .tour-body {
-    margin: 0;
-    font-size: 12.5px;
-    line-height: 1.5;
-    color: var(--ink-2);
-  }
-  .tour-body strong { color: var(--ink); }
-  .tour-tip {
-    font-size: 11.5px;
-    color: var(--mute);
-    background: var(--surface-2);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    padding: 6px 8px;
-  }
-  .tour-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-top: 4px;
-    border-top: 1px solid var(--rule);
-  }
-  .tour-dots {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-  }
-  .tour-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--rule-strong);
-  }
-  .tour-dot.active {
-    width: 16px;
-    border-radius: 3px;
-    background: var(--accent);
-  }
-  .tour-actions {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
+  .tour-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tour-step-pill { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--accent); }
+  .tour-title { font-size: 13.5px; font-weight: 700; color: var(--ink); }
+  .tour-body { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+  .tour-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; border-top: 1px solid var(--rule); }
+  .tour-actions { display: flex; gap: 6px; }
+
   @media (max-width: 1100px) {
-    .workbench { grid-template-columns: 176px minmax(0, 1fr) 310px; }
+    .workbench,
+    .workbench.drawer-wide {
+      grid-template-columns: 72px minmax(0, 1fr);
+    }
+    .drawer {
+      position: absolute;
+      left: 72px;
+      top: 0;
+      bottom: 0;
+      width: 360px;
+      box-shadow: var(--shadow-pop);
+    }
+    .workbench.drawer-wide .drawer { width: min(520px, calc(100vw - 88px)); }
+    .workbench.drawer-collapsed .drawer { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; }
@@ -876,25 +1480,24 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 <div class="app" id="studioApp">
   <header class="topbar">
     <div class="tb-left">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8">
-            <polygon points="4,2.5 13,8 4,13.5" fill="currentColor" stroke="none"/>
-          </svg>
-        </span>
-        <span>Impulse Studio</span>
-      </div>
-      <span class="tb-sep"></span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
+          <polygon points="4.5,2.5 13,8 4.5,13.5"/>
+        </svg>
+      </span>
       <span class="proj-title" id="projTitle">${escHtml(title)}</span>
-      <span class="proj-meta" id="projMeta">v${escHtml(version)}</span>
+      <button type="button" class="save-pill" id="saveStatus" title="Save status">
+        <span class="save-dot" aria-hidden="true"></span>
+        <span id="saveStatusText">Saved</span>
+      </button>
     </div>
 
     <div class="tb-center">
-      <div class="seg" role="group" aria-label="Preview surface">
+      <div class="seg" role="group" aria-label="Preview format">
         <button type="button" id="surfVideo" class="active" data-surface="video">Video</button>
         <button type="button" id="surfSlides" data-surface="slides">Slides</button>
       </div>
-      <div class="seg" role="group" aria-label="Viewport aspect ratio">
+      <div class="seg" role="group" aria-label="Screen ratio">
         <button type="button" id="vpDesktop" class="active" data-vp="desktop">16:9</button>
         <button type="button" id="vpTablet" data-vp="tablet">4:3</button>
         <button type="button" id="vpMobile" data-vp="mobile">9:16</button>
@@ -902,53 +1505,102 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     </div>
 
     <div class="tb-right">
-      <button type="button" class="tool-btn" id="btnGuide" title="Interactive Studio Walkthrough (?)">Guide</button>
-      <button type="button" class="tool-btn" id="btnXray" aria-pressed="false" title="Toggle Live DOM X-Ray (X)">X-Ray</button>
-      <button type="button" class="tool-btn active" id="btnVoice" aria-pressed="true" title="Mute / Unmute Narration Voice (V)">Voice</button>
-      <button type="button" class="tool-btn active" id="btnBgm" aria-pressed="true" title="Toggle Background Music Pad (B)">BGM</button>
-      <button type="button" class="tool-btn active" id="btnSfx" aria-pressed="true" title="Toggle Procedural Sound Effects (M)">SFX</button>
-      <button type="button" class="tool-btn active" id="btnCc" aria-pressed="true" title="Toggle Captions (C)">CC</button>
-      <button type="button" class="tool-btn" id="btnTheme" aria-pressed="false" title="Toggle Light / Dark Studio UI">Dark</button>
-      <button type="button" class="primary-btn" id="btnJumpExport">Export</button>
+      <button type="button" class="icon-btn" id="btnGuide" aria-expanded="false" title="Help & shortcuts (?)">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.2"/>
+          <path d="M6.3 6.3a1.8 1.8 0 0 1 3.4.6c0 1.2-1.7 1.5-1.7 2.4"/>
+          <circle cx="8" cy="11.6" r="0.6" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
+      <button type="button" class="icon-btn" id="btnMore" aria-expanded="false" title="View options">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+          <circle cx="3.5" cy="8" r="1.2"/>
+          <circle cx="8" cy="8" r="1.2"/>
+          <circle cx="12.5" cy="8" r="1.2"/>
+        </svg>
+      </button>
+      <button type="button" class="btn-primary" id="btnJumpExport">Export</button>
     </div>
   </header>
 
-  <main class="workbench">
-    <nav class="rail" aria-label="Workflow stages">
-      <div class="rail-head">Workflow Stages</div>
-      <button type="button" class="stage-btn active" data-stage="curate">
-        <span class="stage-num">01</span>
-        <span class="stage-copy"><div class="stage-name">Head/Tail &amp; World</div><div class="stage-sub" id="railCurateSub">Video vs Slides</div></span>
+  <main class="workbench" id="workbench">
+    <nav class="rail" aria-label="Studio stages">
+      <button type="button" class="stage-btn active" data-stage="story">
+        <span class="stage-dot" id="dotStory"></span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.5 3.5h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z"/>
+          <line x1="6.5" y1="7.5" x2="13.5" y2="7.5"/>
+          <line x1="6.5" y1="10.5" x2="13.5" y2="10.5"/>
+          <line x1="6.5" y1="13.5" x2="10.5" y2="13.5"/>
+        </svg>
+        <span class="stage-lbl">Story</span>
       </button>
-      <button type="button" class="stage-btn" data-stage="story">
-        <span class="stage-num">02</span>
-        <span class="stage-copy"><div class="stage-name">Story &amp; Script</div><div class="stage-sub" id="railStorySub">Narration &amp; facts</div></span>
+      <button type="button" class="stage-btn" data-stage="curate">
+        <span class="stage-dot" id="dotCurate"></span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.8"/>
+          <circle cx="8" cy="7.5" r="1" fill="currentColor" stroke="none"/>
+          <circle cx="12.2" cy="7.5" r="1" fill="currentColor" stroke="none"/>
+          <circle cx="7.2" cy="11.2" r="1" fill="currentColor" stroke="none"/>
+          <path d="M12.5 11.2a1.7 1.7 0 0 1 0 3.4"/>
+        </svg>
+        <span class="stage-lbl">Look</span>
       </button>
       <button type="button" class="stage-btn" data-stage="heroes">
-        <span class="stage-num">03</span>
-        <span class="stage-copy"><div class="stage-name">Shared Hero Rigs</div><div class="stage-sub" id="railHeroSub">Master SVG plates</div></span>
+        <span class="stage-dot" id="dotHeroes"></span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="10,3.2 17,7.2 10,11.2 3,7.2"/>
+          <polyline points="3,10.8 10,14.8 17,10.8"/>
+          <polyline points="3,14.2 10,18.2 17,14.2"/>
+        </svg>
+        <span class="stage-lbl">Artwork</span>
       </button>
       <button type="button" class="stage-btn" data-stage="beats">
-        <span class="stage-num">04</span>
-        <span class="stage-copy"><div class="stage-name">Sound &amp; Beats</div><div class="stage-sub" id="railAudioSub">TTS · BGM · SFX · Cues</div></span>
+        <span class="stage-dot" id="dotBeats"></span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="8" x2="4" y2="12"/>
+          <line x1="7" y1="5.5" x2="7" y2="14.5"/>
+          <line x1="10" y1="3.5" x2="10" y2="16.5"/>
+          <line x1="13" y1="6.5" x2="13" y2="13.5"/>
+          <line x1="16" y1="8.5" x2="16" y2="11.5"/>
+        </svg>
+        <span class="stage-lbl">Sound</span>
       </button>
       <button type="button" class="stage-btn" data-stage="code">
-        <span class="stage-num">05</span>
-        <span class="stage-copy"><div class="stage-name">Scene Code</div><div class="stage-sub" id="railCodeSub">Live hot-reload</div></span>
+        <span class="stage-dot" id="dotCode"></span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="7.2,6 3.2,10 7.2,14"/>
+          <polyline points="12.8,6 16.8,10 12.8,14"/>
+          <line x1="11.2" y1="4.8" x2="8.8" y2="15.2"/>
+        </svg>
+        <span class="stage-lbl">Code</span>
       </button>
       <button type="button" class="stage-btn" data-stage="export">
-        <span class="stage-num">06</span>
-        <span class="stage-copy"><div class="stage-name">Export &amp; Deliver</div><div class="stage-sub" id="railExportSub">MP4 · Slides · PPTX</div></span>
+        <span class="stage-dot" id="dotExport"></span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3.5v8.5"/>
+          <polyline points="6.5,8.5 10,12 13.5,8.5"/>
+          <path d="M4 13.5v2a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-2"/>
+        </svg>
+        <span class="stage-lbl">Export</span>
       </button>
-
-      <div class="rail-foot">
-        <div class="kbd-row"><span>Play / Pause</span><kbd>Space</kbd></div>
-        <div class="kbd-row"><span>16:9 · 4:3 · 9:16</span><kbd>1 2 3</kbd></div>
-        <div class="kbd-row"><span>DOM X-Ray</span><kbd>X</kbd></div>
-        <div class="kbd-row"><span>Step Beats</span><kbd>&larr; &rarr;</kbd></div>
-        <div class="kbd-row"><span>Studio Guide</span><kbd>?</kbd></div>
-      </div>
     </nav>
+
+    <aside class="drawer" id="drawer" aria-label="Stage editor">
+      <div class="drawer-head">
+        <div class="drawer-head-left">
+          <span class="drawer-title" id="drawerTitle">Story</span>
+          <span class="pill-tag" id="drawerTag" style="display:none;"></span>
+        </div>
+        <button type="button" class="icon-btn" id="btnCollapseDrawer" style="width:28px;height:28px;border:0;" title="Collapse panel ([)">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="10,3.5 5.5,8 10,12.5"/>
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+      <div class="drawer-foot hidden" id="drawerFoot"></div>
+    </aside>
 
     <section class="stage-col" aria-label="Live preview stage">
       <div class="stage-viewport">
@@ -958,92 +1610,212 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         </div>
       </div>
 
-      <footer class="timeline">
-        <div class="tl-bar">
-          <div class="tl-controls">
-            <button type="button" class="tool-btn" id="btnPlay">Play</button>
-            <button type="button" class="tool-btn" id="btnPrevBeat" title="Previous beat (&larr;)">&larr; Beat</button>
-            <button type="button" class="tool-btn" id="btnNextBeat" title="Next beat (&rarr;)">Beat &rarr;</button>
+      <footer class="timeline" id="timeline">
+        <div class="tl-controls">
+          <div class="tl-left">
+            <button type="button" class="tl-step" id="btnPrevBeat" title="Previous beat (&larr;)">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="3.5" x2="4" y2="12.5"/><polygon points="12,3.5 6,8 12,12.5" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
+            <button type="button" class="tl-play" id="btnPlay" aria-label="Play" title="Play / Pause (Space)">
+              <svg id="playIcon" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <polygon points="5,3 13,8 5,13"/>
+              </svg>
+            </button>
+            <button type="button" class="tl-step" id="btnNextBeat" title="Next beat (&rarr;)">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="4,3.5 10,8 4,12.5" fill="currentColor" stroke="none"/><line x1="12" y1="3.5" x2="12" y2="12.5"/>
+              </svg>
+            </button>
             <span class="tl-clock" id="tlClock">0:00 / 0:00</span>
           </div>
-          <div class="tl-label" id="tlSceneLabel">Loading project...</div>
+          <div class="tl-right">
+            <select class="tl-speed" id="selSpeed" aria-label="Playback speed" title="Preview speed">
+              <option value="0.75">0.75&times;</option>
+              <option value="1" selected>1&times;</option>
+              <option value="1.25">1.25&times;</option>
+              <option value="1.5">1.5&times;</option>
+            </select>
+            <button type="button" class="tl-toggle on" id="btnCc" aria-pressed="true" title="Captions (C)">CC</button>
+            <button type="button" class="tl-toggle on" id="btnMasterMute" aria-pressed="false" title="Mute preview audio (M)">
+              <svg id="muteIcon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="2.5,6 5.5,6 9,3.2 9,12.8 5.5,10 2.5,10"/><path d="M11.3 5.7a3.2 3.2 0 0 1 0 4.6"/><path d="M13.2 3.8a5.8 5.8 0 0 1 0 8.4"/>
+              </svg>
+            </button>
+          </div>
         </div>
-        <div class="tl-track" id="tlTrack"></div>
+        <div id="tlBody"></div>
       </footer>
     </section>
-
-    <aside class="inspector" aria-label="Stage editor">
-      <div class="insp-head">
-        <div>
-          <div class="insp-title" id="inspTitle">Head/Tail &amp; World</div>
-          <div class="insp-sub" id="inspSub">Independent Video vs Slides presets</div>
-        </div>
-        <button type="button" class="tool-btn" id="btnReloadPreview" title="Reload live stage">Reload</button>
-      </div>
-      <div class="insp-body" id="inspBody"></div>
-    </aside>
   </main>
 </div>
+
+<!-- Help & Shortcuts Popover -->
+<div class="popover" id="popHelp" role="dialog" aria-label="Help and shortcuts">
+  <div class="pop-head">Quick actions</div>
+  <button type="button" class="pop-item" id="btnStartTour"><span>Take quick tour</span><span class="pop-badge">4 steps</span></button>
+  <button type="button" class="pop-item" id="btnResetChecklist"><span>Show Get started checklist</span></button>
+  <div class="pop-sep"></div>
+  <div class="pop-head">Keyboard shortcuts</div>
+  <div class="kbd-list">
+    <div class="kbd-row"><span>Play / Pause</span><kbd>Space</kbd></div>
+    <div class="kbd-row"><span>Step beats / slides</span><kbd>&larr; &rarr;</kbd></div>
+    <div class="kbd-row"><span>Screen ratio</span><kbd>1 2 3</kbd></div>
+    <div class="kbd-row"><span>Toggle panel</span><kbd>[</kbd></div>
+    <div class="kbd-row"><span>Layout X-Ray</span><kbd>X</kbd></div>
+    <div class="kbd-row"><span>Captions / Mute</span><kbd>C / M</kbd></div>
+    <div class="kbd-row"><span>Apply code</span><kbd>&#8984;S</kbd></div>
+  </div>
+</div>
+
+<!-- View Options Overflow Popover -->
+<div class="popover" id="popMore" role="menu" aria-label="View options">
+  <button type="button" class="pop-item" id="btnTheme" role="menuitem">
+    <span>Appearance</span>
+    <span class="pop-badge" id="lblTheme">Light</span>
+  </button>
+  <button type="button" class="pop-item" id="btnXray" role="menuitem">
+    <span>Layout X-Ray</span>
+    <span class="pop-badge" id="lblXray">Off</span>
+  </button>
+  <div class="pop-sep"></div>
+  <button type="button" class="pop-item" id="btnReloadPreview" role="menuitem">
+    <span>Reload preview</span>
+  </button>
+</div>
+
+<!-- Optional Quick Tour (never auto-launched) -->
 <div class="tour-ring" id="tourRing" aria-hidden="true"></div>
 <div class="tour-card" id="tourCard" role="dialog" aria-modal="false" aria-labelledby="tourTitle">
   <div class="tour-top">
-    <span class="tour-step-pill" id="tourStepPill">Step 1 / 7</span>
-    <button type="button" class="tool-btn" id="tourSkip" style="padding:2px 7px;font-size:11px;">Skip (Esc)</button>
+    <span class="tour-step-pill" id="tourStepPill">1 / 4</span>
+    <button type="button" class="link-btn" id="tourSkip">Close</button>
   </div>
   <div class="tour-title" id="tourTitle"></div>
   <p class="tour-body" id="tourBody"></p>
-  <div class="tour-tip" id="tourTip"></div>
   <div class="tour-foot">
-    <div class="tour-dots" id="tourDots"></div>
+    <span class="field-hint">Press Esc anytime</span>
     <div class="tour-actions">
-      <button type="button" class="tool-btn" id="tourPrev">Back</button>
-      <button type="button" class="primary-btn" id="tourNext">Next</button>
+      <button type="button" class="btn-outline" id="tourPrev" style="height:28px;padding:0 10px;">Back</button>
+      <button type="button" class="btn-primary" id="tourNext" style="height:28px;padding:0 12px;">Next</button>
     </div>
   </div>
 </div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (function () {
   const STUDIO_TOKEN = ${safeTokenJson};
+  const CHECKLIST_KEY = "impulse_studio_checklist_v2";
+  const STAGE_ALIASES = { look: "curate", artwork: "heroes", sound: "beats" };
+  const STAGE_META = {
+    story: { title: "Story", tag: "" },
+    curate: { title: "Look", tag: "" },
+    heroes: { title: "Artwork", tag: "" },
+    beats: { title: "Sound", tag: "" },
+    code: { title: "Code", tag: "Advanced" },
+    export: { title: "Export", tag: "" },
+  };
+  const VIBE_LABELS = {
+    editorial: "Editorial — calm & precise",
+    punchy: "Punchy — brisk & dynamic",
+    doomscroll: "Fast-paced — kinetic highlights",
+  };
+  const HUMAN_LAYOUT_NAMES = {
+    "chambers": "Three-Column Breakdown",
+    "hero-chart": "Hero Chart & Callouts",
+    "before-after": "Before vs. After Split",
+    "editorial-poster": "Editorial Poster",
+    "media-spotlight": "Photo Spotlight",
+    "incident-diff": "Timeline & Diff",
+    "sankey-flow": "Flow Diagram",
+    "spatial-atlas": "Spatial Map",
+    "canvas-sim": "Animated Simulation",
+    "clause-redline": "Document Comparison",
+    "depth-cutaway": "Exploded Cutaway",
+  };
+  function cleanPresetName(raw) {
+    return String(raw || "").replace(/\\s*\\([^)]*\\)/g, "").trim();
+  }
+  const VOICE_STYLE_OPTIONS = [
+    { id: "documentary", label: "Documentary" },
+    { id: "punchy", label: "Punchy" },
+    { id: "doomscroll", label: "Fast-paced" },
+    { id: "hook", label: "Crisp opener" },
+    { id: "verdict", label: "Calm & measured" },
+  ];
+  const CHECKLIST_TASKS = [
+    { id: "story", stage: "story", label: "Review the story" },
+    { id: "curate", stage: "curate", label: "Pick a look" },
+    { id: "heroes", stage: "heroes", label: "Check the artwork" },
+    { id: "beats", stage: "beats", label: "Listen to the sound" },
+    { id: "export", stage: "export", label: "Export" },
+  ];
+
   const S = {
     project: null,
     catalog: null,
     surface: "video",
     viewport: "desktop",
-    stage: "curate",
-    activeSceneIdx: 0,
+    stage: "story",
+    drawerCollapsed: false,
+    heroCodeOpen: false,
+    editingSceneIdx: 0,
+    playingSceneIdx: 0,
     activeHeroIdx: 0,
+    selectedExportFmt: "mp4",
+    exportRes: "1080p",
+    exportMode: "scenes",
     xray: false,
     captions: true,
+    masterMuted: false,
     voiceOn: true,
-    voiceVolume: 1.0,
+    voicePct: 100,
     rate: 1.0,
     bgmOn: true,
-    bgmVolume: 1.0,
-    sfx: true,
-    sfxVolume: 1.0,
+    bgmPct: 100,
+    sfxOn: true,
+    sfxPct: 100,
     dark: false,
     previewSeq: 0,
     exportJob: null,
     audioJob: null,
     audioPollTimer: null,
     pollTimer: null,
-    telemetryTimer: null,
+    playheadT: 0,
+    playing: false,
+    slideIdx: 0,
+    slidesList: [],
+    saveState: "saved", // saved | saving | dirty | error
+    lastFailedSave: null,
+    drafts: {
+      scenes: Object.create(null),
+      curate: null,
+      code: Object.create(null),
+      heroCode: Object.create(null),
+    },
+    autosaveTimers: {
+      curate: null,
+      scenes: Object.create(null),
+    },
+    pendingAudioMix: null,
+    checklist: { dismissed: false, done: Object.create(null) },
     tourIdx: -1,
-    tourPreXray: false,
   };
 
   const $ = (id) => document.getElementById(id);
+  const workbenchEl = $("workbench");
   const frameEl = $("previewFrame");
   const frameShell = $("frameShell");
   const xrayHud = $("xrayHud");
-  const inspTitle = $("inspTitle");
-  const inspSub = $("inspSub");
-  const inspBody = $("inspBody");
-  const tlTrack = $("tlTrack");
+  const drawerTitle = $("drawerTitle");
+  const drawerTag = $("drawerTag");
+  const drawerBody = $("drawerBody");
+  const drawerFoot = $("drawerFoot");
+  const tlBody = $("tlBody");
   const tlClock = $("tlClock");
-  const tlSceneLabel = $("tlSceneLabel");
   const toastEl = $("toast");
 
   let toastTimer = null;
@@ -1051,7 +1823,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     toastEl.textContent = msg;
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
   }
 
   function esc(s) {
@@ -1076,34 +1848,162 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     return n + " B";
   }
 
+  function cleanSceneTitle(raw, idx) {
+    let s = String(raw || "").trim();
+    s = s.replace(/^s\\d+\\s*[·\\-:]\\s*/i, "");
+    s = s.replace(/^\\d+\\s*[·\\-:.]\\s*/, "");
+    return s || ("Scene " + (idx + 1));
+  }
+
+  function humanizeToken(raw) {
+    return String(raw || "")
+      .replace(/^hero_/i, "")
+      .replace(/_g$/i, "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .replace(/\\s+/g, " ")
+      .replace(/\\b\\w/g, (m) => m.toUpperCase())
+      .trim();
+  }
+
+  function humanizeVoiceName(v) {
+    const map = {
+      af_heart: "Heart · Warm",
+      af_bella: "Bella · Clear",
+      am_michael: "Michael · Calm",
+      am_fenrir: "Fenrir · Deep",
+      bf_emma: "Emma · UK",
+      bm_george: "George · UK",
+      cedar: "Cedar",
+      alloy: "Alloy",
+      ash: "Ash",
+      coral: "Coral",
+      sage: "Sage",
+      onyx: "Onyx",
+      nova: "Nova",
+    };
+    return map[v] || humanizeToken(v);
+  }
+
+  function formatSceneUsage(usedInScenes) {
+    const nums = (usedInScenes || [])
+      .map((id) => {
+        const m = String(id).match(/(\\d+)/);
+        return m ? Number(m[1]) : null;
+      })
+      .filter((n) => n !== null);
+    if (!nums.length) return "Used across this project";
+    if (nums.length === 1) return "Used in scene " + nums[0];
+    return "Used in scenes " + nums.join(", ");
+  }
+
+  function loadChecklistState() {
+    try {
+      const raw = localStorage.getItem(CHECKLIST_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        S.checklist.dismissed = Boolean(parsed.dismissed);
+        S.checklist.done = parsed.done || Object.create(null);
+      }
+    } catch (_) {}
+    const params = new URLSearchParams(window.location.search || "");
+    if (params.get("notour") === "1") S.checklist.dismissed = true;
+  }
+
+  function persistChecklistState() {
+    try {
+      localStorage.setItem(CHECKLIST_KEY, JSON.stringify(S.checklist));
+    } catch (_) {}
+  }
+
+  function markChecklistDone(taskId) {
+    if (!taskId || S.checklist.done[taskId]) return;
+    S.checklist.done[taskId] = true;
+    persistChecklistState();
+  }
+
+  function setSaveStatus(state, label) {
+    S.saveState = state;
+    const pill = $("saveStatus");
+    const txt = $("saveStatusText");
+    pill.className = "save-pill" + (state === "saving" ? " is-saving" : state === "dirty" ? " is-dirty" : state === "error" ? " is-error" : "");
+    txt.textContent = label || (state === "saving" ? "Saving..." : state === "dirty" ? "Unsaved changes" : state === "error" ? "Couldn't save" : "Saved");
+  }
+
+  function updateRailDots() {
+    const hasStoryDraft = Object.keys(S.drafts.scenes).length > 0;
+    const hasCurateDraft = Boolean(S.drafts.curate);
+    const hasHeroDraft = Object.keys(S.drafts.heroCode).length > 0;
+    const hasCodeDraft = Object.keys(S.drafts.code).length > 0;
+    const audioErr = S.audioJob && S.audioJob.status === "error";
+    const audioStale = Boolean(S.project && S.project.audioOutOfDate);
+    const expErr = S.exportJob && S.exportJob.status === "error";
+
+    $("dotStory").className = "stage-dot" + (hasStoryDraft ? " edited" : "");
+    $("dotCurate").className = "stage-dot" + (hasCurateDraft ? " edited" : "");
+    $("dotHeroes").className = "stage-dot" + (hasHeroDraft ? " edited" : "");
+    $("dotBeats").className = "stage-dot" + (audioErr ? " error" : audioStale ? " stale" : "");
+    $("dotCode").className = "stage-dot" + (hasCodeDraft ? " edited" : "");
+    $("dotExport").className = "stage-dot" + (expErr ? " error" : "");
+
+    if (hasCodeDraft || hasHeroDraft) {
+      if (S.saveState === "saved") setSaveStatus("dirty", "Unapplied code");
+    } else if (S.saveState === "dirty") {
+      setSaveStatus("saved", "Saved");
+    }
+  }
+
   function bridge() {
     try { return frameEl.contentWindow && frameEl.contentWindow.__impulseStudioBridge; } catch (_) { return null; }
   }
 
-  function reloadPreview(seekAfterSec = null) {
+  function applyAudioStateToBridge() {
+    const b = bridge();
+    if (!b) return;
+    if (S.surface === "video") {
+      if (typeof b.setVoiceVolume === "function") b.setVoiceVolume(S.voicePct / 100);
+      if (typeof b.setBgmVolume === "function") b.setBgmVolume(S.bgmPct / 100);
+      if (typeof b.setSfxVolume === "function") b.setSfxVolume(S.sfxPct / 100);
+      if (typeof b.setVoiceMuted === "function") b.setVoiceMuted(S.masterMuted || !S.voiceOn);
+      if (typeof b.setBgm === "function") b.setBgm(!S.masterMuted && S.bgmOn);
+      if (typeof b.setSfx === "function") b.setSfx(!S.masterMuted && S.sfxOn);
+      if (typeof b.setRate === "function") b.setRate(S.rate);
+      if (typeof b.setCaptions === "function") b.setCaptions(S.captions);
+      if (typeof b.setXray === "function") b.setXray(S.xray);
+    } else {
+      if (typeof b.setCaptions === "function") b.setCaptions(S.captions);
+      if (typeof b.setVoiceMuted === "function") b.setVoiceMuted(S.masterMuted || !S.voiceOn);
+    }
+  }
+
+  function reloadPreview(seekAfterSec = null, slideIdxAfter = null) {
     S.previewSeq += 1;
     const url = "/preview/" + S.surface + "?viewport=" + S.viewport + "&dark=" + (S.dark ? "1" : "0") + "&v=" + S.previewSeq;
     frameEl.onload = () => {
       const b = bridge();
       if (!b) return;
       if (typeof b.setViewport === "function") b.setViewport(S.viewport);
-      if (S.surface === "video") {
-        if (typeof b.setXray === "function") b.setXray(S.xray);
-        if (typeof b.setCaptions === "function") b.setCaptions(S.captions);
-        if (typeof b.setVoiceMuted === "function") b.setVoiceMuted(!S.voiceOn);
-        if (typeof b.setVoiceVolume === "function") b.setVoiceVolume(S.voiceVolume);
-        if (typeof b.setRate === "function") b.setRate(S.rate);
-        if (typeof b.setBgm === "function") b.setBgm(S.bgmOn);
-        if (typeof b.setBgmVolume === "function") b.setBgmVolume(S.bgmVolume);
-        if (typeof b.setSfx === "function") b.setSfx(S.sfx);
-        if (typeof b.setSfxVolume === "function") b.setSfxVolume(S.sfxVolume);
-      }
-      if (seekAfterSec !== null && typeof b.seek === "function") {
+      applyAudioStateToBridge();
+      if (S.surface === "video" && seekAfterSec !== null && typeof b.seek === "function") {
         b.seek(seekAfterSec);
+      } else if (S.surface === "slides") {
+        const st = typeof b.getState === "function" ? b.getState() : null;
+        if (st && Array.isArray(st.slides)) S.slidesList = st.slides;
+        if (slideIdxAfter !== null && typeof b.goToSlide === "function") {
+          b.goToSlide(Math.max(0, Math.min((S.slidesList.length || 1) - 1, slideIdxAfter)));
+        }
+        renderTimeline();
       }
       refreshTelemetry();
     };
     frameEl.src = url;
+  }
+
+  function updateWorkbenchClass() {
+    const isWide = !S.drawerCollapsed && (S.stage === "code" || (S.stage === "heroes" && S.heroCodeOpen));
+    workbenchEl.classList.toggle("drawer-wide", isWide);
+    workbenchEl.classList.toggle("drawer-collapsed", S.drawerCollapsed);
+    $("btnJumpExport").classList.toggle("is-open", !S.drawerCollapsed && S.stage === "export");
   }
 
   function setViewport(vp) {
@@ -1112,9 +2012,14 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     document.querySelectorAll("[data-vp]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-vp") === vp);
     });
-    const b = bridge();
-    if (b && typeof b.setViewport === "function") b.setViewport(vp);
-    refreshTelemetry();
+    const syncVp = () => {
+      const b = bridge();
+      if (b && typeof b.setViewport === "function") b.setViewport(vp);
+      refreshTelemetry();
+    };
+    syncVp();
+    requestAnimationFrame(syncVp);
+    if (S.stage === "export") renderDrawer();
   }
 
   function setSurface(surface) {
@@ -1123,148 +2028,73 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     document.querySelectorAll("[data-surface]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-surface") === surface);
     });
+    $("selSpeed").style.display = surface === "video" ? "" : "none";
+    S.slidesList = computeExpectedSlidesList();
+    renderTimeline();
+    if (S.stage === "curate") renderDrawer();
     reloadPreview();
   }
 
   function setDarkMode(dark) {
     S.dark = Boolean(dark);
     document.documentElement.classList.toggle("dark", S.dark);
-    $("btnTheme").textContent = S.dark ? "Light" : "Dark";
-    $("btnTheme").setAttribute("aria-pressed", S.dark ? "true" : "false");
-    reloadPreview();
+    $("lblTheme").textContent = S.dark ? "Dark" : "Light";
+    reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null);
+    drawWaveform();
   }
 
-  function setStage(stageId) {
+  function toggleDrawer(forceOpen = null) {
+    S.drawerCollapsed = forceOpen === null ? !S.drawerCollapsed : !forceOpen;
+    updateWorkbenchClass();
+  }
+
+  function setStage(rawStageId, { toggleIfActive = false } = {}) {
+    const stageId = STAGE_ALIASES[rawStageId] || rawStageId;
+    if (!STAGE_META[stageId]) return;
+    if (toggleIfActive && S.stage === stageId) {
+      S.drawerCollapsed = !S.drawerCollapsed;
+      updateWorkbenchClass();
+      return;
+    }
     S.stage = stageId;
+    S.drawerCollapsed = false;
+    if (stageId !== "heroes") S.heroCodeOpen = false;
+    markChecklistDone(stageId);
     document.querySelectorAll("[data-stage]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-stage") === stageId);
     });
-    renderInspector();
+    updateWorkbenchClass();
+    renderDrawer();
   }
 
-  function seekTo(sec, sceneIdx = null) {
-    if (sceneIdx !== null && sceneIdx >= 0 && S.project && sceneIdx < S.project.scenes.length) {
-      S.activeSceneIdx = sceneIdx;
-    }
-    const b = bridge();
-    if (b && typeof b.seek === "function") b.seek(sec);
-    renderTimeline();
-    if (S.stage === "story" || S.stage === "beats" || S.stage === "code") renderInspector();
-    refreshTelemetry();
+  function getSceneEffective(sc) {
+    const d = S.drafts.scenes[sc.id];
+    if (!d) return sc;
+    return { ...sc, ...d };
   }
 
-  function allBeatTimes() {
-    if (!S.project) return [];
-    const list = [];
-    S.project.scenes.forEach((sc, si) => {
-      (sc.beatStarts || [0.2]).forEach((bs, bi) => {
-        list.push({ t: Number((sc.startSec + bs).toFixed(2)), sceneIdx: si, beatIdx: bi });
-      });
-    });
-    return list;
-  }
-
-  function stepBeat(delta) {
-    const beats = allBeatTimes();
-    if (!beats.length) return;
-    const b = bridge();
-    const curT = b && b.getState ? (b.getState().t || 0) : 0;
-    let curIdx = 0;
-    for (let i = 0; i < beats.length; i++) {
-      if (beats[i].t <= curT + 0.15) curIdx = i;
-    }
-    const nextIdx = Math.max(0, Math.min(beats.length - 1, curIdx + delta));
-    seekTo(beats[nextIdx].t, beats[nextIdx].sceneIdx);
-  }
-
-  function refreshTelemetry() {
-    const b = bridge();
-    const st = b && typeof b.getState === "function" ? b.getState() : null;
-    if (!S.project) return;
-    if (st && st.surface === "video") {
-      tlClock.textContent = fmtTime(st.t) + " / " + fmtTime(st.durationSec);
-      $("btnPlay").textContent = st.playing ? "Pause" : "Play";
-      const sc = S.project.scenes[st.sceneIdx];
-      if (sc) {
-        tlSceneLabel.textContent = sc.shortLabel + " · " + sc.layout;
-        if (st.sceneIdx !== S.activeSceneIdx) {
-          S.activeSceneIdx = st.sceneIdx;
-          document.querySelectorAll(".tl-seg").forEach((el, idx) => el.classList.toggle("active", idx === S.activeSceneIdx));
-        }
-      }
-      if (S.xray) {
-        xrayHud.classList.add("visible");
-        xrayHud.innerHTML =
-          "<span><b>X-RAY</b> " + esc(st.viewport) + "</span>" +
-          "<span>SVG <b>" + st.svgNodes + "</b></span>" +
-          "<span>HERO <b>" + esc((st.heroMounts || []).join(", ") || "none") + "</b></span>" +
-          "<span>HEAD/TAIL <b>" + esc(st.openingPreset) + " / " + esc(st.endingArchetype) + "</b></span>";
-      } else {
-        xrayHud.classList.remove("visible");
-      }
-    } else if (st && st.surface === "slides") {
-      tlClock.textContent = "Slide " + (st.slideIdx + 1) + " / " + st.slideCount;
-      $("btnPlay").textContent = st.playing ? "Pause" : "Play";
-      tlSceneLabel.textContent = "Slides · Head=" + st.slidesHead + " · Tail=" + st.slidesTail;
-      if (S.xray) {
-        xrayHud.classList.add("visible");
-        xrayHud.innerHTML =
-          "<span><b>SLIDES</b> " + esc(st.viewport) + "</span>" +
-          "<span>SVG <b>" + st.svgNodes + "</b></span>" +
-          "<span>HEAD/TAIL <b>" + esc(st.slidesHead) + " / " + esc(st.slidesTail) + "</b></span>";
-      } else {
-        xrayHud.classList.remove("visible");
-      }
-    }
-  }
-
-  function renderHeaderAndRail() {
+  function getCurateEffective() {
     const p = S.project;
-    if (!p) return;
-    $("projTitle").textContent = p.title;
-    $("projMeta").textContent =
-      p.scenes.length + " scenes · " + p.durationSec.toFixed(1) + "s · " + p.heroAssets.length + " hero rig" + (p.heroAssets.length === 1 ? "" : "s");
-    $("railCurateSub").textContent = p.themeName;
-    $("railStorySub").textContent = p.scenes.length + " scenes · " + p.pace + " pace";
-    $("railHeroSub").textContent = p.heroAssets.length ? (p.heroAssets.length + " master plate(s)") : "No shared rigs";
-    $("railAudioSub").textContent = (S.bgmOn ? "BGM" : "No BGM") + " · " + (S.sfx ? "SFX" : "Mute") + " · " + fmtTime(p.durationSec);
-    $("railCodeSub").textContent = "s1–s" + p.scenes.length + " editable";
-    $("railExportSub").textContent = p.exports.length ? (p.exports.length + " file(s) ready") : "MP4 · Slides · PPTX";
+    if (!p) return null;
+    const base = {
+      themeId: p.themeId,
+      vibe: p.vibe,
+      headerLock: p.headerLock || "",
+      closingPayoff: p.closingPayoff || "",
+      videoHead: p.headTail.video.head,
+      videoTail: p.headTail.video.tail,
+      slidesHead: p.headTail.slides.head,
+      slidesTail: p.headTail.slides.tail,
+    };
+    return S.drafts.curate ? { ...base, ...S.drafts.curate } : base;
   }
 
-  function renderTimeline() {
-    const p = S.project;
-    if (!p) return;
-    tlTrack.innerHTML = "";
-    const total = Math.max(1, p.durationSec);
-    p.scenes.forEach((sc, idx) => {
-      const seg = document.createElement("div");
-      seg.className = "tl-seg" + (idx === S.activeSceneIdx ? " active" : "");
-      seg.style.flex = String(Math.max(0.8, (sc.durationSec / total) * 10));
-      seg.onclick = () => seekTo(sc.startSec + 0.15, idx);
+  function getCodeEffective(sc) {
+    return Object.prototype.hasOwnProperty.call(S.drafts.code, sc.id) ? S.drafts.code[sc.id] : sc.code;
+  }
 
-      const top = document.createElement("div");
-      top.className = "tl-seg-top";
-      top.innerHTML = '<span class="tl-seg-name">' + esc(sc.id.toUpperCase() + " · " + sc.shortLabel) + "</span><span>" + Math.round(sc.durationSec) + "s</span>";
-      seg.appendChild(top);
-
-      const beats = document.createElement("div");
-      beats.className = "tl-beats";
-      (sc.beatStarts || []).forEach((bs, bi) => {
-        const dot = document.createElement("button");
-        dot.type = "button";
-        dot.className = "beat-dot";
-        dot.textContent = "b" + (bi + 1);
-        dot.title = "Seek to " + sc.id + " beat " + (bi + 1) + " (" + bs.toFixed(1) + "s)";
-        dot.onclick = (ev) => {
-          ev.stopPropagation();
-          seekTo(sc.startSec + bs + 0.08, idx);
-        };
-        beats.appendChild(dot);
-      });
-      seg.appendChild(beats);
-      tlTrack.appendChild(seg);
-    });
+  function getHeroCodeEffective(h) {
+    return Object.prototype.hasOwnProperty.call(S.drafts.heroCode, h.id) ? S.drafts.heroCode[h.id] : h.code;
   }
 
   async function apiPost(url, payload) {
@@ -1281,507 +2111,1175 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     return data;
   }
 
-  function renderInspector() {
+  // Draft-protected debounced autosave for Look settings (merges theme + dropdowns + text!)
+  function queueCurateSave(patch, { immediate = false } = {}) {
+    const merged = { ...(getCurateEffective() || {}), ...patch };
+    S.drafts.curate = merged;
+    updateRailDots();
+    setSaveStatus("saving", "Saving...");
+    clearTimeout(S.autosaveTimers.curate);
+    const run = async () => {
+      const snap = { ...S.drafts.curate };
+      const payload = {
+        themeId: snap.themeId,
+        vibe: snap.vibe,
+        headerLock: snap.headerLock,
+        closingPayoff: snap.closingPayoff,
+        headTail: {
+          video: { head: snap.videoHead, tail: snap.videoTail },
+          slides: { head: snap.slidesHead, tail: snap.slidesTail },
+        },
+      };
+      try {
+        const data = await apiPost("/api/curate", payload);
+        S.project = data.project;
+        // Clear draft ONLY if nothing newer was typed while saving!
+        if (JSON.stringify(S.drafts.curate) === JSON.stringify(snap)) {
+          S.drafts.curate = null;
+        }
+        S.lastFailedSave = null;
+        setSaveStatus("saved", "Saved");
+        updateRailDots();
+        S.slidesList = computeExpectedSlidesList();
+        if (S.surface === "slides") renderTimeline();
+        reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null);
+      } catch (err) {
+        S.lastFailedSave = run;
+        setSaveStatus("error", "Couldn't save");
+        showToast("Couldn't save: " + err.message);
+      }
+    };
+    if (immediate) run();
+    else S.autosaveTimers.curate = setTimeout(run, 400);
+  }
+
+  // Draft-protected debounced autosave for Story scene edits
+  function queueSceneSave(sceneId, patch) {
+    const sc = (S.project?.scenes || []).find((x) => x.id === sceneId);
+    if (!sc) return;
+    const prev = S.drafts.scenes[sceneId] || {
+      shortLabel: sc.shortLabel,
+      layout: sc.layout,
+      narration: sc.narration,
+      mustShowExact: [...(sc.mustShowExact || [])],
+    };
+    const next = { ...prev, ...patch };
+    S.drafts.scenes[sceneId] = next;
+    updateRailDots();
+    setSaveStatus("saving", "Saving...");
+    clearTimeout(S.autosaveTimers.scenes[sceneId]);
+    const run = async () => {
+      const snap = { ...S.drafts.scenes[sceneId] };
+      try {
+        const data = await apiPost("/api/scene/" + encodeURIComponent(sceneId), {
+          shortLabel: snap.shortLabel,
+          layout: snap.layout,
+          narration: snap.narration,
+          mustShowExact: snap.mustShowExact,
+        });
+        S.project = data.project;
+        if (JSON.stringify(S.drafts.scenes[sceneId]) === JSON.stringify(snap)) {
+          delete S.drafts.scenes[sceneId];
+        }
+        S.lastFailedSave = null;
+        setSaveStatus("saved", "Saved");
+        updateRailDots();
+        renderTimeline();
+      } catch (err) {
+        S.lastFailedSave = run;
+        setSaveStatus("error", "Couldn't save");
+        showToast("Couldn't save: " + err.message);
+      }
+    };
+    S.autosaveTimers.scenes[sceneId] = setTimeout(run, 400);
+  }
+
+  // Debounced autosave for Sound Mix settings (merges rapid sequential changes cleanly!)
+  let audioMixTimer = null;
+  function queueAudioMixSave(extra = {}) {
+    S.pendingAudioMix = { ...(S.pendingAudioMix || {}), ...extra };
+    setSaveStatus("saving", "Saving...");
+    clearTimeout(audioMixTimer);
+    const run = async () => {
+      const mergedExtra = { ...(S.pendingAudioMix || {}) };
+      try {
+        const data = await apiPost("/api/curate", {
+          musicMode: S.bgmOn ? "subtle" : "off",
+          audioMix: {
+            voiceVolume: Number((S.voicePct / 100).toFixed(2)),
+            voiceMuted: !S.voiceOn,
+            rate: S.rate,
+            bgmEnabled: S.bgmOn,
+            bgmVolume: Number((S.bgmPct / 100).toFixed(2)),
+            sfxEnabled: S.sfxOn,
+            sfxVolume: Number((S.sfxPct / 100).toFixed(2)),
+            ...mergedExtra,
+          },
+        });
+        S.project = data.project;
+        if (JSON.stringify(S.pendingAudioMix || {}) === JSON.stringify(mergedExtra)) {
+          S.pendingAudioMix = null;
+        }
+        S.lastFailedSave = null;
+        setSaveStatus("saved", "Saved");
+      } catch (err) {
+        S.lastFailedSave = run;
+        setSaveStatus("error", "Couldn't save");
+      }
+    };
+    audioMixTimer = setTimeout(run, 400);
+  }
+
+  function selectEditingScene(sceneIdx) {
+    if (!S.project || sceneIdx < 0 || sceneIdx >= S.project.scenes.length) return;
+    if (S.editingSceneIdx === sceneIdx) return;
+    S.editingSceneIdx = sceneIdx;
+    if (S.stage === "story" || S.stage === "code") renderDrawer();
+  }
+
+  function updatePlaybackIndicator() {
+    const el = $("playingBadge");
+    if (!el || !S.project) return;
+    if (S.playingSceneIdx !== S.editingSceneIdx) {
+      el.style.display = "";
+      el.textContent = "Playing scene " + (S.playingSceneIdx + 1) + " · Follow";
+    } else {
+      el.style.display = "none";
+    }
+  }
+
+  function seekTo(sec, sceneIdx = null) {
+    if (!S.project) return;
+    const clamped = Math.max(0, Math.min(S.project.durationSec || 0, Number(sec) || 0));
+    S.playheadT = clamped;
+    if (sceneIdx === null) {
+      const found = S.project.scenes.findIndex((s) => clamped >= s.startSec && clamped < s.endSec);
+      sceneIdx = found >= 0 ? found : S.project.scenes.length - 1;
+    }
+    const validIdx = Math.max(0, Math.min(S.project.scenes.length - 1, sceneIdx));
+    S.playingSceneIdx = validIdx;
+    const editChanged = validIdx !== S.editingSceneIdx;
+    S.editingSceneIdx = validIdx;
+
+    const b = bridge();
+    if (b && typeof b.seek === "function") b.seek(clamped);
+    updatePlayheadVisual();
+    syncActiveClipHighlight();
+    // Safe redraw: S.drafts preserves any unsaved Story or Code edits for the previous scene!
+    if (editChanged && (S.stage === "story" || S.stage === "code")) {
+      renderDrawer();
+    } else {
+      updatePlaybackIndicator();
+    }
+    refreshTelemetry();
+  }
+
+  function allBeatTimes() {
+    if (!S.project) return [];
+    const list = [];
+    S.project.scenes.forEach((sc, si) => {
+      (sc.beatStarts || [0.2]).forEach((bs, bi) => {
+        list.push({ t: Number((sc.startSec + bs).toFixed(2)), sceneIdx: si, beatIdx: bi });
+      });
+    });
+    return list;
+  }
+
+  function stepBeat(delta) {
+    const b = bridge();
+    if (S.surface === "slides") {
+      if (delta > 0 && b && b.next) b.next();
+      else if (delta < 0 && b && b.prev) b.prev();
+      setTimeout(refreshTelemetry, 40);
+      return;
+    }
+    const beats = allBeatTimes();
+    if (!beats.length) return;
+    const curT = S.playheadT || 0;
+    let curIdx = 0;
+    for (let i = 0; i < beats.length; i++) {
+      if (beats[i].t <= curT + 0.15) curIdx = i;
+    }
+    const nextIdx = Math.max(0, Math.min(beats.length - 1, curIdx + delta));
+    seekTo(beats[nextIdx].t, beats[nextIdx].sceneIdx);
+  }
+
+  function computeExpectedSlidesList() {
+    const p = S.project;
+    if (!p) return [];
+    const list = [];
+    if (p.headTail?.slides?.includeCover) {
+      list.push({ idx: list.length, kind: "cover", title: "Cover", sceneIdx: null });
+    }
+    p.scenes.forEach((sc, i) => {
+      list.push({ idx: list.length, kind: "scene", title: cleanSceneTitle(sc.shortLabel, i), sceneIdx: i });
+    });
+    if (p.headTail?.slides?.appendClosingSlide) {
+      const tailObj = (S.catalog?.slidesEndingPresets || []).find((x) => x.id === p.headTail.slides.tail);
+      list.push({ idx: list.length, kind: "closing", title: tailObj ? tailObj.name : "Closing", sceneIdx: null });
+    }
+    return list;
+  }
+
+  function updatePlayheadVisual() {
+    const ph = $("tlPlayhead");
+    if (!ph || !S.project) return;
+    const total = Math.max(0.1, S.project.durationSec || 1);
+    const pct = Math.max(0, Math.min(100, (S.playheadT / total) * 100));
+    ph.style.left = pct.toFixed(3) + "%";
+    drawWaveform();
+  }
+
+  function syncActiveClipHighlight() {
+    document.querySelectorAll(".tl-clip").forEach((el, idx) => {
+      el.classList.toggle("active", idx === S.playingSceneIdx);
+    });
+  }
+
+  function syncPlayButtonIcon(isPlaying) {
+    const icon = $("playIcon");
+    if (!icon) return;
+    if (isPlaying) {
+      icon.innerHTML = '<rect x="4" y="3" width="2.8" height="10" rx="0.6"/><rect x="9.2" y="3" width="2.8" height="10" rx="0.6"/>';
+      $("btnPlay").setAttribute("aria-label", "Pause");
+    } else {
+      icon.innerHTML = '<polygon points="5,3 13,8 5,13"/>';
+      $("btnPlay").setAttribute("aria-label", "Play");
+    }
+  }
+
+  function refreshTelemetry() {
+    const b = bridge();
+    const st = b && typeof b.getState === "function" ? b.getState() : null;
+    if (!S.project) return;
+    if (st && st.surface === "video") {
+      S.playheadT = Number(st.t) || 0;
+      S.playing = Boolean(st.playing);
+      tlClock.textContent = fmtTime(S.playheadT) + " / " + fmtTime(st.durationSec);
+      syncPlayButtonIcon(S.playing);
+      updatePlayheadVisual();
+      if (typeof st.sceneIdx === "number" && st.sceneIdx !== S.playingSceneIdx) {
+        S.playingSceneIdx = st.sceneIdx;
+        syncActiveClipHighlight();
+        updatePlaybackIndicator();
+      }
+      if (S.xray) {
+        xrayHud.classList.add("visible");
+        xrayHud.innerHTML =
+          "<span><b>X-RAY</b> " + esc(st.viewport) + "</span>" +
+          "<span>SVG <b>" + st.svgNodes + "</b></span>" +
+          "<span>HERO <b>" + esc((st.heroMounts || []).join(", ") || "none") + "</b></span>";
+      } else {
+        xrayHud.classList.remove("visible");
+      }
+    } else if (st && st.surface === "slides") {
+      S.playing = Boolean(st.playing);
+      S.slideIdx = Number(st.slideIdx) || 0;
+      if (Array.isArray(st.slides) && st.slides.length) {
+        const changed = st.slides.length !== S.slidesList.length;
+        S.slidesList = st.slides;
+        if (changed) renderTimeline();
+      }
+      tlClock.textContent = "Slide " + (S.slideIdx + 1) + " / " + (st.slideCount || S.slidesList.length || 1);
+      syncPlayButtonIcon(S.playing);
+      document.querySelectorAll(".slide-tile").forEach((el, idx) => {
+        el.classList.toggle("active", idx === S.slideIdx);
+      });
+      if (S.xray) {
+        xrayHud.classList.add("visible");
+        xrayHud.innerHTML =
+          "<span><b>SLIDES</b> " + esc(st.viewport) + "</span>" +
+          "<span>SVG <b>" + st.svgNodes + "</b></span>" +
+          "<span>SLIDE <b>" + (S.slideIdx + 1) + "/" + st.slideCount + "</b></span>";
+      } else {
+        xrayHud.classList.remove("visible");
+      }
+    }
+  }
+
+  function drawWaveform() {
+    const canvas = $("tlWaveCanvas");
+    if (!canvas || !S.project) return;
+    const peaks = Array.isArray(S.project.audioPeaks) && S.project.audioPeaks.length ? S.project.audioPeaks : [0.2, 0.5, 0.3];
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 4) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(rect.width * dpr);
+    const h = Math.round(rect.height * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    const cs = getComputedStyle(document.documentElement);
+    const accent = cs.getPropertyValue("--accent").trim() || "#0f766e";
+    const mute = S.dark ? "rgba(148,163,184,0.34)" : "rgba(97,94,87,0.28)";
+    const total = Math.max(0.1, S.project.durationSec || 1);
+    const prog = Math.max(0, Math.min(1, S.playheadT / total));
+    const n = peaks.length;
+    const step = w / n;
+    const barW = Math.max(1.5 * dpr, step * 0.62);
+    const cy = h * 0.5;
+    for (let i = 0; i < n; i++) {
+      const amp = Math.max(0.08, Math.min(1, Number(peaks[i]) || 0.1));
+      const bh = Math.max(2 * dpr, amp * (h - 4 * dpr));
+      const x = i * step + (step - barW) * 0.5;
+      const frac = (i + 0.5) / n;
+      ctx.fillStyle = frac <= prog ? accent : mute;
+      ctx.fillRect(x, cy - bh * 0.5, barW, bh);
+    }
+  }
+
+  function renderTimeline() {
+    const p = S.project;
+    if (!p) return;
+    tlBody.innerHTML = "";
+
+    if (S.surface === "slides") {
+      const slides = S.slidesList.length ? S.slidesList : computeExpectedSlidesList();
+      const strip = document.createElement("div");
+      strip.className = "tl-slides";
+      slides.forEach((sl, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "slide-tile" + (idx === S.slideIdx ? " active" : "");
+        const kindLabel = sl.kind === "cover" ? "Cover" : sl.kind === "closing" ? "Ending" : ("Scene " + ((sl.sceneIdx ?? idx) + 1));
+        const cleanTit = sl.kind === "scene" && sl.sceneIdx !== null && p.scenes[sl.sceneIdx]
+          ? cleanSceneTitle(p.scenes[sl.sceneIdx].shortLabel, sl.sceneIdx)
+          : sl.title;
+        btn.title = (idx + 1) + " · " + cleanTit;
+        btn.innerHTML =
+          '<div class="slide-tile-top"><span>' + (idx + 1) + '</span><span>' + esc(kindLabel) + '</span></div>' +
+          '<div class="slide-tile-title">' + esc(cleanTit) + '</div>';
+        btn.onclick = () => {
+          S.slideIdx = idx;
+          const b = bridge();
+          if (b && typeof b.goToSlide === "function") b.goToSlide(idx);
+          if (sl.sceneIdx !== null && sl.sceneIdx !== undefined) {
+            S.playingSceneIdx = sl.sceneIdx;
+            selectEditingScene(sl.sceneIdx);
+          }
+          refreshTelemetry();
+        };
+        strip.appendChild(btn);
+      });
+      tlBody.appendChild(strip);
+      return;
+    }
+
+    // Video Multi-Layer Timeline (Ruler + Clips + Draggable Beats + Waveform + Playhead)
+    const total = Math.max(0.5, p.durationSec || 1);
+    const wrap = document.createElement("div");
+    wrap.className = "tl-track-wrap";
+    wrap.id = "tlTrackWrap";
+
+    // 1. 16px Time Ruler
+    const ruler = document.createElement("div");
+    ruler.className = "tl-ruler";
+    const stepSec = total > 75 ? 15 : total > 35 ? 10 : 5;
+    for (let t = 0; t <= total - 2; t += stepSec) {
+      const tick = document.createElement("span");
+      tick.className = "tl-tick";
+      tick.style.left = ((t / total) * 100).toFixed(3) + "%";
+      tick.textContent = fmtTime(t);
+      ruler.appendChild(tick);
+    }
+    wrap.appendChild(ruler);
+
+    // 2. 40px Proportional Scene Clips
+    const clips = document.createElement("div");
+    clips.className = "tl-clips";
+    p.scenes.forEach((sc, idx) => {
+      const eff = getSceneEffective(sc);
+      const label = (idx + 1) + " " + cleanSceneTitle(eff.shortLabel, idx);
+      const clip = document.createElement("div");
+      clip.className = "tl-clip" + (idx === S.playingSceneIdx ? " active" : "");
+      clip.style.flex = String(Math.max(0.4, sc.durationSec));
+      clip.title = label + " (" + sc.durationSec.toFixed(1) + "s)";
+      clip.innerHTML =
+        '<span class="tl-clip-label">' + esc(label) + "</span>" +
+        '<span class="tl-clip-dur">' + Math.round(sc.durationSec) + "s</span>";
+      clips.appendChild(clip);
+    });
+    wrap.appendChild(clips);
+
+    // 3. True-Position Draggable Beat Markers
+    const beatsLayer = document.createElement("div");
+    beatsLayer.className = "tl-beats-layer";
+    p.scenes.forEach((sc, si) => {
+      (sc.beatStarts || []).forEach((bs, bi) => {
+        const globalSec = sc.startSec + bs;
+        const pct = Math.max(0.4, Math.min(99.6, (globalSec / total) * 100));
+        const pin = document.createElement("button");
+        pin.type = "button";
+        pin.className = "beat-pin";
+        pin.style.left = pct.toFixed(3) + "%";
+        pin.title = "Scene " + (si + 1) + " · Beat " + (bi + 1) + " (" + fmtTime(globalSec) + ") — click to jump, drag to move";
+        pin.innerHTML = '<span class="beat-diamond"></span>';
+        pin.onpointerdown = (ev) => {
+          ev.stopPropagation();
+          pin.setPointerCapture(ev.pointerId);
+          pin.classList.add("dragging");
+          const startX = ev.clientX;
+          let moved = false;
+          let newLocal = bs;
+          const onMove = (mv) => {
+            if (Math.abs(mv.clientX - startX) > 3) moved = true;
+            if (!moved) return;
+            const r = wrap.getBoundingClientRect();
+            const frac = Math.max(0, Math.min(1, (mv.clientX - r.left) / Math.max(1, r.width)));
+            const gSec = frac * total;
+            newLocal = Math.max(0.05, Math.min(sc.durationSec - 0.15, gSec - sc.startSec));
+            pin.style.left = (((sc.startSec + newLocal) / total) * 100).toFixed(3) + "%";
+            seekTo(sc.startSec + newLocal, si);
+          };
+          const onUp = async (up) => {
+            pin.classList.remove("dragging");
+            pin.removeEventListener("pointermove", onMove);
+            pin.removeEventListener("pointerup", onUp);
+            if (!moved) {
+              seekTo(sc.startSec + bs + 0.06, si);
+              return;
+            }
+            const nextBeats = [...(sc.beatStarts || [])];
+            nextBeats[bi] = Number(newLocal.toFixed(2));
+            nextBeats.sort((a, b) => a - b);
+            setSaveStatus("saving", "Saving...");
+            try {
+              const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { beatStarts: nextBeats });
+              S.project = data.project;
+              setSaveStatus("saved", "Saved");
+              renderTimeline();
+              reloadPreview(sc.startSec + newLocal);
+              showToast("Moved beat " + (bi + 1) + " to " + fmtTime(sc.startSec + newLocal));
+            } catch (err) {
+              setSaveStatus("error", "Couldn't save");
+              showToast("Couldn't save beat: " + err.message);
+            }
+          };
+          pin.addEventListener("pointermove", onMove);
+          pin.addEventListener("pointerup", onUp);
+        };
+        beatsLayer.appendChild(pin);
+      });
+    });
+    wrap.appendChild(beatsLayer);
+
+    // 4. 24px Real Narration Waveform
+    const wave = document.createElement("div");
+    wave.className = "tl-wave";
+    wave.innerHTML = '<canvas id="tlWaveCanvas"></canvas>';
+    wrap.appendChild(wave);
+
+    // 5. 2px Accent Playhead
+    const ph = document.createElement("div");
+    ph.className = "tl-playhead";
+    ph.id = "tlPlayhead";
+    wrap.appendChild(ph);
+
+    // Drag-scrub anywhere across the timeline track
+    const scrubAtEvent = (ev) => {
+      const r = wrap.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+      seekTo(frac * total);
+    };
+    wrap.onpointerdown = (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest(".beat-pin")) return;
+      wrap.setPointerCapture(ev.pointerId);
+      scrubAtEvent(ev);
+      const onMove = (mv) => scrubAtEvent(mv);
+      const onUp = () => {
+        wrap.removeEventListener("pointermove", onMove);
+        wrap.removeEventListener("pointerup", onUp);
+      };
+      wrap.addEventListener("pointermove", onMove);
+      wrap.addEventListener("pointerup", onUp);
+    };
+
+    tlBody.appendChild(wrap);
+    requestAnimationFrame(updatePlayheadVisual);
+  }
+
+  function buildChecklistEl() {
+    if (S.checklist.dismissed) return null;
+    const doneCount = CHECKLIST_TASKS.filter((t) => S.checklist.done[t.id]).length;
+    const box = document.createElement("div");
+    box.className = "checklist";
+    box.id = "getStartedChecklist";
+    box.innerHTML =
+      '<div class="checklist-head">' +
+      '<span class="checklist-title">Get started <span class="checklist-count">' + doneCount + " / " + CHECKLIST_TASKS.length + "</span></span>" +
+      '<button type="button" class="checklist-dismiss" id="btnDismissChecklist" title="Dismiss checklist" aria-label="Dismiss checklist">' +
+      '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>' +
+      "</button></div>";
+
+    CHECKLIST_TASKS.forEach((task) => {
+      const isDone = Boolean(S.checklist.done[task.id]);
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "check-row" + (isDone ? " done" : "");
+      row.innerHTML =
+        '<span class="check-box">' +
+        (isDone ? '<svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.2,6.2 4.8,8.8 9.8,3.4"/></svg>' : "") +
+        '</span><span class="check-txt">' + esc(task.label) + "</span>";
+      row.onclick = () => setStage(task.stage);
+      box.appendChild(row);
+    });
+
+    box.querySelector("#btnDismissChecklist").onclick = () => {
+      S.checklist.dismissed = true;
+      persistChecklistState();
+      renderDrawer();
+    };
+    return box;
+  }
+
+  function buildSceneTabs() {
+    const bar = document.createElement("div");
+    bar.className = "scene-tabs";
+    S.project.scenes.forEach((sc, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      const hasDraft = S.stage === "code"
+        ? Object.prototype.hasOwnProperty.call(S.drafts.code, sc.id)
+        : Object.prototype.hasOwnProperty.call(S.drafts.scenes, sc.id);
+      b.className = "scene-tab" + (idx === S.editingSceneIdx ? " active" : "") + (hasDraft ? " has-draft" : "");
+      b.textContent = String(idx + 1);
+      b.title = (idx + 1) + " " + cleanSceneTitle(getSceneEffective(sc).shortLabel, idx);
+      b.onclick = () => seekTo(sc.startSec + 0.15, idx);
+      bar.appendChild(b);
+    });
+    return bar;
+  }
+
+  function speakerSvg(muted) {
+    if (muted) {
+      return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2.5,6 5.5,6 9,3.2 9,12.8 5.5,10 2.5,10"/><line x1="11.2" y1="5.8" x2="14.2" y2="10.2"/><line x1="14.2" y1="5.8" x2="11.2" y2="10.2"/></svg>';
+    }
+    return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2.5,6 5.5,6 9,3.2 9,12.8 5.5,10 2.5,10"/><path d="M11.3 5.7a3.2 3.2 0 0 1 0 4.6"/><path d="M13.2 3.8a5.8 5.8 0 0 1 0 8.4"/></svg>';
+  }
+
+  function renderDrawer() {
     const p = S.project;
     const c = S.catalog;
     if (!p || !c) return;
 
+    const meta = STAGE_META[S.stage] || STAGE_META.story;
+    drawerTitle.textContent = S.stage === "heroes" && S.heroCodeOpen ? "Artwork code" : meta.title;
+    const tagTxt = S.stage === "heroes" && S.heroCodeOpen ? "Advanced" : meta.tag;
+    drawerTag.textContent = tagTxt;
+    drawerTag.style.display = tagTxt ? "" : "none";
+    drawerTag.className = "pill-tag";
+
+    drawerBody.innerHTML = "";
+    drawerFoot.innerHTML = "";
+    drawerFoot.classList.add("hidden");
+
+    const cl = buildChecklistEl();
+    if (cl && !(S.stage === "heroes" && S.heroCodeOpen)) {
+      drawerBody.appendChild(cl);
+    }
+
+    // ── STAGE 1: STORY ──────────────────────────────────────────────
+    if (S.stage === "story") {
+      const sc = p.scenes[S.editingSceneIdx] || p.scenes[0];
+      const eff = getSceneEffective(sc);
+      const wordCount = String(eff.narration || "").trim().split(/\\s+/).filter(Boolean).length;
+
+      const secScenes = document.createElement("div");
+      secScenes.className = "section";
+      secScenes.innerHTML =
+        '<div class="sec-head"><span class="sec-title">Scene ' + (S.editingSceneIdx + 1) + ' of ' + p.scenes.length + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:6px;">' +
+        '<button type="button" class="link-btn" id="playingBadge" style="display:none;"></button>' +
+        '<span class="field-hint">' + sc.durationSec.toFixed(1) + 's</span></span></div>';
+      secScenes.appendChild(buildSceneTabs());
+      drawerBody.appendChild(secScenes);
+      $("playingBadge").onclick = () => selectEditingScene(S.playingSceneIdx);
+      updatePlaybackIndicator();
+
+      const secForm = document.createElement("div");
+      secForm.className = "section";
+      secForm.innerHTML =
+        '<div class="field"><label for="inpSceneLabel">Scene title</label><input type="text" id="inpSceneLabel" value="' + esc(cleanSceneTitle(eff.shortLabel, S.editingSceneIdx)) + '" /></div>' +
+        '<div class="field"><label for="txtNarration">Narration <span class="field-hint" id="lblWordCount">' + wordCount + ' words</span></label><textarea id="txtNarration">' + esc(eff.narration) + '</textarea></div>' +
+        '<div class="field"><label for="inpMustShow">On-screen facts <span class="field-hint">comma-separated</span></label><input type="text" id="inpMustShow" value="' + esc((eff.mustShowExact || []).join(", ")) + '" placeholder="e.g. 1831, 5,000 prints" /></div>' +
+        '<div class="field"><label for="selSceneLayout">Visual layout</label><select id="selSceneLayout">' +
+        c.layouts.map((l) => '<option value="' + esc(l.id) + '"' + (eff.layout === l.id ? " selected" : "") + ">" + esc(HUMAN_LAYOUT_NAMES[l.id] || cleanPresetName(l.name)) + "</option>").join("") +
+        "</select></div>";
+      drawerBody.appendChild(secForm);
+
+      const syncStoryDraft = () => {
+        const narr = $("txtNarration").value;
+        const wc = narr.trim().split(/\\s+/).filter(Boolean).length;
+        $("lblWordCount").textContent = wc + " words";
+        queueSceneSave(sc.id, {
+          shortLabel: $("inpSceneLabel").value,
+          layout: $("selSceneLayout").value,
+          narration: narr,
+          mustShowExact: $("inpMustShow").value.split(",").map((x) => x.trim()).filter(Boolean),
+        });
+      };
+      $("inpSceneLabel").oninput = syncStoryDraft;
+      $("txtNarration").oninput = syncStoryDraft;
+      $("inpMustShow").oninput = syncStoryDraft;
+      $("selSceneLayout").onchange = syncStoryDraft;
+      return;
+    }
+
+    // ── STAGE 2: LOOK (Visual World + Tone + Active Surface Head/Tail ONLY) ──
     if (S.stage === "curate") {
-      inspTitle.textContent = "Head/Tail & Visual World";
-      inspSub.textContent = "Independent presets for Video vs. Browser Slides";
-      inspBody.innerHTML = "";
+      const eff = getCurateEffective();
 
-      const videoBox = document.createElement("div");
-      videoBox.className = "group-box";
-      videoBox.innerHTML =
-        '<div class="group-title"><span>Video Opening &amp; Ending</span><span class="badge accent">MP4 / Player</span></div>' +
-        '<div class="field"><label>Opening Hook (Head)</label><select id="selVideoHead">' +
-        c.openingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (p.headTail.video.head === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>").join("") +
-        "</select></div>" +
-        '<div class="field"><label>Ending Archetype (Tail)</label><select id="selVideoTail">' +
-        c.videoEndingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (p.headTail.video.tail === x.id ? " selected" : "") + ">" + esc(x.name) + " (" + esc(x.cadence) + ")</option>").join("") +
-        "</select></div>";
-      inspBody.appendChild(videoBox);
+      const secTheme = document.createElement("div");
+      secTheme.className = "section";
+      const curThemeObj = c.themes.find((t) => t.id === eff.themeId) || c.themes[0];
+      secTheme.innerHTML =
+        '<div class="sec-head"><span class="sec-title">Visual theme</span><span class="field-hint" id="lblActiveTheme">' + esc(curThemeObj?.name || p.themeName) + '</span></div>' +
+        '<div class="theme-grid" id="themeGrid"></div>';
+      drawerBody.appendChild(secTheme);
 
-      const slidesBox = document.createElement("div");
-      slidesBox.className = "group-box";
-      slidesBox.innerHTML =
-        '<div class="group-title"><span>Browser Slides Opening &amp; Ending</span><span class="badge">Slides / Deck</span></div>' +
-        '<div class="field"><label>Slides Opener (Head)</label><select id="selSlidesHead">' +
-        c.openingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (p.headTail.slides.head === x.id ? " selected" : "") + ">" + esc(x.name) + (x.slidesIncludeCover ? " · Cover" : " · Direct") + "</option>").join("") +
-        "</select></div>" +
-        '<div class="field"><label>Slides Closer (Tail)</label><select id="selSlidesTail">' +
-        c.slidesEndingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (p.headTail.slides.tail === x.id ? " selected" : "") + ">" + esc(x.name) + (x.appendClosingSlide ? " · +End Slide" : "") + "</option>").join("") +
-        "</select></div>";
-      inspBody.appendChild(slidesBox);
-
-      const worldField = document.createElement("div");
-      worldField.className = "field";
-      worldField.innerHTML = '<label>Visual World Theme <span class="hint">' + esc(p.themeName) + '</span></label><div class="theme-grid" id="themeGrid"></div>';
-      inspBody.appendChild(worldField);
-      const grid = worldField.querySelector("#themeGrid");
+      const grid = secTheme.querySelector("#themeGrid");
       c.themes.forEach((t) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "theme-swatch" + (t.id === p.themeId ? " active" : "");
+        b.className = "theme-swatch" + (t.id === eff.themeId ? " active" : "");
         b.setAttribute("data-theme-id", t.id);
         b.innerHTML =
           '<div class="swatch-bar"><span style="flex:2;background:' + esc(t.backdrop) + '"></span><span style="flex:1;background:' + esc(t.accentPrimary) + '"></span><span style="flex:1;background:' + esc(t.accentSecondary) + '"></span></div>' +
           '<span class="swatch-name">' + esc(t.name) + "</span>";
-        b.onclick = () => saveCurate({ themeId: t.id });
+        b.onclick = () => {
+          grid.querySelectorAll(".theme-swatch").forEach((x) => x.classList.toggle("active", x === b));
+          $("lblActiveTheme").textContent = t.name;
+          // Merges with all current Look edits so nothing is ever lost!
+          queueCurateSave({ themeId: t.id }, { immediate: true });
+        };
         grid.appendChild(b);
       });
 
-      const optsRow = document.createElement("div");
-      optsRow.className = "row-2";
-      optsRow.innerHTML =
-        '<div class="field"><label>Vibe</label><select id="selVibe">' +
-        c.vibes.map((v) => '<option value="' + esc(v.id) + '"' + (p.vibe === v.id ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") +
-        "</select></div>" +
-        '<div class="field"><label>Background Music</label><select id="selMusic">' +
-        '<option value="subtle"' + (p.musicMode !== "off" ? " selected" : "") + ">Subtle Pad</option>" +
-        '<option value="off"' + (p.musicMode === "off" ? " selected" : "") + ">Off</option>" +
+      const secTone = document.createElement("div");
+      secTone.className = "section";
+      secTone.innerHTML =
+        '<div class="field"><label for="selVibe">Pacing tone</label><select id="selVibe">' +
+        c.vibes.map((v) => '<option value="' + esc(v.id) + '"' + (eff.vibe === v.id ? " selected" : "") + ">" + esc(VIBE_LABELS[v.id] || v.name) + "</option>").join("") +
         "</select></div>";
-      inspBody.appendChild(optsRow);
+      drawerBody.appendChild(secTone);
+      $("selVibe").onchange = () => queueCurateSave({ vibe: $("selVibe").value });
 
-      const lockField = document.createElement("div");
-      lockField.className = "field";
-      lockField.innerHTML =
-        '<label>Header Lock &amp; Closing Payoff</label>' +
-        '<input type="text" id="inpHeaderLock" value="' + esc(p.headerLock) + '" placeholder="e.g. PLATE 01 · TITLE" />' +
-        '<input type="text" id="inpClosingPayoff" value="' + esc(p.closingPayoff) + '" placeholder="Closing payoff thesis line" />';
-      inspBody.appendChild(lockField);
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "primary-btn";
-      saveBtn.id = "btnSaveCurate";
-      saveBtn.textContent = "Apply & Reload Live Preview";
-      saveBtn.onclick = () => saveCurate({
-        vibe: $("selVibe").value,
-        musicMode: $("selMusic").value,
-        headerLock: $("inpHeaderLock").value,
-        closingPayoff: $("inpClosingPayoff").value,
-        headTail: {
-          video: { head: $("selVideoHead").value, tail: $("selVideoTail").value },
-          slides: { head: $("selSlidesHead").value, tail: $("selSlidesTail").value },
-        },
-      });
-      inspBody.appendChild(saveBtn);
+      // Opening & Ending strictly for the ACTIVE surface (Video OR Slides)
+      const secHeadTail = document.createElement("div");
+      secHeadTail.className = "section";
+      if (S.surface === "video") {
+        secHeadTail.innerHTML =
+          '<div class="sec-head"><span class="sec-title">Video opening &amp; ending</span><span class="field-hint">Video surface</span></div>' +
+          '<div class="field"><label for="selVideoHead">Opening style</label><select id="selVideoHead">' +
+          c.openingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (eff.videoHead === x.id ? " selected" : "") + ">" + esc(cleanPresetName(x.name)) + "</option>").join("") +
+          "</select></div>" +
+          '<div class="field"><label for="selVideoTail">Ending style</label><select id="selVideoTail">' +
+          c.videoEndingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (eff.videoTail === x.id ? " selected" : "") + ">" + esc(cleanPresetName(x.name)) + "</option>").join("") +
+          "</select></div>" +
+          '<div class="field"><label for="inpClosingPayoff">Closing takeaway</label><textarea id="inpClosingPayoff" style="min-height:56px;" placeholder="Memorable final thesis line">' + esc(eff.closingPayoff) + "</textarea></div>" +
+          '<div class="field"><label for="inpHeaderLock">Top plate label <span class="field-hint">optional</span></label><input type="text" id="inpHeaderLock" value="' + esc(eff.headerLock) + '" placeholder="e.g. Plate 01 · Title" /></div>';
+        drawerBody.appendChild(secHeadTail);
+        $("selVideoHead").onchange = () => queueCurateSave({ videoHead: $("selVideoHead").value });
+        $("selVideoTail").onchange = () => queueCurateSave({ videoTail: $("selVideoTail").value });
+        $("inpClosingPayoff").oninput = () => queueCurateSave({ closingPayoff: $("inpClosingPayoff").value });
+        $("inpHeaderLock").oninput = () => queueCurateSave({ headerLock: $("inpHeaderLock").value });
+      } else {
+        secHeadTail.innerHTML =
+          '<div class="sec-head"><span class="sec-title">Slides opening &amp; ending</span><span class="field-hint">Slides surface</span></div>' +
+          '<div class="field"><label for="selSlidesHead">Opening slide</label><select id="selSlidesHead">' +
+          c.openingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (eff.slidesHead === x.id ? " selected" : "") + ">" + esc(cleanPresetName(x.name)) + (x.slidesIncludeCover ? " — with cover slide" : " — start on scene 1") + "</option>").join("") +
+          "</select></div>" +
+          '<div class="field"><label for="selSlidesTail">Closing slide</label><select id="selSlidesTail">' +
+          c.slidesEndingPresets.map((x) => '<option value="' + esc(x.id) + '"' + (eff.slidesTail === x.id ? " selected" : "") + ">" + esc(cleanPresetName(x.name)) + (x.appendClosingSlide ? " — adds closing slide" : " — ends on last scene") + "</option>").join("") +
+          "</select></div>" +
+          '<div class="field"><label for="inpClosingPayoff">Closing takeaway</label><textarea id="inpClosingPayoff" style="min-height:56px;" placeholder="Final slide thesis line">' + esc(eff.closingPayoff) + "</textarea></div>";
+        drawerBody.appendChild(secHeadTail);
+        $("selSlidesHead").onchange = () => queueCurateSave({ slidesHead: $("selSlidesHead").value });
+        $("selSlidesTail").onchange = () => queueCurateSave({ slidesTail: $("selSlidesTail").value });
+        $("inpClosingPayoff").oninput = () => queueCurateSave({ closingPayoff: $("inpClosingPayoff").value });
+      }
       return;
     }
 
-    if (S.stage === "story") {
-      const sc = p.scenes[S.activeSceneIdx] || p.scenes[0];
-      inspTitle.textContent = "Story & Script";
-      inspSub.textContent = "Edit scene narration, labels & must-show anchors";
-      inspBody.innerHTML = "";
-      inspBody.appendChild(buildScenePicker());
-
-      const form = document.createElement("div");
-      form.className = "group-box";
-      form.innerHTML =
-        '<div class="field"><label>Scene Title</label><input type="text" id="inpSceneLabel" value="' + esc(sc.shortLabel) + '" /></div>' +
-        '<div class="field"><label>Layout Format</label><select id="selSceneLayout">' +
-        c.layouts.map((l) => '<option value="' + esc(l.id) + '"' + (sc.layout === l.id ? " selected" : "") + ">" + esc(l.name) + " (" + esc(l.id) + ")</option>").join("") +
-        "</select></div>" +
-        '<div class="field"><label>Narration Script <span class="hint">' + sc.wordCount + " words · " + sc.durationSec.toFixed(1) + 's</span></label><textarea id="txtNarration">' + esc(sc.narration) + "</textarea></div>" +
-        '<div class="field"><label>Must-Show Anchors <span class="hint">comma-separated</span></label><input type="text" id="inpMustShow" value="' + esc((sc.mustShowExact || []).join(", ")) + '" /></div>';
-      inspBody.appendChild(form);
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "primary-btn";
-      saveBtn.textContent = "Save Scene Script";
-      saveBtn.onclick = async () => {
-        try {
-          const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), {
-            shortLabel: $("inpSceneLabel").value,
-            layout: $("selSceneLayout").value,
-            narration: $("txtNarration").value,
-            mustShowExact: $("inpMustShow").value.split(",").map((x) => x.trim()).filter(Boolean),
-          });
-          S.project = data.project;
-          renderHeaderAndRail();
-          renderTimeline();
-          renderInspector();
-          reloadPreview(sc.startSec + 0.15);
-          showToast("Saved " + sc.id + " metadata & reloaded stage");
-        } catch (err) {
-          showToast("Error: " + err.message);
-        }
-      };
-      inspBody.appendChild(saveBtn);
-      return;
-    }
-
+    // ── STAGE 3: ARTWORK (Shared Hero Plates — Code behind button!) ──
     if (S.stage === "heroes") {
-      inspTitle.textContent = "Shared Hero SVG Rigs";
-      inspSub.textContent = "Master plates mounted across cuts via api.hero()";
-      inspBody.innerHTML = "";
       if (!p.heroAssets.length) {
-        inspBody.innerHTML = '<div class="group-box"><div class="group-title">No Shared Hero Rigs in this build</div><div class="insp-sub">Build with Impulse v1.2 Storyboard Hero Rig enabled to inspect and edit master plates here.</div></div>';
+        const empty = document.createElement("div");
+        empty.className = "section";
+        empty.innerHTML = '<div class="sec-title">No shared artwork plates</div><p class="help-note">This project renders each scene independently. Shared artwork plates appear here when scenes reuse a master illustration.</p>';
+        drawerBody.appendChild(empty);
         return;
       }
       if (S.activeHeroIdx >= p.heroAssets.length) S.activeHeroIdx = 0;
-      const picker = document.createElement("div");
-      picker.className = "scene-picker";
+
+      if (S.heroCodeOpen) {
+        const h = p.heroAssets[S.activeHeroIdx];
+        const sec = document.createElement("div");
+        sec.className = "section";
+        sec.innerHTML =
+          '<div class="sec-head"><button type="button" class="link-btn" id="btnBackArtwork">&larr; All artwork</button><span class="field-hint">' + esc(h.name) + '</span></div>' +
+          '<div class="field"><label for="txtHeroCode">Master plate JavaScript</label><textarea class="code" id="txtHeroCode">' + esc(getHeroCodeEffective(h)) + '</textarea><div id="heroErr"></div></div>';
+        drawerBody.appendChild(sec);
+
+        $("btnBackArtwork").onclick = () => {
+          S.heroCodeOpen = false;
+          updateWorkbenchClass();
+          renderDrawer();
+        };
+        $("txtHeroCode").oninput = () => {
+          const val = $("txtHeroCode").value;
+          const latest = (S.project?.heroAssets || []).find((x) => x.id === h.id) || h;
+          if (val === latest.code) delete S.drafts.heroCode[h.id];
+          else S.drafts.heroCode[h.id] = val;
+          updateRailDots();
+          syncHeroFooter();
+        };
+
+        const syncHeroFooter = () => {
+          const dirty = Object.prototype.hasOwnProperty.call(S.drafts.heroCode, h.id);
+          const disBtn = $("btnDiscardHero");
+          if (disBtn) disBtn.disabled = !dirty;
+        };
+
+        drawerFoot.classList.remove("hidden");
+        drawerFoot.innerHTML =
+          '<button type="button" class="btn-outline" id="btnDiscardHero">Discard</button>' +
+          '<button type="button" class="btn-primary btn-full" id="btnApplyHero">Apply artwork code (&#8984;S)</button>';
+        syncHeroFooter();
+
+        $("btnDiscardHero").onclick = () => {
+          delete S.drafts.heroCode[h.id];
+          updateRailDots();
+          renderDrawer();
+        };
+        $("btnApplyHero").onclick = async () => {
+          $("heroErr").innerHTML = "";
+          const sentCode = $("txtHeroCode").value;
+          setSaveStatus("saving", "Saving...");
+          try {
+            const data = await apiPost("/api/hero/" + encodeURIComponent(h.id), { code: sentCode });
+            S.project = data.project;
+            const curDraft = S.drafts.heroCode[h.id];
+            if (curDraft === undefined || curDraft === sentCode) {
+              delete S.drafts.heroCode[h.id];
+              setSaveStatus("saved", "Saved");
+            } else {
+              setSaveStatus("dirty", "Unapplied code");
+            }
+            updateRailDots();
+            reloadPreview(S.playheadT);
+            showToast("Updated " + h.name + " across all scenes");
+            syncHeroFooter();
+          } catch (err) {
+            setSaveStatus("error", "Couldn't save");
+            $("heroErr").innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
+          }
+        };
+        return;
+      }
+
+      // Calm Artwork Gallery View (zero code jargon!)
       p.heroAssets.forEach((h, idx) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "scene-pill" + (idx === S.activeHeroIdx ? " active" : "");
-        b.textContent = h.id;
-        b.onclick = () => { S.activeHeroIdx = idx; renderInspector(); };
-        picker.appendChild(b);
+        const item = document.createElement("div");
+        item.className = "art-item";
+        const layersHtml = (h.layers || []).slice(0, 6).map((l) => '<span class="chip">' + esc(humanizeToken(l)) + "</span>").join("");
+        item.innerHTML =
+          (h.previewUrl ? '<img class="art-thumb" src="' + esc(h.previewUrl) + '" alt="' + esc(h.name) + '" />' : "") +
+          '<div><div class="art-name">' + esc(h.name) + '</div><div class="art-usage">' + esc(formatSceneUsage(h.usedInScenes)) + "</div></div>" +
+          (layersHtml ? '<div class="chip-row">' + layersHtml + "</div>" : "") +
+          '<div><button type="button" class="btn-outline" data-edit-hero="' + idx + '">Edit artwork code</button></div>';
+        item.querySelector("[data-edit-hero]").onclick = () => {
+          S.activeHeroIdx = idx;
+          S.heroCodeOpen = true;
+          updateWorkbenchClass();
+          renderDrawer();
+        };
+        drawerBody.appendChild(item);
       });
-      inspBody.appendChild(picker);
-
-      const h = p.heroAssets[S.activeHeroIdx];
-      const card = document.createElement("div");
-      card.className = "hero-card";
-      card.innerHTML =
-        (h.previewUrl ? '<img src="' + esc(h.previewUrl) + '" alt="' + esc(h.name) + ' preview" />' : "") +
-        '<div class="hero-card-body">' +
-        '<div class="group-title"><span>' + esc(h.name) + '</span><span class="badge accent">' + h.svgNodes + " SVG nodes</span></div>" +
-        '<div class="insp-sub">Mounted in: ' + esc((h.usedInScenes || []).join(", ") || "all scenes") + " · fn: " + esc(h.fnName) + "</div>" +
-        '<div class="layer-list">' + (h.layers || []).map((l) => '<span class="layer-chip">' + esc(l) + "</span>").join("") + "</div>" +
-        "</div>";
-      inspBody.appendChild(card);
-
-      const codeBox = document.createElement("div");
-      codeBox.className = "field";
-      codeBox.innerHTML = '<label>Master Rig Code <span class="hint">CSP &amp; syntax validated</span></label><textarea class="code" id="txtHeroCode">' + esc(h.code) + '</textarea><div id="heroErr"></div>';
-      inspBody.appendChild(codeBox);
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "primary-btn";
-      saveBtn.textContent = "Save Hero Rig & Hot-Reload All Scenes";
-      saveBtn.onclick = async () => {
-        $("heroErr").innerHTML = "";
-        try {
-          const data = await apiPost("/api/hero/" + encodeURIComponent(h.id), { code: $("txtHeroCode").value });
-          S.project = data.project;
-          reloadPreview();
-          showToast("Updated hero rig '" + h.id + "' across all scenes");
-        } catch (err) {
-          $("heroErr").innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
-        }
-      };
-      inspBody.appendChild(saveBtn);
       return;
     }
 
+    // ── STAGE 4: SOUND (3 Identical 0-100 Channels + Voice + Music + Effects) ──
     if (S.stage === "beats") {
-      const sc = p.scenes[S.activeSceneIdx] || p.scenes[0];
-      const mix = p.audioMix || {};
-      const curProv = mix.ttsProvider || "kokoro";
-      const provObj = (c.ttsProviders || []).find((pr) => pr.id === curProv) || (c.ttsProviders || [])[0] || { id: "kokoro", voices: ["af_heart"] };
-      const curVoice = mix.voice || provObj.voices[0] || "af_heart";
+      const mix = { ...(p.audioMix || {}), ...(S.pendingAudioMix || {}) };
+      const provList = c.ttsProviders || [];
+      const curProv = provList.some((x) => x.id === mix.ttsProvider) ? mix.ttsProvider : (provList[0]?.id || "kokoro");
+      const provObj = provList.find((x) => x.id === curProv) || { id: "kokoro", name: "Kokoro Local", costLabel: "Free · Local", voices: ["af_heart"] };
+      const curVoice = provObj.voices.includes(mix.voice) ? mix.voice : provObj.voices[0];
       const curStyle = mix.voiceStyle || "documentary";
-      inspTitle.textContent = "Sound Mixer, TTS & Beats";
-      inspSub.textContent = "Live Voice (TTS), BGM pad, SFX audition & beat timing";
-      inspBody.innerHTML = "";
 
-      // 1. Narration Voice (TTS) Mixer + Re-synthesize
-      const ttsBox = document.createElement("div");
-      ttsBox.className = "group-box";
-      ttsBox.innerHTML =
-        '<div class="group-title"><span>Narration Voice (TTS)</span><span class="badge accent">' + (S.voiceOn ? Math.round(S.voiceVolume * 100) + "%" : "Muted") + "</span></div>" +
-        '<div class="field"><label>Voice Volume <span class="hint" id="lblVoiceVol">' + Math.round(S.voiceVolume * 100) + '%</span></label>' +
-        '<input type="range" id="rngVoiceVol" min="0" max="100" step="5" value="' + Math.round(S.voiceVolume * 100) + '" /></div>' +
-        '<div class="row-2">' +
-        '<div class="field"><label>Playback Speed</label><select id="selRate">' +
-        [0.75, 1, 1.25, 1.5].map((r) => '<option value="' + r + '"' + (Math.abs(S.rate - r) < 0.01 ? " selected" : "") + ">" + r + "&times;</option>").join("") +
-        "</select></div>" +
-        '<div class="field"><label>TTS Provider</label><select id="selTtsProv">' +
-        (c.ttsProviders || []).map((pr) => '<option value="' + esc(pr.id) + '"' + (pr.id === curProv ? " selected" : "") + ">" + esc(pr.name) + "</option>").join("") +
-        "</select></div></div>" +
-        '<div class="row-2">' +
-        '<div class="field"><label>Voice</label><select id="selTtsVoice">' +
-        [...new Set([curVoice, ...(provObj.voices || [])])].map((v) => '<option value="' + esc(v) + '"' + (v === curVoice ? " selected" : "") + ">" + esc(v) + "</option>").join("") +
-        "</select></div>" +
-        '<div class="field"><label>Delivery Style</label><select id="selTtsStyle">' +
-        (c.voiceStyles || ["documentary"]).map((vs) => '<option value="' + esc(vs) + '"' + (vs === curStyle ? " selected" : "") + ">" + esc(vs) + "</option>").join("") +
-        "</select></div></div>" +
-        '<div class="row-2">' +
-        '<button type="button" class="tool-btn" id="btnToggleVoicePanel">' + (S.voiceOn ? "Mute Voice" : "Unmute Voice") + "</button>" +
-        '<button type="button" class="primary-btn" id="btnResynthTts"' + (S.audioJob && S.audioJob.status === "running" ? " disabled" : "") + ">" + (S.audioJob && S.audioJob.status === "running" ? "Synthesizing..." : "Re-synthesize TTS") + "</button>" +
+      // 1. Three Identical Channel Rows (all 0-100, single %, matching mute icons)
+      const secMixer = document.createElement("div");
+      secMixer.className = "section";
+      secMixer.innerHTML = '<div class="sec-head"><span class="sec-title">Channels</span></div>';
+
+      const channels = [
+        {
+          id: "voice",
+          name: "Voice",
+          icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2" width="5" height="8" rx="2.5"/><path d="M3.5 7.8a4.5 4.5 0 0 0 9 0"/><line x1="8" y1="12.3" x2="8" y2="14.5"/></svg>',
+          on: S.voiceOn,
+          pct: S.voicePct,
+          onToggle: () => {
+            S.voiceOn = !S.voiceOn;
+            applyAudioStateToBridge();
+            queueAudioMixSave();
+            renderDrawer();
+          },
+          onSlide: (pct) => {
+            S.voicePct = pct;
+            if (pct > 0 && !S.voiceOn) S.voiceOn = true;
+            applyAudioStateToBridge();
+            queueAudioMixSave();
+          },
+        },
+        {
+          id: "bgm",
+          name: "Music",
+          icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.2V4.2l7-1.4v8"/><circle cx="4.3" cy="12.2" r="1.7"/><circle cx="11.3" cy="10.8" r="1.7"/></svg>',
+          on: S.bgmOn,
+          pct: S.bgmPct,
+          onToggle: () => {
+            S.bgmOn = !S.bgmOn;
+            applyAudioStateToBridge();
+            queueAudioMixSave();
+            renderDrawer();
+          },
+          onSlide: (pct) => {
+            S.bgmPct = pct;
+            if (pct > 0 && !S.bgmOn) S.bgmOn = true;
+            applyAudioStateToBridge();
+            queueAudioMixSave();
+          },
+        },
+        {
+          id: "sfx",
+          name: "Effects",
+          icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h2l1.6-4.2 2.2 8.4 2-5.6 1.5 1.4H14"/></svg>',
+          on: S.sfxOn,
+          pct: S.sfxPct,
+          onToggle: () => {
+            S.sfxOn = !S.sfxOn;
+            applyAudioStateToBridge();
+            queueAudioMixSave();
+            renderDrawer();
+          },
+          onSlide: (pct) => {
+            S.sfxPct = pct;
+            if (pct > 0 && !S.sfxOn) S.sfxOn = true;
+            applyAudioStateToBridge();
+            queueAudioMixSave();
+          },
+        },
+      ];
+
+      channels.forEach((ch) => {
+        const row = document.createElement("div");
+        row.className = "mix-row";
+        const displayPct = ch.on ? ch.pct : 0;
+        row.innerHTML =
+          '<span class="mix-icon" aria-hidden="true">' + ch.icon + "</span>" +
+          '<span class="mix-name">' + ch.name + "</span>" +
+          '<button type="button" class="mix-mute' + (ch.on ? "" : " muted") + '" aria-label="' + (ch.on ? "Mute " : "Unmute ") + ch.name + '" title="' + (ch.on ? "Mute " : "Unmute ") + ch.name + '">' + speakerSvg(!ch.on) + "</button>" +
+          '<input type="range" class="mix-slider' + (ch.on ? "" : " is-muted") + '" min="0" max="100" step="1" value="' + displayPct + '" style="--pct:' + displayPct + '%" aria-label="' + ch.name + ' volume" />' +
+          '<span class="mix-pct' + (ch.on ? "" : " muted") + '">' + displayPct + "%</span>";
+        row.querySelector(".mix-mute").onclick = ch.onToggle;
+        const slider = row.querySelector(".mix-slider");
+        const pctEl = row.querySelector(".mix-pct");
+        slider.oninput = (ev) => {
+          const val = Number(ev.target.value);
+          slider.style.setProperty("--pct", val + "%");
+          slider.classList.toggle("is-muted", val === 0);
+          pctEl.textContent = val + "%";
+          pctEl.classList.toggle("muted", val === 0);
+          ch.onSlide(val);
+        };
+        secMixer.appendChild(row);
+      });
+      drawerBody.appendChild(secMixer);
+
+      // 2. Voice Generation Section (Strictly Valid Voices per Provider + Preview Line + Cost/Out-of-date)
+      const secVoice = document.createElement("div");
+      secVoice.className = "section";
+      secVoice.innerHTML =
+        '<div class="sec-head"><span class="sec-title">Narration voice</span>' +
+        (p.audioOutOfDate ? '<span class="pill-tag warn">Out of date</span>' : '<span class="field-hint">' + esc(provObj.costLabel || "Free · Local") + "</span>") +
         "</div>" +
+        '<div class="field"><label for="selTtsProv">Voice engine</label><select id="selTtsProv">' +
+        provList.map((pr) => '<option value="' + esc(pr.id) + '"' + (pr.id === curProv ? " selected" : "") + ">" + esc(pr.name) + "</option>").join("") +
+        "</select></div>" +
+        '<div class="row-2">' +
+        '<div class="field"><label for="selTtsVoice">Voice</label><select id="selTtsVoice">' +
+        provObj.voices.map((v) => '<option value="' + esc(v) + '"' + (v === curVoice ? " selected" : "") + ">" + esc(humanizeVoiceName(v)) + "</option>").join("") +
+        "</select></div>" +
+        '<div class="field"><label for="selTtsStyle">Delivery</label><select id="selTtsStyle">' +
+        VOICE_STYLE_OPTIONS.map((vs) => '<option value="' + esc(vs.id) + '"' + (vs.id === curStyle ? " selected" : "") + ">" + esc(vs.label) + "</option>").join("") +
+        "</select></div></div>" +
+        '<div><button type="button" class="btn-outline" id="btnPreviewLine">Preview line</button></div>' +
         (S.audioJob && S.audioJob.error ? '<div class="err-banner">' + esc(S.audioJob.error) + "</div>" : "");
-      inspBody.appendChild(ttsBox);
+      drawerBody.appendChild(secVoice);
 
-      ttsBox.querySelector("#rngVoiceVol").oninput = (ev) => {
-        S.voiceVolume = Number(ev.target.value) / 100;
-        ttsBox.querySelector("#lblVoiceVol").textContent = Math.round(S.voiceVolume * 100) + "%";
-        const b = bridge();
-        if (b && b.setVoiceVolume) b.setVoiceVolume(S.voiceVolume);
+      const syncRegenBtnLabel = () => {
+        const nextPr = provList.find((x) => x.id === $("selTtsProv").value) || provObj;
+        const btn = $("btnResynthTts");
+        if (!btn) return;
+        const running = S.audioJob && S.audioJob.status === "running";
+        btn.disabled = Boolean(running);
+        btn.textContent = running ? "Regenerating narration..." : ("Regenerate narration · " + (nextPr.costLabel || "Free"));
       };
-      ttsBox.querySelector("#selRate").onchange = (ev) => {
-        S.rate = Number(ev.target.value) || 1;
-        const b = bridge();
-        if (b && b.setRate) b.setRate(S.rate);
-      };
-      ttsBox.querySelector("#selTtsProv").onchange = (ev) => {
-        const nextPr = (c.ttsProviders || []).find((pr) => pr.id === ev.target.value);
-        const selV = ttsBox.querySelector("#selTtsVoice");
+
+      $("selTtsProv").onchange = (ev) => {
+        const nextPr = provList.find((pr) => pr.id === ev.target.value);
+        const selV = $("selTtsVoice");
         if (nextPr && selV) {
-          selV.innerHTML = nextPr.voices.map((v) => '<option value="' + esc(v) + '">' + esc(v) + "</option>").join("");
+          selV.innerHTML = nextPr.voices.map((v) => '<option value="' + esc(v) + '">' + esc(humanizeVoiceName(v)) + "</option>").join("");
+          queueAudioMixSave({ ttsProvider: nextPr.id, voice: nextPr.voices[0] });
+        }
+        syncRegenBtnLabel();
+      };
+      $("selTtsVoice").onchange = () => queueAudioMixSave({ ttsProvider: $("selTtsProv").value, voice: $("selTtsVoice").value });
+      $("selTtsStyle").onchange = () => queueAudioMixSave({ voiceStyle: $("selTtsStyle").value });
+      $("btnPreviewLine").onclick = () => {
+        const sc = p.scenes[S.editingSceneIdx] || p.scenes[0];
+        const b = bridge();
+        if (b && typeof b.previewSegment === "function" && sc) {
+          b.previewSegment(sc.startSec, Math.min(sc.endSec, sc.startSec + 5.5));
+          showToast("Previewing scene " + (S.editingSceneIdx + 1) + " narration");
         }
       };
-      ttsBox.querySelector("#btnToggleVoicePanel").onclick = () => {
-        $("btnVoice").click();
-        renderInspector();
-      };
-      ttsBox.querySelector("#btnResynthTts").onclick = () => triggerResynthesize({
-        ttsProvider: ttsBox.querySelector("#selTtsProv").value,
-        voice: ttsBox.querySelector("#selTtsVoice").value,
-        voiceStyle: ttsBox.querySelector("#selTtsStyle").value,
-      });
 
-      // 2. Background Music (BGM) Channel
-      const bState = bridge() && bridge().getState ? bridge().getState() : null;
-      const bgmBox = document.createElement("div");
-      bgmBox.className = "group-box";
-      bgmBox.innerHTML =
-        '<div class="group-title"><span>Background Music (BGM)</span><span class="badge">' + esc((bState && bState.bgmKey) || p.themeName) + "</span></div>" +
-        '<div class="field"><label>Music Bed Level <span class="hint" id="lblBgmVol">' + Math.round(S.bgmVolume * 100) + '%</span></label>' +
-        '<input type="range" id="rngBgmVol" min="0" max="150" step="5" value="' + Math.round(S.bgmVolume * 100) + '" /></div>' +
-        '<div class="row-2">' +
-        '<button type="button" class="tool-btn' + (S.bgmOn ? " active" : "") + '" id="btnToggleBgmPanel">' + (S.bgmOn ? "Music: On" : "Music: Off") + "</button>" +
-        '<button type="button" class="tool-btn" id="btnTestCadence">Test Closing Chord</button>' +
-        "</div>";
-      inspBody.appendChild(bgmBox);
-
-      bgmBox.querySelector("#rngBgmVol").oninput = (ev) => {
-        S.bgmVolume = Number(ev.target.value) / 100;
-        bgmBox.querySelector("#lblBgmVol").textContent = Math.round(S.bgmVolume * 100) + "%";
+      // 3. Background Music Preview (single mute control lives cleanly in Channels above!)
+      const secMusic = document.createElement("div");
+      secMusic.className = "section";
+      secMusic.innerHTML =
+        '<div class="sec-head"><span class="sec-title">Ending music</span><span class="field-hint">' + (S.bgmOn ? "Subtle pad" : "Muted") + '</span></div>' +
+        '<div><button type="button" class="btn-outline" id="btnTestCadence">Preview ending</button></div>';
+      drawerBody.appendChild(secMusic);
+      $("btnTestCadence").onclick = () => {
         const b = bridge();
-        if (b && b.setBgmVolume) b.setBgmVolume(S.bgmVolume);
-      };
-      bgmBox.querySelector("#btnToggleBgmPanel").onclick = () => {
-        $("btnBgm").click();
-        renderInspector();
-      };
-      bgmBox.querySelector("#btnTestCadence").onclick = () => {
-        const b = bridge();
-        if (b && b.auditionCadence) { b.auditionCadence(); showToast("Played world closing cadence chord"); }
+        if (b && b.auditionCadence) { b.auditionCadence(); showToast("Played closing chord"); }
       };
 
-      // 3. Procedural Sound Effects (SFX) Channel + Live Audition
-      const sfxBox = document.createElement("div");
-      sfxBox.className = "group-box";
-      sfxBox.innerHTML =
-        '<div class="group-title"><span>Sound Effects (SFX)</span><span class="badge">' + (S.sfx ? Math.round(S.sfxVolume * 100) + "%" : "Off") + "</span></div>" +
-        '<div class="field"><label>SFX Level <span class="hint" id="lblSfxVol">' + Math.round(S.sfxVolume * 100) + '%</span></label>' +
-        '<input type="range" id="rngSfxVol" min="0" max="150" step="5" value="' + Math.round(S.sfxVolume * 100) + '" /></div>' +
-        '<div class="scene-picker">' +
-        ["cut", "beat", "metric", "stamp", "settle"].map((r) => '<button type="button" class="tool-btn" data-aud-sfx="' + r + '" style="padding:4px 8px;font-size:11px;">Test ' + r + "</button>").join("") +
+      // 4. Sound Effects Section (Single Row of Play Chips)
+      const secSfx = document.createElement("div");
+      secSfx.className = "section";
+      const sfxRoles = [
+        { id: "cut", label: "Cut" },
+        { id: "beat", label: "Beat" },
+        { id: "metric", label: "Number" },
+        { id: "stamp", label: "Stamp" },
+        { id: "settle", label: "Settle" },
+      ];
+      secSfx.innerHTML =
+        '<div class="sec-head"><span class="sec-title">Sound effects</span></div>' +
+        '<div class="sfx-chips">' +
+        sfxRoles.map((r) => '<button type="button" class="sfx-chip" data-aud-sfx="' + r.id + '"><svg viewBox="0 0 12 12" width="9" height="9" fill="currentColor" aria-hidden="true"><polygon points="2.5,1.5 10.5,6 2.5,10.5"/></svg>' + r.label + "</button>").join("") +
         "</div>" +
-        '<div class="row-2">' +
-        '<button type="button" class="tool-btn' + (S.sfx ? " active" : "") + '" id="btnToggleSfxPanel">' + (S.sfx ? "SFX: On" : "SFX: Off") + "</button>" +
-        '<button type="button" class="primary-btn" id="btnSaveAudioMix">Save Sound Mix</button>' +
-        "</div>";
-      inspBody.appendChild(sfxBox);
-
-      sfxBox.querySelector("#rngSfxVol").oninput = (ev) => {
-        S.sfxVolume = Number(ev.target.value) / 100;
-        sfxBox.querySelector("#lblSfxVol").textContent = Math.round(S.sfxVolume * 100) + "%";
-        const b = bridge();
-        if (b && b.setSfxVolume) b.setSfxVolume(S.sfxVolume);
-      };
-      sfxBox.querySelectorAll("[data-aud-sfx]").forEach((btn) => {
+        '<div class="help-note">Tip: Drag the diamond beat markers directly on the timeline to shift timing cues.</div>';
+      drawerBody.appendChild(secSfx);
+      secSfx.querySelectorAll("[data-aud-sfx]").forEach((btn) => {
         btn.onclick = () => {
           const role = btn.getAttribute("data-aud-sfx");
           const b = bridge();
-          if (b && b.auditionSfx) { b.auditionSfx(role); showToast("Auditioned '" + role + "' SFX"); }
-        };
-      });
-      sfxBox.querySelector("#btnToggleSfxPanel").onclick = () => {
-        $("btnSfx").click();
-        renderInspector();
-      };
-      sfxBox.querySelector("#btnSaveAudioMix").onclick = () => saveCurate({
-        musicMode: S.bgmOn ? "subtle" : "off",
-        audioMix: {
-          voiceVolume: S.voiceVolume,
-          voiceMuted: !S.voiceOn,
-          rate: S.rate,
-          bgmEnabled: S.bgmOn,
-          bgmVolume: S.bgmVolume,
-          sfxEnabled: S.sfx,
-          sfxVolume: S.sfxVolume,
-          ttsProvider: ttsBox.querySelector("#selTtsProv").value,
-          voice: ttsBox.querySelector("#selTtsVoice").value,
-          voiceStyle: ttsBox.querySelector("#selTtsStyle").value,
-        },
-      });
-
-      // 4. Per-Scene Beat Timing Cues
-      inspBody.appendChild(buildScenePicker());
-      const box = document.createElement("div");
-      box.className = "group-box";
-      box.innerHTML =
-        '<div class="group-title"><span>' + esc(sc.shortLabel) + ' · Beat Cues</span><span class="badge">' + sc.durationSec.toFixed(2) + "s · " + esc(sc.aligner) + "</span></div>" +
-        (sc.beatStarts || []).map((bs, bi) =>
-          '<div class="field"><label>Beat ' + (bi + 1) + ' Start (sec) <span class="hint">global ' + (sc.startSec + bs).toFixed(1) + 's</span></label>' +
-          '<div class="row-2"><input type="number" step="0.1" min="0" max="' + sc.durationSec.toFixed(1) + '" data-beat-input="' + bi + '" value="' + bs.toFixed(2) + '" />' +
-          '<button type="button" class="tool-btn" data-jump-beat="' + bi + '">Preview Beat ' + (bi + 1) + "</button></div></div>"
-        ).join("");
-      inspBody.appendChild(box);
-      box.querySelectorAll("[data-jump-beat]").forEach((btn) => {
-        btn.onclick = () => {
-          const bi = Number(btn.getAttribute("data-jump-beat"));
-          const inp = box.querySelector('[data-beat-input="' + bi + '"]');
-          const val = Number(inp ? inp.value : 0) || 0;
-          seekTo(sc.startSec + val + 0.08, S.activeSceneIdx);
+          if (b && b.auditionSfx) { b.auditionSfx(role); showToast("Played " + btn.textContent.trim() + " effect"); }
         };
       });
 
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "tool-btn";
-      saveBtn.textContent = "Save Beat Timings & Reload";
-      saveBtn.onclick = async () => {
-        const vals = [...box.querySelectorAll("[data-beat-input]")].map((i) => Number(i.value) || 0);
-        try {
-          const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { beatStarts: vals });
-          S.project = data.project;
-          renderTimeline();
-          reloadPreview(sc.startSec + (vals[0] || 0));
-          showToast("Saved " + sc.id + " beat markers");
-        } catch (err) {
-          showToast("Error: " + err.message);
-        }
-      };
-      inspBody.appendChild(saveBtn);
+      // Sticky Footer: Single Filled Primary Action (Regenerate narration)
+      drawerFoot.classList.remove("hidden");
+      drawerFoot.innerHTML = '<button type="button" class="btn-primary btn-full" id="btnResynthTts"></button>';
+      syncRegenBtnLabel();
+      $("btnResynthTts").onclick = () => triggerResynthesize({
+        ttsProvider: $("selTtsProv").value,
+        voice: $("selTtsVoice").value,
+        voiceStyle: $("selTtsStyle").value,
+      });
       return;
     }
 
+    // ── STAGE 5: CODE (520px drawer, Advanced, Draft-Protected, Bound Strictly to Opened Scene ID!) ──
     if (S.stage === "code") {
-      const sc = p.scenes[S.activeSceneIdx] || p.scenes[0];
-      inspTitle.textContent = "Scene Code & Hot-Reload";
-      inspSub.textContent = sc.fnName + " (" + sc.svgNodes + " SVG nodes)";
-      inspBody.innerHTML = "";
-      inspBody.appendChild(buildScenePicker());
+      const scIdx = S.editingSceneIdx;
+      const sc = p.scenes[scIdx] || p.scenes[0];
+      const sec = document.createElement("div");
+      sec.className = "section";
+      sec.innerHTML =
+        '<div class="sec-head" style="min-width:0;"><span class="sec-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">Scene ' + (scIdx + 1) + ' — ' + esc(cleanSceneTitle(getSceneEffective(sc).shortLabel, scIdx)) + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex-shrink:0;">' +
+        '<button type="button" class="link-btn" id="playingBadge" style="display:none;"></button>' +
+        '<span class="field-hint" style="max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + esc(sc.fnName) + '">' + esc(sc.fnName) + "</span></span></div>";
+      sec.appendChild(buildSceneTabs());
+      drawerBody.appendChild(sec);
+      $("playingBadge").onclick = () => selectEditingScene(S.playingSceneIdx);
+      updatePlaybackIndicator();
 
-      const meta = document.createElement("div");
-      meta.className = "insp-sub";
-      meta.textContent = "Hero mounts: " + ((sc.heroMounts || []).join(", ") || "inline only");
-      inspBody.appendChild(meta);
+      const secEd = document.createElement("div");
+      secEd.className = "section";
+      secEd.innerHTML =
+        '<div class="field"><label for="txtSceneCode">Scene JavaScript <span class="field-hint">Validated on apply</span></label>' +
+        '<textarea class="code" id="txtSceneCode" data-scene-id="' + esc(sc.id) + '" data-scene-idx="' + scIdx + '">' + esc(getCodeEffective(sc)) + '</textarea><div id="sceneCodeErr"></div></div>';
+      drawerBody.appendChild(secEd);
 
-      const field = document.createElement("div");
-      field.className = "field";
-      field.innerHTML = '<label>Scene JavaScript <span class="hint">Validated before save</span></label><textarea class="code" id="txtSceneCode">' + esc(sc.code) + '</textarea><div id="sceneCodeErr"></div>';
-      inspBody.appendChild(field);
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "primary-btn";
-      saveBtn.textContent = "Validate, Save & Hot-Reload";
-      saveBtn.onclick = async () => {
-        $("sceneCodeErr").innerHTML = "";
-        try {
-          const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { code: $("txtSceneCode").value });
-          S.project = data.project;
-          reloadPreview(sc.startSec + sc.durationSec * 0.65);
-          showToast("Hot-reloaded " + sc.id + " cleanly");
-        } catch (err) {
-          $("sceneCodeErr").innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
-        }
+      const syncCodeFooter = () => {
+        const dirty = Object.prototype.hasOwnProperty.call(S.drafts.code, sc.id);
+        const dis = $("btnDiscardCode");
+        if (dis) dis.disabled = !dirty;
       };
-      inspBody.appendChild(saveBtn);
+
+      $("txtSceneCode").oninput = () => {
+        const val = $("txtSceneCode").value;
+        const latest = (S.project?.scenes || []).find((x) => x.id === sc.id) || sc;
+        if (val === latest.code) delete S.drafts.code[sc.id];
+        else S.drafts.code[sc.id] = val;
+        updateRailDots();
+        syncCodeFooter();
+        const tabs = drawerBody.querySelectorAll(".scene-tab");
+        if (tabs[scIdx]) tabs[scIdx].classList.toggle("has-draft", val !== latest.code);
+      };
+
+      drawerFoot.classList.remove("hidden");
+      drawerFoot.innerHTML =
+        '<button type="button" class="btn-outline" id="btnDiscardCode">Discard</button>' +
+        '<button type="button" class="btn-primary btn-full" id="btnApplyCode">Apply changes (&#8984;S)</button>';
+      syncCodeFooter();
+
+      $("btnDiscardCode").onclick = () => {
+        delete S.drafts.code[sc.id];
+        updateRailDots();
+        renderDrawer();
+      };
+      $("btnApplyCode").onclick = () => applyActiveSceneCode(sc.id);
       return;
     }
 
+    // ── STAGE 6: EXPORT (Format Selector + Contextual Settings + 1 Primary Button + Finished Files) ──
     if (S.stage === "export") {
-      inspTitle.textContent = "1-Click Multi-Format Export";
-      inspSub.textContent = "Uses active Video & Slides Head/Tail curation";
-      inspBody.innerHTML = "";
-
-      const optBox = document.createElement("div");
-      optBox.className = "group-box";
-      optBox.innerHTML =
-        '<div class="row-2">' +
-        '<div class="field"><label>Video Resolution</label><select id="expRes"><option value="720p">720p (Fast)</option><option value="1080p" selected>1080p Full HD</option></select></div>' +
-        '<div class="field"><label>Deck Granularity</label><select id="expMode"><option value="scenes" selected>Per Scene</option><option value="beats">Per Beat</option></select></div>' +
-        "</div>";
-      inspBody.appendChild(optBox);
-
-      const grid = document.createElement("div");
-      grid.className = "export-grid";
-      const targets = [
-        { fmt: "slides", title: "Browser Slides", desc: "60fps HTML5 · Head=" + p.headTail.slides.head },
-        { fmt: "mp4", title: "MP4 Video", desc: S.viewport + " · H.264 + SFX + BGM" },
-        { fmt: "pptx", title: "PowerPoint .pptx", desc: "Retina slides + speaker notes" },
-        { fmt: "pdf", title: "Executive .pdf", desc: "Print deck + cover slide" },
-        { fmt: "webm", title: "WebM Video", desc: S.viewport + " · VP9 web video" },
-        { fmt: "gif", title: "Animated GIF", desc: S.viewport + " · 15fps loop" },
+      const formats = [
+        { fmt: "mp4", title: "MP4 Video", desc: "H.264 video with voice, music & effects" },
+        { fmt: "slides", title: "Browser Slides", desc: "Interactive 60fps HTML5 presentation" },
+        { fmt: "pptx", title: "PowerPoint (.pptx)", desc: "High-res slide deck with speaker notes" },
+        { fmt: "pdf", title: "PDF Deck", desc: "Print-ready executive deck" },
+        { fmt: "webm", title: "WebM Video", desc: "Lightweight VP9 web video" },
+        { fmt: "gif", title: "Animated GIF", desc: "Looping 15fps clip" },
       ];
-      targets.forEach((t) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "export-card";
-        b.setAttribute("data-export-fmt", t.fmt);
-        b.innerHTML = "<strong>" + esc(t.title) + "</strong><span>" + esc(t.desc) + "</span>";
-        b.onclick = () => triggerExport(t.fmt);
-        grid.appendChild(b);
+      const activeFmt = formats.find((f) => f.fmt === S.selectedExportFmt) || formats[0];
+      const isVideoFmt = ["mp4", "webm", "gif"].includes(activeFmt.fmt);
+      const isDeckFmt = ["pptx", "pdf"].includes(activeFmt.fmt);
+      const vpLabel = S.viewport === "desktop" ? "16:9" : S.viewport === "tablet" ? "4:3" : "9:16";
+
+      const secFmt = document.createElement("div");
+      secFmt.className = "section";
+      secFmt.innerHTML = '<div class="sec-head"><span class="sec-title">Format</span></div><div class="exp-list" id="expList"></div>';
+      drawerBody.appendChild(secFmt);
+      const listEl = secFmt.querySelector("#expList");
+      formats.forEach((f) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "exp-opt" + (f.fmt === activeFmt.fmt ? " selected" : "");
+        btn.setAttribute("data-export-fmt", f.fmt);
+        btn.innerHTML =
+          '<span class="exp-opt-copy"><strong>' + esc(f.title) + "</strong><span>" + esc(f.desc) + "</span></span>" +
+          '<span class="exp-radio" aria-hidden="true"></span>';
+        btn.onclick = () => { S.selectedExportFmt = f.fmt; renderDrawer(); };
+        listEl.appendChild(btn);
       });
-      inspBody.appendChild(grid);
 
-      const jobBox = document.createElement("div");
-      jobBox.id = "exportJobStatus";
-      if (S.exportJob) {
-        const j = S.exportJob;
-        jobBox.className = "group-box";
-        jobBox.innerHTML =
-          '<div class="group-title"><span>Export: ' + esc(j.meta?.format?.toUpperCase() || "") + '</span><span class="badge accent">' + esc(j.status) + "</span></div>" +
-          (j.status === "running" ? '<div class="insp-sub">Rendering in background...</div>' : "") +
-          (j.error ? '<div class="err-banner">' + esc(j.error) + "</div>" : "") +
-          (j.result?.url ? '<div class="file-row"><span>' + esc(j.result.fileName) + " (" + fmtBytes(j.result.bytes) + ')</span><a href="' + esc(j.result.url) + '" target="_blank" rel="noopener">Open</a></div>' : "");
+      // Contextual Settings
+      const secOpts = document.createElement("div");
+      secOpts.className = "section";
+      if (isVideoFmt) {
+        secOpts.innerHTML =
+          '<div class="sec-head"><span class="sec-title">Settings</span><span class="field-hint">' + vpLabel + ' framing</span></div>' +
+          '<div class="field"><label for="expRes">Resolution</label><select id="expRes">' +
+          '<option value="1080p"' + (S.exportRes === "1080p" ? " selected" : "") + ">1080p Full HD</option>" +
+          '<option value="720p"' + (S.exportRes === "720p" ? " selected" : "") + ">720p Fast preview</option>" +
+          "</select></div>";
+        drawerBody.appendChild(secOpts);
+        $("expRes").onchange = (ev) => { S.exportRes = ev.target.value; };
+      } else if (isDeckFmt) {
+        secOpts.innerHTML =
+          '<div class="sec-head"><span class="sec-title">Settings</span></div>' +
+          '<div class="field"><label for="expMode">Slide granularity</label><select id="expMode">' +
+          '<option value="scenes"' + (S.exportMode === "scenes" ? " selected" : "") + ">One slide per scene</option>" +
+          '<option value="beats"' + (S.exportMode === "beats" ? " selected" : "") + ">One slide per beat</option>" +
+          "</select></div>";
+        drawerBody.appendChild(secOpts);
+        $("expMode").onchange = (ev) => { S.exportMode = ev.target.value; };
+      } else {
+        secOpts.innerHTML =
+          '<div class="sec-head"><span class="sec-title">Settings</span><span class="field-hint">' + vpLabel + ' default</span></div>' +
+          '<div class="help-note">Exports a standalone HTML5 deck using your Slides opening and closing settings.</div>';
+        drawerBody.appendChild(secOpts);
       }
-      inspBody.appendChild(jobBox);
 
-      const filesBox = document.createElement("div");
-      filesBox.className = "group-box";
-      filesBox.innerHTML =
-        '<div class="group-title"><span>Generated Exports</span><span class="badge">' + p.exports.length + "</span></div>" +
+      // Active Job Status
+      if (S.exportJob && (S.exportJob.status === "running" || S.exportJob.error)) {
+        const secJob = document.createElement("div");
+        secJob.className = "section";
+        secJob.innerHTML =
+          '<div class="sec-head"><span class="sec-title">Current export</span><span class="pill-tag">' + esc(S.exportJob.status === "running" ? "Rendering..." : "Failed") + "</span></div>" +
+          (S.exportJob.error ? '<div class="err-banner">' + esc(S.exportJob.error) + "</div>" : '<div class="help-note">Rendering in the background. You can keep reviewing your project.</div>');
+        drawerBody.appendChild(secJob);
+      }
+
+      // Finished Files (Human names, zero raw project IDs, single-line View · Save!)
+      const secFiles = document.createElement("div");
+      secFiles.className = "section";
+      secFiles.innerHTML =
+        '<div class="sec-head"><span class="sec-title">Finished files</span><span class="field-hint">' + p.exports.length + "</span></div>" +
         (p.exports.length
-          ? p.exports.map((f) =>
-              '<div class="file-row"><span>' + esc(f.name) + " · " + fmtBytes(f.bytes) + '</span><span><a href="' + esc(f.url) + '" target="_blank" rel="noopener">View</a> &middot; <a href="' + esc(f.url) + '?download=1">Save</a></span></div>'
-            ).join("")
-          : '<div class="insp-sub">No exported files yet. Pick any format above.</div>');
-      inspBody.appendChild(filesBox);
+          ? '<div class="file-list">' + p.exports.map((f) => {
+              const label = f.displayName || f.name;
+              return '<div class="file-row"><span class="file-name" title="' + esc(f.downloadName || label) + '">' + esc(label) + '</span><span class="file-size">' + fmtBytes(f.bytes) + '</span><span class="file-acts"><a href="' + esc(f.url) + '" target="_blank" rel="noopener">View</a> &middot; <a href="' + esc(f.url) + '?download=1">Save</a></span></div>';
+            }).join("") + "</div>"
+          : '<div class="help-note">No files exported yet.</div>');
+      drawerBody.appendChild(secFiles);
+
+      // Sticky Footer: Single Filled Primary Button
+      const running = S.exportJob && S.exportJob.status === "running";
+      drawerFoot.classList.remove("hidden");
+      drawerFoot.innerHTML =
+        '<button type="button" class="btn-primary btn-full" id="btnRunExport"' + (running ? " disabled" : "") + ">" +
+        (running ? "Exporting..." : ("Export " + esc(activeFmt.title))) +
+        "</button>";
+      $("btnRunExport").onclick = () => triggerExport(activeFmt.fmt);
     }
   }
 
-  function buildScenePicker() {
-    const picker = document.createElement("div");
-    picker.className = "scene-picker";
-    S.project.scenes.forEach((sc, idx) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "scene-pill" + (idx === S.activeSceneIdx ? " active" : "");
-      b.textContent = sc.id.toUpperCase();
-      b.onclick = () => {
-        S.activeSceneIdx = idx;
-        seekTo(sc.startSec + 0.15, idx);
-      };
-      picker.appendChild(b);
-    });
-    return picker;
-  }
-
-  async function saveCurate(patch) {
+  async function applyActiveSceneCode(explicitSceneId = null) {
+    const ed = $("txtSceneCode");
+    if (!ed || !S.project) return;
+    const targetId = explicitSceneId || ed.getAttribute("data-scene-id");
+    const targetIdx = S.project.scenes.findIndex((s) => s.id === targetId);
+    const sc = targetIdx >= 0 ? S.project.scenes[targetIdx] : null;
+    if (!sc) return;
+    const sentCode = ed.value;
+    const errEl = $("sceneCodeErr");
+    if (errEl) errEl.innerHTML = "";
+    setSaveStatus("saving", "Saving...");
     try {
-      const data = await apiPost("/api/curate", patch);
+      const data = await apiPost("/api/scene/" + encodeURIComponent(sc.id), { code: sentCode });
       S.project = data.project;
-      renderHeaderAndRail();
-      renderInspector();
-      reloadPreview();
-      showToast("Curated settings applied & player recompiled");
+      const curDraft = S.drafts.code[sc.id];
+      const stillMatches = curDraft === undefined || curDraft === sentCode;
+      if (stillMatches) {
+        delete S.drafts.code[sc.id];
+        setSaveStatus("saved", "Saved");
+      } else {
+        setSaveStatus("dirty", "Unapplied code");
+      }
+      updateRailDots();
+      reloadPreview(sc.startSec + sc.durationSec * 0.5);
+      showToast("Applied scene " + (targetIdx + 1) + " code");
+      const liveEd = $("txtSceneCode");
+      if (stillMatches && liveEd && liveEd.getAttribute("data-scene-id") === sc.id) renderDrawer();
     } catch (err) {
-      showToast("Error: " + err.message);
+      setSaveStatus("error", "Couldn't save");
+      if (errEl) errEl.innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
     }
   }
 
@@ -1789,8 +3287,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     try {
       const data = await apiPost("/api/audio/resynthesize", opts);
       S.audioJob = data.job;
-      renderInspector();
-      showToast("Re-synthesizing narration via " + opts.ttsProvider + " (" + opts.voice + ")...");
+      renderDrawer();
+      showToast("Regenerating narration...");
       clearInterval(S.audioPollTimer);
       S.audioPollTimer = setInterval(async () => {
         try {
@@ -1802,32 +3300,32 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
             clearInterval(S.audioPollTimer);
             await refreshProject();
             reloadPreview(0);
-            showToast(S.audioJob.status === "done" ? "Narration audio updated & beat cues re-aligned" : ("TTS error: " + S.audioJob.error));
+            showToast(S.audioJob.status === "done" ? "Narration updated" : ("Audio error: " + S.audioJob.error));
           }
-          if (S.stage === "beats") renderInspector();
+          updateRailDots();
+          if (S.stage === "beats") renderDrawer();
         } catch (_) {}
       }, 700);
     } catch (err) {
-      showToast("TTS error: " + err.message);
+      showToast("Audio error: " + err.message);
     }
   }
 
   async function triggerExport(fmt) {
     try {
-      const resSel = $("expRes");
-      const modeSel = $("expMode");
       const data = await apiPost("/api/export", {
         format: fmt,
         viewport: S.viewport,
-        resolution: resSel ? resSel.value : "1080p",
-        mode: modeSel ? modeSel.value : "scenes",
+        resolution: S.exportRes,
+        mode: S.exportMode,
         includeSubtitles: S.captions,
-        includeSfx: S.sfx,
+        includeSfx: S.sfxOn,
         includeMusic: S.bgmOn,
       });
       S.exportJob = data.job;
-      renderInspector();
-      showToast("Started " + fmt.toUpperCase() + " export...");
+      updateRailDots();
+      if (S.stage === "export") renderDrawer();
+      showToast("Exporting " + fmt.toUpperCase() + "...");
       clearInterval(S.pollTimer);
       S.pollTimer = setInterval(async () => {
         try {
@@ -1840,14 +3338,32 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
             const projRes = await fetch("/api/project");
             const projData = await projRes.json();
             if (projData.ok) S.project = projData.project;
-            renderHeaderAndRail();
-            showToast(S.exportJob.status === "done" ? ("Export ready: " + (S.exportJob.result?.fileName || fmt)) : ("Export failed: " + S.exportJob.error));
+            showToast(S.exportJob.status === "done" ? ("Export ready: " + (S.exportJob.result?.displayName || fmt.toUpperCase())) : ("Export failed: " + S.exportJob.error));
           }
-          if (S.stage === "export") renderInspector();
+          updateRailDots();
+          if (S.stage === "export") renderDrawer();
         } catch (_) {}
       }, 600);
     } catch (err) {
       showToast("Export error: " + err.message);
+    }
+  }
+
+  // Popover helpers
+  function closePopovers() {
+    $("popHelp").classList.remove("open");
+    $("popMore").classList.remove("open");
+    $("btnGuide").setAttribute("aria-expanded", "false");
+    $("btnMore").setAttribute("aria-expanded", "false");
+  }
+
+  function togglePopover(popId, btnId) {
+    const pop = $(popId);
+    const wasOpen = pop.classList.contains("open");
+    closePopovers();
+    if (!wasOpen) {
+      pop.classList.add("open");
+      $(btnId).setAttribute("aria-expanded", "true");
     }
   }
 
@@ -1859,125 +3375,89 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     btn.onclick = () => setViewport(btn.getAttribute("data-vp"));
   });
   document.querySelectorAll("[data-stage]").forEach((btn) => {
-    btn.onclick = () => setStage(btn.getAttribute("data-stage"));
+    btn.onclick = () => setStage(btn.getAttribute("data-stage"), { toggleIfActive: true });
   });
+  $("btnCollapseDrawer").onclick = () => toggleDrawer(false);
   $("btnJumpExport").onclick = () => setStage("export");
-  $("btnReloadPreview").onclick = () => reloadPreview();
-  $("btnTheme").onclick = () => setDarkMode(!S.dark);
-  $("btnPlay").onclick = () => { const b = bridge(); if (b && b.togglePlay) b.togglePlay(); refreshTelemetry(); };
-  $("btnPrevBeat").onclick = () => stepBeat(-1);
-  $("btnNextBeat").onclick = () => stepBeat(1);
+  $("btnGuide").onclick = (ev) => { ev.stopPropagation(); togglePopover("popHelp", "btnGuide"); };
+  $("btnMore").onclick = (ev) => { ev.stopPropagation(); togglePopover("popMore", "btnMore"); };
+  $("btnStartTour").onclick = () => { closePopovers(); startTour(0); };
+  $("btnResetChecklist").onclick = () => {
+    closePopovers();
+    S.checklist.dismissed = false;
+    persistChecklistState();
+    renderDrawer();
+  };
+  $("btnTheme").onclick = () => { closePopovers(); setDarkMode(!S.dark); };
+  $("btnReloadPreview").onclick = () => { closePopovers(); reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null); };
   $("btnXray").onclick = () => {
+    closePopovers();
     S.xray = !S.xray;
-    $("btnXray").classList.toggle("active", S.xray);
-    $("btnXray").setAttribute("aria-pressed", S.xray ? "true" : "false");
+    $("lblXray").textContent = S.xray ? "On" : "Off";
+    $("lblXray").classList.toggle("on", S.xray);
     const b = bridge();
     if (b && b.setXray) b.setXray(S.xray);
     refreshTelemetry();
   };
-  $("btnVoice").onclick = () => {
-    S.voiceOn = !S.voiceOn;
-    $("btnVoice").classList.toggle("active", S.voiceOn);
-    $("btnVoice").setAttribute("aria-pressed", S.voiceOn ? "true" : "false");
-    const b = bridge();
-    if (b && b.setVoiceMuted) b.setVoiceMuted(!S.voiceOn);
-    showToast(S.voiceOn ? "Narration Voice: On" : "Narration Voice: Muted");
+  $("saveStatus").onclick = () => {
+    if (S.saveState === "error" && typeof S.lastFailedSave === "function") S.lastFailedSave();
   };
-  $("btnBgm").onclick = () => {
-    S.bgmOn = !S.bgmOn;
-    $("btnBgm").classList.toggle("active", S.bgmOn);
-    $("btnBgm").setAttribute("aria-pressed", S.bgmOn ? "true" : "false");
+
+  $("btnPlay").onclick = () => {
     const b = bridge();
-    if (b && b.setBgm) b.setBgm(S.bgmOn);
-    renderHeaderAndRail();
-    showToast(S.bgmOn ? "Background Music: On" : "Background Music: Off");
+    if (b && b.togglePlay) b.togglePlay();
+    refreshTelemetry();
+  };
+  $("btnPrevBeat").onclick = () => stepBeat(-1);
+  $("btnNextBeat").onclick = () => stepBeat(1);
+  $("selSpeed").onchange = (ev) => {
+    S.rate = Number(ev.target.value) || 1;
+    applyAudioStateToBridge();
+    queueAudioMixSave();
   };
   $("btnCc").onclick = () => {
     S.captions = !S.captions;
-    $("btnCc").classList.toggle("active", S.captions);
+    $("btnCc").classList.toggle("on", S.captions);
     $("btnCc").setAttribute("aria-pressed", S.captions ? "true" : "false");
-    const b = bridge();
-    if (b && b.setCaptions) b.setCaptions(S.captions);
+    applyAudioStateToBridge();
   };
-  $("btnSfx").onclick = () => {
-    S.sfx = !S.sfx;
-    $("btnSfx").classList.toggle("active", S.sfx);
-    $("btnSfx").setAttribute("aria-pressed", S.sfx ? "true" : "false");
-    const b = bridge();
-    if (b && b.setSfx) b.setSfx(S.sfx);
-    renderHeaderAndRail();
-    showToast(S.sfx ? "Sound Effects: On" : "Sound Effects: Off");
+  $("btnMasterMute").onclick = () => {
+    S.masterMuted = !S.masterMuted;
+    $("btnMasterMute").classList.toggle("on", !S.masterMuted);
+    $("btnMasterMute").setAttribute("aria-pressed", S.masterMuted ? "true" : "false");
+    $("btnMasterMute").innerHTML = speakerSvg(S.masterMuted);
+    applyAudioStateToBridge();
   };
 
-  const TOUR_STORAGE_KEY = "impulse_studio_onboarded_v1";
+  document.addEventListener("click", (ev) => {
+    if (!ev.target.closest("#popHelp, #popMore, #btnGuide, #btnMore")) closePopovers();
+  });
+
+  // Short Optional 4-Step Tour (only launched on demand from ? menu)
   const TOUR_STEPS = [
     {
-      selector: ".tb-center",
-      title: "1. One project, two surfaces & three screens",
-      body: "Switch between your narrated <strong>Video</strong> and interactive <strong>Browser Slides</strong>, and preview <strong>16:9</strong> desktop, <strong>4:3</strong> tablet, and <strong>9:16</strong> mobile in real time.",
-      tip: "Try pressing 1, 2, or 3 on your keyboard anytime to check responsive framing.",
-      onEnter() {
-        setStage("curate");
-        if (S.surface !== "video") setSurface("video");
-        setViewport("desktop");
-      },
+      selector: ".rail",
+      title: "Pick a stage on the left",
+      body: "Work top-to-bottom from Story to Look, Artwork, Sound, Code, and Export. The editor drawer opens right beside the stage you choose.",
+      onEnter() { setStage("story"); },
     },
     {
-      selector: ".timeline",
-      title: "2. Scrub scenes and individual beats",
-      body: "Each block on the bottom filmstrip is a scene (<strong>S1–S5</strong>). Click a scene or its beat buttons (<strong>b1</strong>, <strong>b2</strong>, <strong>b3</strong>) to jump straight to that visual reveal.",
-      tip: "Press Space to play or pause, and Left / Right arrows to step beat by beat.",
-      onEnter() {
-        if (S.project?.scenes?.[0]) seekTo(S.project.scenes[0].startSec + 4.5, 0);
-      },
-    },
-    {
-      selector: ".inspector",
-      title: "3. Curate Video vs. Slides independently",
-      body: "Use the right panel to pick separate <strong>Opening (Head)</strong> and <strong>Ending (Tail)</strong> styles for Videos and Slides, swap across <strong>9 Visual Worlds</strong>, or toggle music — instant 0-cost hot reload.",
-      tip: "Example: Cold-Open Paradox for Video, Chapter Roadmap Cover + Q&A slide for Slides.",
-      onEnter() {
-        setStage("curate");
-      },
-    },
-    {
-      selector: ".inspector",
-      title: "4. Mix Voice (TTS), Background Music & SFX",
-      body: "Open <strong>04 · Sound &amp; Beats</strong> to adjust live <strong>Voice volume/speed</strong>, switch <strong>TTS provider &amp; voice</strong> (and re-synthesize), mix <strong>Background Music</strong>, audition <strong>procedural SFX</strong>, and adjust beat timings.",
-      tip: "You can also toggle Voice (V), BGM (B), and SFX (M) right from the top bar anytime.",
-      onEnter() {
-        setStage("beats");
-      },
-    },
-    {
-      selector: ".inspector",
-      title: "5. Inspect Shared Hero Artwork Plates",
-      body: "In <strong>03 · Shared Hero Rigs</strong>, inspect the reusable master SVG plates mounted across scenes via <code>api.hero()</code> so boats, maps, and landmarks stay 100% identical across cuts.",
-      tip: "Editing a master hero plate updates every scene that mounts it simultaneously.",
-      onEnter() {
-        setStage("heroes");
-      },
+      selector: ".drawer",
+      title: "Edit right beside your preview",
+      body: "Story, Look, and Sound settings autosave as you edit. Code edits stay draft-protected until you click Apply.",
+      onEnter() { setStage("curate"); },
     },
     {
       selector: "#frameShell",
-      title: "6. Verify alignment live with DOM X-Ray",
-      body: "Click <strong>X-Ray</strong> (or press <strong>X</strong>) to reveal bounding boxes, the subtitle safety fence, live SVG node counts, and which master hero plate is mounted on screen.",
-      tip: "Great for catching mobile label overlaps or checking Hero Rig mounts before exporting.",
-      onEnter() {
-        setStage("curate");
-        if (!S.xray) $("btnXray").click();
-        if (S.project?.scenes?.length >= 4) seekTo(S.project.scenes[3].startSec + 8.0, 3);
-      },
+      title: "Switch Video, Slides & screen ratios",
+      body: "Use the top bar to switch between Video and Browser Slides, and check 16:9, 4:3, and 9:16 framing live.",
+      onEnter() { setViewport("desktop"); },
     },
     {
-      selector: ".inspector",
-      title: "7. Export all formats in one click",
-      body: "Open <strong>06 · Export &amp; Deliver</strong> to render <strong>Browser Slides</strong>, <strong>MP4</strong>, <strong>WebM</strong>, <strong>GIF</strong>, <strong>PowerPoint .pptx</strong>, or <strong>Executive .pdf</strong> — each honoring your Video or Slides presets.",
-      tip: "You can reopen this walkthrough anytime by clicking Guide in the top bar or pressing ?.",
-      onEnter() {
-        if (S.xray !== S.tourPreXray) $("btnXray").click();
-        setStage("export");
-      },
+      selector: "#timeline",
+      title: "Scrub the timeline & move beats",
+      body: "Drag the playhead across the waveform, click scenes to jump, or drag diamond beat markers to fine-tune timing.",
+      onEnter() { if (S.project?.scenes?.[0]) seekTo(S.project.scenes[0].startSec + 4.5, 0); },
     },
   ];
 
@@ -2001,120 +3481,113 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     ring.classList.add("visible");
 
     card.classList.add("visible");
-    const cw = card.offsetWidth || 348;
-    const ch = card.offsetHeight || 210;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let left;
-    let top;
-
-    if (step.selector === ".inspector") {
-      // Place cleanly to the left of the right inspector, vertically centered
-      left = Math.max(16, r.left - cw - 18);
-      top = Math.max(60, Math.min(vh - ch - 20, r.top + 36));
-    } else if (step.selector === ".timeline") {
-      // Place directly above the timeline bar, centered
-      left = Math.max(16, Math.min(vw - cw - 16, r.left + (r.width - cw) / 2));
-      top = Math.max(60, r.top - ch - 18);
-    } else if (step.selector === ".tb-center") {
-      // Place cleanly below the top bar center
-      left = Math.max(16, Math.min(vw - cw - 16, r.left + (r.width - cw) / 2));
-      top = Math.min(vh - ch - 16, r.bottom + 14);
-    } else {
-      // Stage highlight: place in bottom-left of viewport over left rail/matte without covering canvas center
-      left = Math.max(16, Math.min(vw - cw - 16, r.left + 14));
-      top = Math.max(60, Math.min(vh - ch - 110, r.bottom - ch - 12));
+    const cw = card.offsetWidth || 320;
+    const ch = card.offsetHeight || 170;
+    let left = Math.min(window.innerWidth - cw - 16, r.right + 16);
+    let top = Math.max(58, Math.min(window.innerHeight - ch - 16, r.top + 20));
+    if (step.selector === "#timeline") {
+      left = Math.max(16, Math.min(window.innerWidth - cw - 16, r.left + (r.width - cw) / 2));
+      top = Math.max(58, r.top - ch - 16);
+    } else if (step.selector === "#frameShell") {
+      left = Math.max(16, r.left + 16);
+      top = Math.max(58, r.top + 16);
     }
     card.style.left = Math.round(left) + "px";
     card.style.top = Math.round(top) + "px";
   }
 
   function renderTourStep(idx) {
-    if (idx < 0 || idx >= TOUR_STEPS.length) {
-      closeTour(true);
-      return;
-    }
+    if (idx < 0 || idx >= TOUR_STEPS.length) { closeTour(); return; }
     S.tourIdx = idx;
     const step = TOUR_STEPS[idx];
     if (typeof step.onEnter === "function") step.onEnter();
-    $("tourStepPill").textContent = "Step " + (idx + 1) + " / " + TOUR_STEPS.length;
+    $("tourStepPill").textContent = (idx + 1) + " / " + TOUR_STEPS.length;
     $("tourTitle").textContent = step.title;
-    $("tourBody").innerHTML = step.body;
-    $("tourTip").textContent = step.tip;
+    $("tourBody").textContent = step.body;
     $("tourPrev").disabled = idx === 0;
-    $("tourNext").textContent = idx === TOUR_STEPS.length - 1 ? "Finish" : "Next";
-    const dots = $("tourDots");
-    dots.innerHTML = TOUR_STEPS.map((_, di) => '<span class="tour-dot' + (di === idx ? " active" : "") + '"></span>').join("");
+    $("tourNext").textContent = idx === TOUR_STEPS.length - 1 ? "Done" : "Next";
     requestAnimationFrame(positionTourUi);
   }
 
-  function startTour(idx = 0) {
-    S.tourPreXray = S.xray;
-    renderTourStep(idx);
-  }
-
-  function closeTour(markDone = true) {
-    if (S.tourIdx >= 0 && S.xray !== S.tourPreXray && S.tourIdx === 5) {
-      $("btnXray").click();
-    }
+  function startTour(idx = 0) { renderTourStep(idx); }
+  function closeTour() {
     S.tourIdx = -1;
     $("tourRing").classList.remove("visible");
     $("tourCard").classList.remove("visible");
-    if (markDone) {
-      try { localStorage.setItem(TOUR_STORAGE_KEY, "1"); } catch (_) {}
-    }
   }
 
-  $("btnGuide").onclick = () => startTour(0);
-  $("tourSkip").onclick = () => closeTour(true);
+  $("tourSkip").onclick = () => closeTour();
   $("tourPrev").onclick = () => { if (S.tourIdx > 0) renderTourStep(S.tourIdx - 1); };
   $("tourNext").onclick = () => {
     if (S.tourIdx < TOUR_STEPS.length - 1) renderTourStep(S.tourIdx + 1);
-    else closeTour(true);
+    else closeTour();
   };
-  window.addEventListener("resize", () => { if (S.tourIdx >= 0) positionTourUi(); });
+  window.addEventListener("resize", () => {
+    drawWaveform();
+    if (S.tourIdx >= 0) positionTourUi();
+  });
 
-  // Keyboard shortcuts (instant, zero animation delay)
+  // Keyboard shortcuts
   document.addEventListener("keydown", (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+      if (S.stage === "code") {
+        ev.preventDefault();
+        applyActiveSceneCode();
+        return;
+      }
+      if (S.stage === "heroes" && S.heroCodeOpen && $("btnApplyHero")) {
+        ev.preventDefault();
+        $("btnApplyHero").click();
+        return;
+      }
+    }
     const tag = (ev.target && ev.target.tagName || "").toUpperCase();
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (ev.key === "Escape") {
+      closePopovers();
+      if (S.tourIdx >= 0) closeTour();
+      return;
+    }
     if (S.tourIdx >= 0) {
-      if (ev.key === "Escape") { ev.preventDefault(); closeTour(true); return; }
       if (ev.key === "ArrowRight" || ev.key === "Enter") { ev.preventDefault(); $("tourNext").click(); return; }
       if (ev.key === "ArrowLeft") { ev.preventDefault(); $("tourPrev").click(); return; }
     }
-    if (ev.key === "?") {
-      ev.preventDefault();
-      startTour(0);
-      return;
-    }
-    if (ev.code === "Space") {
-      ev.preventDefault();
-      $("btnPlay").click();
-    } else if (ev.key === "1") {
-      setViewport("desktop");
-    } else if (ev.key === "2") {
-      setViewport("tablet");
-    } else if (ev.key === "3") {
-      setViewport("mobile");
-    } else if (ev.key === "x" || ev.key === "X") {
-      $("btnXray").click();
-    } else if (ev.key === "c" || ev.key === "C") {
-      $("btnCc").click();
-    } else if (ev.key === "v" || ev.key === "V") {
-      $("btnVoice").click();
-    } else if (ev.key === "b" || ev.key === "B") {
-      $("btnBgm").click();
-    } else if (ev.key === "m" || ev.key === "M") {
-      $("btnSfx").click();
-    } else if (ev.key === "ArrowLeft") {
-      ev.preventDefault();
-      stepBeat(-1);
-    } else if (ev.key === "ArrowRight") {
-      ev.preventDefault();
-      stepBeat(1);
-    }
+    if (ev.key === "?") { ev.preventDefault(); togglePopover("popHelp", "btnGuide"); }
+    else if (ev.key === "[") { ev.preventDefault(); toggleDrawer(); }
+    else if (ev.code === "Space") { ev.preventDefault(); $("btnPlay").click(); }
+    else if (ev.key === "1") setViewport("desktop");
+    else if (ev.key === "2") setViewport("tablet");
+    else if (ev.key === "3") setViewport("mobile");
+    else if (ev.key === "x" || ev.key === "X") $("btnXray").click();
+    else if (ev.key === "c" || ev.key === "C") $("btnCc").click();
+    else if (ev.key === "m" || ev.key === "M") $("btnMasterMute").click();
+    else if (ev.key === "ArrowLeft") { ev.preventDefault(); stepBeat(-1); }
+    else if (ev.key === "ArrowRight") { ev.preventDefault(); stepBeat(1); }
   });
+
+  // 60fps Playhead RAF loop (only polls bridge time cleanly — never redraws forms!)
+  function rafLoop() {
+    const b = bridge();
+    if (b && typeof b.getState === "function" && S.surface === "video") {
+      const st = b.getState();
+      if (st && st.surface === "video") {
+        const nextT = Number(st.t) || 0;
+        if (Math.abs(nextT - S.playheadT) > 0.015 || Boolean(st.playing) !== S.playing) {
+          S.playheadT = nextT;
+          S.playing = Boolean(st.playing);
+          tlClock.textContent = fmtTime(S.playheadT) + " / " + fmtTime(st.durationSec);
+          syncPlayButtonIcon(S.playing);
+          updatePlayheadVisual();
+          if (typeof st.sceneIdx === "number" && st.sceneIdx !== S.playingSceneIdx) {
+            S.playingSceneIdx = st.sceneIdx;
+            syncActiveClipHighlight();
+            updatePlaybackIndicator();
+          }
+        }
+      }
+    }
+    requestAnimationFrame(rafLoop);
+  }
 
   async function refreshProject() {
     const res = await fetch("/api/project");
@@ -2122,18 +3595,20 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     if (data.ok) {
       S.project = data.project;
       if (data.catalog) S.catalog = data.catalog;
-      renderHeaderAndRail();
+      $("projTitle").textContent = S.project.title;
+      S.slidesList = computeExpectedSlidesList();
+      updateRailDots();
       renderTimeline();
-      renderInspector();
+      renderDrawer();
     }
   }
 
-  // Expose automation/test handle cleanly
   window.__impulseStudio = {
     setViewport,
     setSurface,
     setDarkMode,
     setStage,
+    toggleDrawer,
     seekTo,
     triggerExport,
     refreshProject,
@@ -2141,56 +3616,69 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     closeTour,
     goToTourStep: renderTourStep,
     toggleXray: () => $("btnXray").click(),
+    setSelectedExportFormat: (fmt) => { S.selectedExportFmt = fmt; if (S.stage === "export") renderDrawer(); },
+    setHeroCodeOpen: (open) => { S.heroCodeOpen = Boolean(open); updateWorkbenchClass(); if (S.stage === "heroes") renderDrawer(); },
+    dismissChecklist: () => { S.checklist.dismissed = true; persistChecklistState(); renderDrawer(); },
+    getDrafts: () => ({
+      scenes: Object.keys(S.drafts.scenes),
+      curate: S.drafts.curate,
+      code: Object.keys(S.drafts.code),
+      heroCode: Object.keys(S.drafts.heroCode),
+    }),
     getState: () => ({
       surface: S.surface,
       viewport: S.viewport,
       stage: S.stage,
+      drawerCollapsed: S.drawerCollapsed,
       dark: S.dark,
       xray: S.xray,
       captions: S.captions,
-      sfx: S.sfx,
+      masterMuted: S.masterMuted,
+      sfx: S.sfxOn,
+      bgm: S.bgmOn,
+      voiceOn: S.voiceOn,
+      saveState: S.saveState,
       tourIdx: S.tourIdx,
       title: S.project?.title || "",
       sceneCount: S.project?.scenes?.length || 0,
       heroCount: S.project?.heroAssets?.length || 0,
+      slideCount: S.slidesList.length,
       headTail: S.project?.headTail || null,
       preview: bridge() ? bridge().getState() : null,
     }),
   };
 
   async function init() {
+    loadChecklistState();
     const res = await fetch("/api/project");
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "Failed to load project");
     S.project = data.project;
     S.catalog = data.catalog;
+    $("projTitle").textContent = S.project.title;
+
     const am = S.project?.audioMix || {};
     S.voiceOn = !am.voiceMuted;
-    S.voiceVolume = Number.isFinite(Number(am.voiceVolume)) ? Number(am.voiceVolume) : 1.0;
+    S.voicePct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.voiceVolume)) ? Number(am.voiceVolume) : 1) * 100)));
     S.rate = Number.isFinite(Number(am.rate)) ? Number(am.rate) : 1.0;
+    $("selSpeed").value = String(S.rate);
     S.bgmOn = S.project?.musicMode !== "off" && am.bgmEnabled !== false;
-    S.bgmVolume = Number.isFinite(Number(am.bgmVolume)) ? Number(am.bgmVolume) : 1.0;
-    S.sfx = am.sfxEnabled !== false;
-    S.sfxVolume = Number.isFinite(Number(am.sfxVolume)) ? Number(am.sfxVolume) : 1.0;
-    $("btnVoice").classList.toggle("active", S.voiceOn);
-    $("btnBgm").classList.toggle("active", S.bgmOn);
-    $("btnSfx").classList.toggle("active", S.sfx);
-    renderHeaderAndRail();
+    S.bgmPct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.bgmVolume)) ? Number(am.bgmVolume) : 1) * 100)));
+    S.sfxOn = am.sfxEnabled !== false;
+    S.sfxPct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.sfxVolume)) ? Number(am.sfxVolume) : 1) * 100)));
+    S.slidesList = computeExpectedSlidesList();
+
+    updateWorkbenchClass();
+    updateRailDots();
     renderTimeline();
-    renderInspector();
+    renderDrawer();
     reloadPreview();
-    S.telemetryTimer = setInterval(refreshTelemetry, 250);
-    // Auto-launch calm first-visit onboarding walkthrough (skipped if already completed or ?notour=1)
-    const params = new URLSearchParams(window.location.search || "");
-    let seenTour = false;
-    try { seenTour = localStorage.getItem(TOUR_STORAGE_KEY) === "1"; } catch (_) {}
-    if (!seenTour && params.get("notour") !== "1") {
-      setTimeout(() => startTour(0), 420);
-    }
+    setInterval(refreshTelemetry, 350);
+    requestAnimationFrame(rafLoop);
   }
 
   init().catch((err) => {
-    inspBody.innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
+    drawerBody.innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
   });
 })();
 </script>

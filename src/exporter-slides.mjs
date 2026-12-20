@@ -2839,6 +2839,14 @@ html.dark .${mid}-deck {
     next() { next(); },
     prev() { prev(); },
     togglePlay() { if (st.playingTimeline) pause(); else play(); },
+    setCaptions(on) {
+      const want = Boolean(on);
+      if (st.captions !== want) toggleCaptions();
+    },
+    setVoiceMuted(muted) {
+      const wantVoiceOn = !muted;
+      if (st.voiceOn !== wantVoiceOn) toggleVoice();
+    },
     seek(tSec) {
       const target = Math.max(0, Number(tSec) || 0);
       const scIdx = DATA.scenes.findIndex((s) => target >= s.s && target < s.e);
@@ -2852,9 +2860,17 @@ html.dark .${mid}-deck {
         surface: "slides",
         slideIdx: s.slideIdx,
         slideCount: DATA.slides.length,
+        slides: DATA.slides.map((sl, i) => ({
+          idx: i,
+          kind: sl.kind || "scene",
+          title: sl.title || sl.shortLabel || (sl.kind === "cover" ? "Cover" : sl.kind === "closing" ? "Closing" : "Slide " + (i + 1)),
+          sceneIdx: typeof sl.sceneIdx === "number" ? sl.sceneIdx : null,
+        })),
         sceneIdx: s.sceneIdx,
         viewport: s.viewport,
         playing: Boolean(s.playing),
+        captions: Boolean(st.captions),
+        voiceMuted: !st.voiceOn,
         slidesHead: DATA.slidesHead,
         slidesTail: DATA.slidesTail,
         svgNodes: stageEl.querySelectorAll("svg *").length,

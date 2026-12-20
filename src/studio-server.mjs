@@ -273,7 +273,166 @@ async function listLocalAssetsMap(absBuildDir, urlPrefix = "/assets") {
   return map;
 }
 
-async function listExportFiles(absBuildDir) {
+const PEAK_CACHE = new Map();
+
+async function computeAudioPeaks(absBuildDir, timeline, buckets = 160) {
+  const mp3Path = path.join(absBuildDir, "narration.mp3");
+  let mtimeMs = 0;
+  try {
+    const st = await fs.stat(mp3Path);
+    if (st.isFile() && st.size > 1024) mtimeMs = st.mtimeMs;
+  } catch {}
+
+  const cacheKey = `${mp3Path}:${mtimeMs}:${buckets}`;
+  if (mtimeMs > 0 && PEAK_CACHE.has(cacheKey)) {
+    return PEAK_CACHE.get(cacheKey);
+  }
+
+  // Try real acoustic RMS peaks via fast 2kHz mono PCM ffmpeg pipe (<40ms)
+  if (mtimeMs > 0) {
+    try {
+      const pcm = await new Promise((resolve, reject) => {
+        const proc = spawn("ffmpeg", ["-v", "error", "-i", mp3Path, "-ac", "1", "-ar", "2000", "-f", "s16le", "-"], {
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        const chunks = [];
+        const timer = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} reject(new Error("timeout")); }, 3500);
+        proc.stdout.on("data", (d) => chunks.push(d));
+        proc.on("error", (e) => { clearTimeout(timer); reject(e); });
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          if (code === 0 && chunks.length) resolve(Buffer.concat(chunks));
+          else reject(new Error("ffmpeg failed"));
+        });
+      });
+      const sampleCount = Math.floor(pcm.length / 2);
+      if (sampleCount >= buckets) {
+        const perBucket = sampleCount / buckets;
+        const raw = new Float32Array(buckets);
+        let maxRms = 1e-6;
+        for (let b = 0; b < buckets; b++) {
+          const i0 = Math.floor(b * perBucket);
+          const i1 = Math.max(i0 + 1, Math.min(sampleCount, Math.floor((b + 1) * perBucket)));
+          let sumSq = 0;
+          for (let i = i0; i < i1; i++) {
+            const v = pcm.readInt16LE(i * 2) / 32768;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / (i1 - i0));
+          raw[b] = rms;
+          if (rms > maxRms) maxRms = rms;
+        }
+        const peaks = Array.from(raw, (v) => Number(Math.pow(Math.min(1, v / maxRms), 0.72).toFixed(3)));
+        PEAK_CACHE.set(cacheKey, peaks);
+        return peaks;
+      }
+    } catch {
+      // Fall through to deterministic word-envelope fallback
+    }
+  }
+
+  // Deterministic fallback from aligned word timestamps (for mock/test builds without real MP3)
+  const dur = Math.max(1, Number(timeline?.durationSec || 10));
+  const peaks = new Array(buckets).fill(0.08);
+  const words = [];
+  for (const ch of timeline?.mergedChunks || []) {
+    for (const w of ch.words || []) {
+      const ws = Number(w?.[1]);
+      const we = Number(w?.[2]);
+      if (Number.isFinite(ws) && Number.isFinite(we)) words.push([ws, we, String(w?.[0] || "").length]);
+    }
+  }
+  for (let b = 0; b < buckets; b++) {
+    const t = ((b + 0.5) / buckets) * dur;
+    let level = 0.08;
+    for (let k = 0; k < words.length; k++) {
+      if (t >= words[k][0] - 0.06 && t <= words[k][1] + 0.06) {
+        level = Math.min(0.95, 0.42 + ((words[k][2] % 5) * 0.1) + Math.abs(Math.sin(b * 1.7)) * 0.22);
+        break;
+      }
+    }
+    peaks[b] = Number(level.toFixed(3));
+  }
+  return peaks;
+}
+
+const PROVIDER_VOICES = Object.freeze({
+  kokoro: ["af_heart", "af_bella", "am_michael", "am_fenrir", "bf_emma", "bm_george"],
+  openai: ["cedar", "alloy", "ash", "coral", "sage", "onyx", "nova"],
+  "macos-say": ["Samantha", "Daniel", "Karen", "Alex"],
+  "openai-compat": ["af_heart", "am_michael", "cedar"],
+});
+
+function resolveValidVoiceForProvider(provider, rawVoice) {
+  const list = PROVIDER_VOICES[provider] || PROVIDER_VOICES.kokoro;
+  const v = String(rawVoice || "").trim();
+  if (v && list.includes(v)) return v;
+  return list[0];
+}
+
+function slugifyTitle(title) {
+  return String(title || "impulse-project")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "impulse-project";
+}
+
+function describeExportFile(fileName, projectTitle) {
+  const lower = String(fileName || "").toLowerCase();
+  const ext = path.extname(lower).slice(1);
+  const slug = slugifyTitle(projectTitle);
+  const ratioMap = { desktop: "16:9", tablet: "4:3", mobile: "9:16" };
+  const ratioSlugMap = { desktop: "16x9", tablet: "4x3", mobile: "9x16" };
+  const suffixMatch = lower.match(/_(desktop|tablet|mobile)(?:_(720p|1080p|4k))?\.[a-z0-9]+$/);
+  const vpMatch = suffixMatch ? [suffixMatch[0], suffixMatch[1]] : null;
+  const resMatch = suffixMatch && suffixMatch[2] ? [suffixMatch[0], suffixMatch[2]] : lower.match(/_(720p|1080p|4k)\.[a-z0-9]+$/);
+  const vpLabel = vpMatch ? ratioMap[vpMatch[1]] : null;
+  const vpSlug = vpMatch ? ratioSlugMap[vpMatch[1]] : null;
+  const resLabel = resMatch ? resMatch[1] : null;
+
+  if (ext === "mp4") {
+    const parts = ["MP4 Video", vpLabel, resLabel].filter(Boolean);
+    return {
+      displayName: parts.join(" · "),
+      downloadName: [slug, vpSlug, resLabel].filter(Boolean).join("-") + ".mp4",
+    };
+  }
+  if (ext === "webm") {
+    const parts = ["WebM Video", vpLabel, resLabel].filter(Boolean);
+    return {
+      displayName: parts.join(" · "),
+      downloadName: [slug, vpSlug, resLabel].filter(Boolean).join("-") + ".webm",
+    };
+  }
+  if (ext === "gif") {
+    const parts = ["Animated GIF", vpLabel].filter(Boolean);
+    return {
+      displayName: parts.join(" · "),
+      downloadName: [slug, vpSlug].filter(Boolean).join("-") + ".gif",
+    };
+  }
+  if (ext === "html" && lower.includes("slides")) {
+    return { displayName: "Browser Slides", downloadName: `${slug}-slides.html` };
+  }
+  if (ext === "pptx") {
+    const mode = lower.includes("beats") ? "Per Beat" : "Per Scene";
+    return { displayName: `PowerPoint · ${mode}`, downloadName: `${slug}-${mode.toLowerCase().replace(/\s+/g, "-")}.pptx` };
+  }
+  if (ext === "pdf") {
+    const mode = lower.includes("beats") ? "Per Beat" : "Per Scene";
+    return { displayName: `PDF Deck · ${mode}`, downloadName: `${slug}-${mode.toLowerCase().replace(/\s+/g, "-")}.pdf` };
+  }
+  if (ext === "mp3" || ext === "wav") {
+    return { displayName: "Narration Audio", downloadName: `${slug}-narration.${ext}` };
+  }
+  return {
+    displayName: path.basename(fileName),
+    downloadName: `${slug}-${path.basename(fileName)}`,
+  };
+}
+
+async function listExportFiles(absBuildDir, projectTitle = "") {
   const exportsDir = path.join(absBuildDir, "exports");
   try {
     const entries = await fs.readdir(exportsDir);
@@ -282,8 +441,11 @@ async function listExportFiles(absBuildDir) {
       const full = path.join(exportsDir, name);
       const st = await fs.stat(full).catch(() => null);
       if (!st || !st.isFile()) continue;
+      const meta = describeExportFile(name, projectTitle);
       out.push({
         name,
+        displayName: meta.displayName,
+        downloadName: meta.downloadName,
         ext: path.extname(name).slice(1).toLowerCase(),
         bytes: st.size,
         updatedAt: st.mtime.toISOString(),
@@ -389,10 +551,13 @@ export async function loadStudioProject(buildDir) {
     };
   });
 
-  const exportsList = await listExportFiles(absBuildDir);
+  const exportsList = await listExportFiles(absBuildDir, title);
+  const audioPeaks = await computeAudioPeaks(absBuildDir, timeline, 160);
   const hasStagesDir = fsSync.existsSync(path.join(absBuildDir, "stages"));
   const hasNarration = fsSync.existsSync(path.join(absBuildDir, "narration.mp3"));
   const hasThumb16 = fsSync.existsSync(path.join(absBuildDir, "thumbnail_16x9.jpg"));
+  const activeTtsProvider = manifest?.audioMix?.ttsProvider || audioStage?.ttsProvider || manifest?.performance?.ttsProvider || "kokoro";
+  const activeVoice = resolveValidVoiceForProvider(activeTtsProvider, manifest?.audioMix?.voice || audioStage?.voice || "");
 
   return {
     version: STUDIO_VERSION,
@@ -404,6 +569,8 @@ export async function loadStudioProject(buildDir) {
     themeId: themeSpec.id,
     themeName: themeSpec.name,
     musicMode,
+    audioOutOfDate: Boolean(manifest?.audioOutOfDate),
+    audioPeaks,
     audioMix: {
       voiceVolume: Number(manifest?.audioMix?.voiceVolume ?? 1),
       voiceMuted: Boolean(manifest?.audioMix?.voiceMuted ?? false),
@@ -412,13 +579,8 @@ export async function loadStudioProject(buildDir) {
       bgmVolume: Number(manifest?.audioMix?.bgmVolume ?? 1),
       sfxEnabled: manifest?.audioMix?.sfxEnabled !== false,
       sfxVolume: Number(manifest?.audioMix?.sfxVolume ?? 1),
-      ttsProvider: manifest?.audioMix?.ttsProvider || audioStage?.ttsProvider || manifest?.performance?.ttsProvider || "kokoro",
-      voice: (() => {
-        const prov = manifest?.audioMix?.ttsProvider || audioStage?.ttsProvider || manifest?.performance?.ttsProvider || "kokoro";
-        const rawV = manifest?.audioMix?.voice || audioStage?.voice || "";
-        if (prov === "kokoro" && (!rawV || rawV === "cedar")) return "af_heart";
-        return rawV || (prov === "openai" ? "cedar" : "af_heart");
-      })(),
+      ttsProvider: activeTtsProvider,
+      voice: activeVoice,
       voiceStyle: manifest?.audioMix?.voiceStyle || "documentary",
     },
     headerLock: manifest?.headerLock ?? blueprint?.headerLock ?? "",
@@ -497,10 +659,10 @@ export function buildStudioCatalog() {
       modality: IMPULSE_LAYOUTS[id]?.modality || "hybrid",
     })),
     ttsProviders: [
-      { id: "kokoro", name: "Kokoro Local ($0)", voices: ["af_heart", "af_bella", "am_michael", "am_fenrir", "bf_emma", "bm_george"] },
-      { id: "openai", name: "OpenAI TTS", voices: ["cedar", "alloy", "ash", "coral", "sage", "onyx", "nova"] },
-      { id: "macos-say", name: "macOS System Voice ($0)", voices: ["Samantha", "Daniel", "Karen", "Alex"] },
-      { id: "openai-compat", name: "Local OpenAI-Compat ($0)", voices: ["af_heart", "am_michael", "cedar"] },
+      { id: "kokoro", name: "Kokoro Local", costLabel: "Free · Local", voices: [...PROVIDER_VOICES.kokoro] },
+      { id: "openai", name: "OpenAI Voice", costLabel: "~$0.02", voices: [...PROVIDER_VOICES.openai] },
+      { id: "macos-say", name: "macOS Voice", costLabel: "Free · Local", voices: [...PROVIDER_VOICES["macos-say"]] },
+      { id: "openai-compat", name: "Local Voice Server", costLabel: "Free · Local", voices: [...PROVIDER_VOICES["openai-compat"]] },
     ],
     voiceStyles: Object.keys(VOICE_STYLE_INSTRUCTIONS),
     bgmProfiles: Object.values(BGM_WORLD_PROFILES).map((b) => ({
@@ -629,7 +791,9 @@ export async function renderStudioPreviewHtml(buildDir, { surface = "video", vie
       heroAssets: Array.isArray(cache.heroAssets) ? cache.heroAssets : [],
     });
     const html = compileStandaloneSlidesHtml(bundle, { title: project.title });
-    return dark ? html.replace("<html lang=\"en\">", "<html lang=\"en\" class=\"dark\">") : html;
+    const slidesStudioStyle = `<style>html,body{padding:0!important;margin:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:transparent!important;}.imp_studio_deck-topbar,.imp_studio_deck-botbar,.imp_studio_deck-rail,.imp_studio_deck-edge-nav,.imp_studio_deck-notes{display:none!important;}.imp_studio_deck-body,.imp_studio_deck-stage-col,.imp_studio_deck-stage-area{padding:0!important;margin:0!important;width:100%!important;height:100%!important;min-height:0!important;background:transparent!important;}.imp_studio_deck-frame{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;}</style></head>`;
+    let out = html.replace("</head>", slidesStudioStyle);
+    return dark ? out.replace("<html lang=\"en\">", "<html lang=\"en\" class=\"dark\">") : out;
   }
 
   const html = compileStandalonePlayerHtml({
@@ -660,7 +824,7 @@ export async function renderStudioPreviewHtml(buildDir, { surface = "video", vie
     fnNames: timeline.fnNames,
     heroAssets: Array.isArray(cache.heroAssets) ? cache.heroAssets : [],
   });
-  const compactStyle = `<style>html,body{padding:0!important;margin:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:transparent!important;}.page{max-width:none!important;width:100%!important;height:100%!important;margin:0!important;}h1{display:none!important;}.imp_studio-wrap{margin:0!important;border:0!important;border-radius:0!important;width:100%!important;height:100%!important;}.imp_studio-frame{width:100%!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important;}.imp_studio-ctrl,.imp_studio-scenes,.imp_studio-foot{display:none!important;}</style></head>`;
+  const compactStyle = `<style>html,body{padding:0!important;margin:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:transparent!important;}.page{max-width:none!important;width:100%!important;height:100%!important;margin:0!important;}h1{display:none!important;}.imp_studio-wrap{margin:0!important;border:0!important;border-radius:0!important;width:100%!important;height:100%!important;}.imp_studio-frame{width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important;border:0!important;border-radius:0!important;}.imp_studio-ctrl,.imp_studio-scenes,.imp_studio-foot,.imp_studio-hud,[data-imp-xray-badge="1"]{display:none!important;}</style></head>`;
   let out = html.replace("</head>", compactStyle);
   if (dark) out = out.replace("<html lang=\"en\">", "<html lang=\"en\" class=\"dark\">");
   return out;
@@ -830,7 +994,11 @@ export async function startImpulseStudio({
         const rel = decodeURIComponent(pathname.slice("/exports/".length));
         const target = safeResolveChild(path.join(absBuildDir, "exports"), rel);
         if (!target) { res.writeHead(400); res.end("Invalid export path"); return; }
-        const download = reqUrl.searchParams.get("download") === "1" ? path.basename(target) : null;
+        let download = null;
+        if (reqUrl.searchParams.get("download") === "1") {
+          const proj = await loadStudioProject(absBuildDir).catch(() => null);
+          download = describeExportFile(path.basename(target), proj?.title || "").downloadName;
+        }
         return streamFileWithRange(req, res, target, { downloadName: download });
       }
 
@@ -979,7 +1147,11 @@ export async function startImpulseStudio({
             if (manSc) manSc.shortLabel = sc.shortLabel;
           }
           if (typeof body.narration === "string") {
-            sc.narration = body.narration.trim();
+            const nextNarr = body.narration.trim();
+            if (nextNarr !== String(sc.narration || "").trim()) {
+              manifest.audioOutOfDate = true;
+            }
+            sc.narration = nextNarr;
             if (bpSc) bpSc.narration = sc.narration;
             if (manSc) manSc.narration = sc.narration;
           }
@@ -1097,6 +1269,7 @@ export async function startImpulseStudio({
                 };
               });
               latestManifest.durationSec = Number(totalDur.toFixed(2));
+              latestManifest.audioOutOfDate = false;
               latestManifest.audioMix = {
                 ...(latestManifest.audioMix || {}),
                 ttsProvider,
@@ -1201,12 +1374,16 @@ export async function startImpulseStudio({
               });
             }
             const outPath = result?.outPath || result?.outputs?.[0]?.outPath || null;
+            const outBase = outPath ? path.basename(outPath) : null;
+            const outMeta = outBase ? describeExportFile(outBase, project.title) : null;
             job.status = "done";
             job.finishedAt = new Date().toISOString();
             job.result = {
               format,
-              fileName: outPath ? path.basename(outPath) : null,
-              url: outPath ? `/exports/${encodeURIComponent(path.basename(outPath))}` : null,
+              fileName: outBase,
+              displayName: outMeta?.displayName || outBase,
+              downloadName: outMeta?.downloadName || outBase,
+              url: outBase ? `/exports/${encodeURIComponent(outBase)}` : null,
               bytes: result?.bytes || result?.outputs?.[0]?.bytes || null,
               renderSec: result?.renderSec || result?.totalSec || null,
             };

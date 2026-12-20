@@ -3673,13 +3673,20 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
       const embedAfter = JSON.parse(await fs.readFile(path.join(studioDir, "pharos_embed.json"), "utf8"));
       assert.ok(embedAfter.script.includes("/api/files/file_custom_audio/content"), "Hosted pharos_embed.json URLs must be preserved");
 
-      // Reject forbidden CSP code on scene edit
+      // Reject forbidden CSP code & mismatched scene function name on scene edit
       const badSceneRes = await fetch(`${studio.url}/api/scene/s1`, {
         method: "POST",
         headers: authHeaders,
         body: JSON.stringify({ code: `function mount_st_s1(r,a){ fetch("x"); }` }),
       });
       assert.equal(badSceneRes.status, 400, "Invalid CSP scene code must be rejected");
+
+      const wrongFnRes = await fetch(`${studio.url}/api/scene/s1`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ code: sampleScene.replace("mount_st_s1", "mount_other_s2") }),
+      });
+      assert.equal(wrongFnRes.status, 400, "Mismatched scene function declaration must be rejected");
 
       // Save valid hero rig update
       const heroRes = await fetch(`${studio.url}/api/hero/demo_plate`, {
