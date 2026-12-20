@@ -18,19 +18,21 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
-import { IMPULSE_LAYOUTS, NATIVE_FORMAT_IDS } from "./motion-kit.mjs";
+import { IMPULSE_LAYOUTS, NATIVE_FORMAT_IDS, BGM_WORLD_PROFILES, computeSceneBeatStarts } from "./motion-kit.mjs";
 import { IMPULSE_THEMES, ALL_THEME_IDS, getThemeSpec, normalizeThemeId } from "./themes.mjs";
 import {
   IMPULSE_VIBES,
   OPENING_HOOK_PRESETS,
   ENDING_ARCHETYPES,
   SLIDE_ENDING_PRESETS,
+  VOICE_STYLE_INSTRUCTIONS,
   normalizeVibe,
   normalizeOpeningPreset,
   normalizeEndingArchetype,
   normalizeSlideEndingPreset,
   resolveHeadTailConfig,
 } from "./story-craft.mjs";
+import { synthesizeAndAlignScenes, stitchMasterNarration, validateTtsProvider } from "./audio-align.mjs";
 import { validateImpulseSceneJs, validateImpulseHeroJs } from "./playbook.mjs";
 import { compileStandalonePlayerHtml, compilePharosEmbedBundle } from "./player-compiler.mjs";
 import { exportImpulseVideo } from "./exporter-video.mjs";
@@ -305,13 +307,14 @@ export async function loadStudioProject(buildDir) {
     throw new Error(`No Impulse build found (missing scenes.cache.json in ${absBuildDir})`);
   }
 
-  const [cache, manifest, blueprintFile, workflow, storyStage, storyboardStage] = await Promise.all([
+  const [cache, manifest, blueprintFile, workflow, storyStage, storyboardStage, audioStage] = await Promise.all([
     readJsonSafe(cachePath),
     readJsonSafe(path.join(absBuildDir, "manifest.json")),
     readJsonSafe(path.join(absBuildDir, "blueprint.json")),
     readJsonSafe(path.join(absBuildDir, "stages", "workflow.json")),
     readJsonSafe(path.join(absBuildDir, "stages", "01_story.json")),
     readJsonSafe(path.join(absBuildDir, "stages", "02_storyboard.json")),
+    readJsonSafe(path.join(absBuildDir, "stages", "04_audio.json")),
   ]);
 
   if (!cache || !Array.isArray(cache.finalScenes) || cache.finalScenes.length === 0) {
@@ -401,6 +404,23 @@ export async function loadStudioProject(buildDir) {
     themeId: themeSpec.id,
     themeName: themeSpec.name,
     musicMode,
+    audioMix: {
+      voiceVolume: Number(manifest?.audioMix?.voiceVolume ?? 1),
+      voiceMuted: Boolean(manifest?.audioMix?.voiceMuted ?? false),
+      rate: Number(manifest?.audioMix?.rate ?? 1),
+      bgmEnabled: musicMode !== "off",
+      bgmVolume: Number(manifest?.audioMix?.bgmVolume ?? 1),
+      sfxEnabled: manifest?.audioMix?.sfxEnabled !== false,
+      sfxVolume: Number(manifest?.audioMix?.sfxVolume ?? 1),
+      ttsProvider: manifest?.audioMix?.ttsProvider || audioStage?.ttsProvider || manifest?.performance?.ttsProvider || "kokoro",
+      voice: (() => {
+        const prov = manifest?.audioMix?.ttsProvider || audioStage?.ttsProvider || manifest?.performance?.ttsProvider || "kokoro";
+        const rawV = manifest?.audioMix?.voice || audioStage?.voice || "";
+        if (prov === "kokoro" && (!rawV || rawV === "cedar")) return "af_heart";
+        return rawV || (prov === "openai" ? "cedar" : "af_heart");
+      })(),
+      voiceStyle: manifest?.audioMix?.voiceStyle || "documentary",
+    },
     headerLock: manifest?.headerLock ?? blueprint?.headerLock ?? "",
     coreThesis: manifest?.coreThesis || blueprint?.coreThesis || "",
     hookStrategy: manifest?.hookStrategy || blueprint?.hookStrategy || "",
@@ -475,6 +495,18 @@ export function buildStudioCatalog() {
       id,
       name: IMPULSE_LAYOUTS[id]?.name || id,
       modality: IMPULSE_LAYOUTS[id]?.modality || "hybrid",
+    })),
+    ttsProviders: [
+      { id: "kokoro", name: "Kokoro Local ($0)", voices: ["af_heart", "af_bella", "am_michael", "am_fenrir", "bf_emma", "bm_george"] },
+      { id: "openai", name: "OpenAI TTS", voices: ["cedar", "alloy", "ash", "coral", "sage", "onyx", "nova"] },
+      { id: "macos-say", name: "macOS System Voice ($0)", voices: ["Samantha", "Daniel", "Karen", "Alex"] },
+      { id: "openai-compat", name: "Local OpenAI-Compat ($0)", voices: ["af_heart", "am_michael", "cedar"] },
+    ],
+    voiceStyles: Object.keys(VOICE_STYLE_INSTRUCTIONS),
+    bgmProfiles: Object.values(BGM_WORLD_PROFILES).map((b) => ({
+      id: b.id,
+      keyName: b.keyName,
+      timbre: b.timbre,
     })),
   };
 }
@@ -841,6 +873,27 @@ export async function startImpulseStudio({
             manifest.musicMode = m;
             if (cache.blueprint) cache.blueprint.musicMode = m;
           }
+          if (body.audioMix && typeof body.audioMix === "object") {
+            const prevMix = manifest.audioMix || {};
+            const am = body.audioMix;
+            manifest.audioMix = {
+              ...prevMix,
+              ...(am.voiceVolume !== undefined ? { voiceVolume: Math.max(0, Math.min(1, Number(am.voiceVolume) || 0)) } : {}),
+              ...(am.voiceMuted !== undefined ? { voiceMuted: Boolean(am.voiceMuted) } : {}),
+              ...(am.rate !== undefined ? { rate: Math.max(0.5, Math.min(2, Number(am.rate) || 1)) } : {}),
+              ...(am.bgmEnabled !== undefined ? { bgmEnabled: Boolean(am.bgmEnabled) } : {}),
+              ...(am.bgmVolume !== undefined ? { bgmVolume: Math.max(0, Math.min(2, Number(am.bgmVolume) || 0)) } : {}),
+              ...(am.sfxEnabled !== undefined ? { sfxEnabled: Boolean(am.sfxEnabled) } : {}),
+              ...(am.sfxVolume !== undefined ? { sfxVolume: Math.max(0, Math.min(2, Number(am.sfxVolume) || 0)) } : {}),
+              ...(am.ttsProvider ? { ttsProvider: String(am.ttsProvider).trim() } : {}),
+              ...(am.voice ? { voice: String(am.voice).trim() } : {}),
+              ...(am.voiceStyle ? { voiceStyle: String(am.voiceStyle).trim() } : {}),
+            };
+            if (am.bgmEnabled !== undefined) {
+              manifest.musicMode = am.bgmEnabled ? "subtle" : "off";
+              if (cache.blueprint) cache.blueprint.musicMode = manifest.musicMode;
+            }
+          }
           if (typeof body.headerLock === "string") {
             manifest.headerLock = body.headerLock.trim();
             if (cache.blueprint) cache.blueprint.headerLock = manifest.headerLock;
@@ -979,6 +1032,106 @@ export async function startImpulseStudio({
           return loadStudioProject(absBuildDir);
         });
         return sendJson(res, 200, { ok: true, project: updated });
+      }
+
+      if (method === "POST" && pathname === "/api/audio/resynthesize") {
+        const body = await readRequestJson(req);
+        const ttsProvider = validateTtsProvider(body.ttsProvider || "kokoro");
+        const voice = String(body.voice || (ttsProvider === "openai" ? "cedar" : "af_heart")).trim();
+        const voiceStyle = String(body.voiceStyle || "documentary").trim();
+        const job = createJob("resynthesize", { ttsProvider, voice, voiceStyle });
+
+        serializeExport(async () => {
+          const tmpAudDir = path.join(absBuildDir, ".tmp_studio_audio");
+          try {
+            await fs.mkdir(tmpAudDir, { recursive: true });
+            const project = await loadStudioProject(absBuildDir);
+            const cachePath = path.join(absBuildDir, "scenes.cache.json");
+            const manifestPath = path.join(absBuildDir, "manifest.json");
+            const cache = await readJsonSafe(cachePath);
+            const manifest = (await readJsonSafe(manifestPath)) || {};
+            const bpScenes = Array.isArray(cache?.blueprint?.scenes) ? cache.blueprint.scenes : [];
+            const synthScenes = cache.finalScenes.map((sc, idx) => ({
+              ...(bpScenes[idx] || {}),
+              id: sc.id,
+              narration: sc.narration || bpScenes[idx]?.narration || "",
+              layout: sc.layout || bpScenes[idx]?.layout || "editorial-poster",
+              pauseAfterSec: bpScenes[idx]?.pauseAfterSec ?? 0.55,
+              voiceTone: bpScenes[idx]?.voiceTone || (idx === 0 ? "hook" : idx === cache.finalScenes.length - 1 ? "verdict" : "mechanism"),
+            }));
+
+            const rawAudio = await synthesizeAndAlignScenes({
+              scenes: synthScenes,
+              workDir: tmpAudDir,
+              voice,
+              voiceStyle,
+              vibe: project.vibe,
+              themeId: project.themeId,
+              ttsProvider,
+              endingArchetype: project.headTail.video.tail,
+              noCache: Boolean(body.noCache),
+            });
+
+            const newScenesAudio = rawAudio.map((aud, idx) => {
+              const sc = synthScenes[idx];
+              const beatStarts = computeSceneBeatStarts({ scene: sc, durationSec: aud.durationSec, chunks: aud.chunks, wordMap: aud.wordMap });
+              return { ...aud, beatStarts };
+            });
+
+            await stitchMasterNarration(newScenesAudio, path.join(absBuildDir, "narration.mp3"));
+
+            await serializeMutation(async () => {
+              const latestCache = await readJsonSafe(cachePath);
+              const latestManifest = (await readJsonSafe(manifestPath)) || {};
+              latestCache.scenesAudio = newScenesAudio;
+              let totalDur = 0;
+              latestCache.finalScenes = latestCache.finalScenes.map((sc, idx) => {
+                const aud = newScenesAudio[idx];
+                totalDur += Number(aud?.durationSec || sc.durationSec || 12);
+                return {
+                  ...sc,
+                  durationSec: aud?.durationSec ?? sc.durationSec,
+                  beatStarts: aud?.beatStarts ?? sc.beatStarts,
+                  wordMap: aud?.wordMap ?? sc.wordMap,
+                  chunks: aud?.chunks ?? sc.chunks,
+                };
+              });
+              latestManifest.durationSec = Number(totalDur.toFixed(2));
+              latestManifest.audioMix = {
+                ...(latestManifest.audioMix || {}),
+                ttsProvider,
+                voice,
+                voiceStyle,
+              };
+              if (Array.isArray(latestManifest.scenes)) {
+                latestManifest.scenes = latestManifest.scenes.map((ms, idx) => ({
+                  ...ms,
+                  durationSec: newScenesAudio[idx]?.durationSec ?? ms.durationSec,
+                  beatStarts: newScenesAudio[idx]?.beatStarts ?? ms.beatStarts,
+                }));
+              }
+              await writeFileAtomic(cachePath, JSON.stringify(latestCache, null, 2));
+              await writeFileAtomic(manifestPath, JSON.stringify(latestManifest, null, 2));
+              await writeFileAtomic(
+                path.join(absBuildDir, "stages", "04_audio.json"),
+                JSON.stringify({ schemaVersion: "1.2", ttsProvider, voice, voiceStyle, endingArchetype: project.headTail.video.tail, scenesAudio: newScenesAudio }, null, 2)
+              );
+              await recompileBuildPlayer(absBuildDir);
+            });
+
+            job.status = "done";
+            job.finishedAt = new Date().toISOString();
+            job.result = { ttsProvider, voice, voiceStyle, scenes: newScenesAudio.length };
+          } catch (err) {
+            job.status = "error";
+            job.finishedAt = new Date().toISOString();
+            job.error = String(err?.message || err);
+          } finally {
+            await fs.rm(tmpAudDir, { recursive: true, force: true }).catch(() => {});
+          }
+        });
+
+        return sendJson(res, 202, { ok: true, job });
       }
 
       if (method === "POST" && pathname === "/api/export") {

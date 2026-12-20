@@ -3651,6 +3651,7 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
           themeId: "architectural_cutaway",
           vibe: "punchy",
           musicMode: "off",
+          audioMix: { voiceVolume: 0.85, bgmEnabled: false, bgmVolume: 0.6, sfxEnabled: true, sfxVolume: 1.2, rate: 1.25, ttsProvider: "kokoro", voice: "bm_george" },
           headTail: {
             video: { head: "visual_hook_first", tail: "practical_button" },
             slides: { head: "chapter_index", tail: "action_rule" },
@@ -3660,6 +3661,9 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
       const curJson = await curRes.json();
       assert.equal(curJson.ok, true);
       assert.equal(curJson.project.themeId, "architectural_cutaway");
+      assert.equal(curJson.project.audioMix.voiceVolume, 0.85);
+      assert.equal(curJson.project.audioMix.sfxVolume, 1.2);
+      assert.equal(curJson.project.audioMix.voice, "bm_george");
       assert.equal(curJson.project.headTail.video.head, "visual_hook_first");
       assert.equal(curJson.project.headTail.video.tail, "practical_button");
       assert.equal(curJson.project.headTail.slides.head, "chapter_index");

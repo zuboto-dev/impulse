@@ -661,12 +661,15 @@ html.dark .${mountId}-wrap {
   const st = { scIdx: -1, lastBeat: -1, lastPwrKey: "", settlePlayed: false, sfxFired: Object.create(null), vpMode: initMode, vp: initVp, xray: false, rate: 1, ctrl: { update() {} } };
   const LAST_SPEECH_END = Number.isFinite(Number(DATA.lastSpeechEnd)) ? Number(DATA.lastSpeechEnd) : Math.max(0, DATA.durationSec - 0.85);
   const SETTLE_CUE_AT = Math.min(Math.max(0.2, DATA.durationSec - 0.14), LAST_SPEECH_END + 0.16);
-  const BGM_ENABLED = DATA.musicMode !== "off" && DATA.padStyle !== "off";
+  let bgmOn = DATA.musicMode !== "off" && DATA.padStyle !== "off";
+  let bgmGainScale = 1.0;
+  let sfxGainScale = 1.0;
   const bgmProfile = DATA.bgmProfile || resolveImpulseBgmProfile(DATA.themeId || sfxProfile);
   function syncBgm(isPlaying) {
-    if (!BGM_ENABLED || !sfx || typeof sfx.startBgm !== "function") return;
-    if (isPlaying && sfxOn && !audioEl.muted && !st.settlePlayed) {
-      const baseG = (bgmProfile && bgmProfile.padGain) || 0.042;
+    if (!sfx || typeof sfx.startBgm !== "function") return;
+    if (bgmOn && isPlaying && !st.settlePlayed && bgmGainScale > 0.01) {
+      if (typeof sfx.setEnabled === "function") sfx.setEnabled(true);
+      const baseG = ((bgmProfile && bgmProfile.padGain) || 0.042) * bgmGainScale;
       sfx.startBgm(bgmProfile, { gain: DATA.padStyle === "none" ? baseG * 0.62 : baseG });
     } else if (typeof sfx.stopBgm === "function") {
       sfx.stopBgm(0.18);
@@ -854,8 +857,8 @@ html.dark .${mountId}-wrap {
     if (switchedScene) {
       const prevIdx = st.scIdx;
       mount(idx);
-      if (prevIdx >= 0 && isPlaying && sfxOn) {
-        sfx.playForWorld("cut", sfxProfile);
+      if (prevIdx >= 0 && isPlaying && sfxOn && sfxGainScale > 0.01) {
+        sfx.playForWorld("cut", sfxProfile, { gain: 0.72 * sfxGainScale });
         triggerStagePunch();
       }
     }
@@ -868,12 +871,12 @@ html.dark .${mountId}-wrap {
       autoUnDim: DATA.autoUnDim !== false,
     });
     if (st.lastBeat !== S.activeBeat) {
-      if (st.lastBeat >= 0 && S.activeBeat > 0 && S.activeBeat > st.lastBeat && !switchedScene && isPlaying && sfxOn) {
+      if (st.lastBeat >= 0 && S.activeBeat > 0 && S.activeBeat > st.lastBeat && !switchedScene && isPlaying && sfxOn && sfxGainScale > 0.01) {
         const verb = Array.isArray(sc.beatVerbs) ? sc.beatVerbs[S.activeBeat] : "";
         if (verb && typeof sfx.playForVerb === "function") {
-          sfx.playForVerb(verb, sfxProfile, { gain: 0.56 });
+          sfx.playForVerb(verb, sfxProfile, { gain: 0.56 * sfxGainScale });
         } else {
-          sfx.playForWorld("beat", sfxProfile, { gain: 0.48 });
+          sfx.playForWorld("beat", sfxProfile, { gain: 0.48 * sfxGainScale });
         }
       }
       st.lastBeat = S.activeBeat;
@@ -885,13 +888,13 @@ html.dark .${mountId}-wrap {
       st.settlePlayed = false;
       if (isPlaying) syncBgm(true);
     }
-    if (isPlaying && sfxOn && !audioEl.muted && !st.settlePlayed && c >= SETTLE_CUE_AT) {
+    if (isPlaying && (bgmOn || sfxOn) && !st.settlePlayed && c >= SETTLE_CUE_AT) {
       st.settlePlayed = true;
       if (typeof sfx.stopBgm === "function") sfx.stopBgm(0.42);
-      if (typeof sfx.playCadence === "function") {
-        sfx.playCadence(DATA.cadenceKind || "authentic", bgmProfile, { gain: 0.74 });
-      } else {
-        sfx.playForWorld("settle", sfxProfile, { gain: 0.68 });
+      if (bgmOn && typeof sfx.playCadence === "function") {
+        sfx.playCadence(DATA.cadenceKind || "authentic", bgmProfile, { gain: 0.74 * bgmGainScale });
+      } else if (sfxOn) {
+        sfx.playForWorld("settle", sfxProfile, { gain: 0.68 * sfxGainScale });
       }
     }
 
@@ -1290,6 +1293,51 @@ html.dark .${mountId}-wrap {
     setSfx(on) {
       const want = Boolean(on);
       if (sfxBtn && sfxOn !== want) sfxBtn.click();
+      else {
+        sfxOn = want;
+        if (typeof sfx.setEnabled === "function") sfx.setEnabled(sfxOn || bgmOn);
+      }
+    },
+    setSfxVolume(vol) {
+      sfxGainScale = Math.max(0, Math.min(2, Number(vol) || 0));
+    },
+    setBgm(on) {
+      bgmOn = Boolean(on);
+      if (typeof sfx.setEnabled === "function") sfx.setEnabled(sfxOn || bgmOn);
+      syncBgm(Boolean(clock && clock.isPlaying()));
+    },
+    setBgmVolume(vol) {
+      bgmGainScale = Math.max(0, Math.min(2, Number(vol) || 0));
+      if (bgmOn && clock && clock.isPlaying()) {
+        if (typeof sfx.stopBgm === "function") sfx.stopBgm(0.05);
+        syncBgm(true);
+      }
+    },
+    setVoiceMuted(muted) {
+      if (audioEl) audioEl.muted = Boolean(muted);
+    },
+    setVoiceVolume(vol) {
+      if (audioEl) audioEl.volume = Math.max(0, Math.min(1, Number(vol) || 0));
+    },
+    setRate(rate) {
+      const r = Number(rate);
+      if (Number.isFinite(r) && r >= 0.5 && r <= 2) applyRate(r);
+    },
+    auditionSfx(role) {
+      if (!sfx) return false;
+      if (typeof sfx.setEnabled === "function") sfx.setEnabled(true);
+      if (typeof sfx.unlock === "function") sfx.unlock();
+      sfx.playForWorld(String(role || "metric"), sfxProfile, { gain: Math.max(0.2, 0.72 * sfxGainScale) });
+      return true;
+    },
+    auditionCadence() {
+      if (!sfx) return false;
+      if (typeof sfx.setEnabled === "function") sfx.setEnabled(true);
+      if (typeof sfx.unlock === "function") sfx.unlock();
+      if (typeof sfx.playCadence === "function") {
+        sfx.playCadence(DATA.cadenceKind || "authentic", bgmProfile, { gain: Math.max(0.25, 0.78 * bgmGainScale) });
+      }
+      return true;
     },
     getState() {
       const t = Number(clock.now ? clock.now() : (audioEl ? audioEl.currentTime : 0)) || 0;
@@ -1306,6 +1354,13 @@ html.dark .${mountId}-wrap {
         xray: Boolean(st.xray),
         captions: ccBtn ? ccBtn.classList.contains("active") : true,
         sfx: Boolean(sfxOn),
+        sfxVolume: Number(sfxGainScale.toFixed(2)),
+        bgm: Boolean(bgmOn),
+        bgmVolume: Number(bgmGainScale.toFixed(2)),
+        bgmKey: (bgmProfile && bgmProfile.keyName) || "D Major",
+        voiceMuted: Boolean(audioEl && audioEl.muted),
+        voiceVolume: audioEl ? Number(audioEl.volume.toFixed(2)) : 1,
+        rate: st.rate || 1,
         openingPreset: DATA.openingPreset || "cold_open_paradox",
         endingArchetype: DATA.endingArchetype || "systems_zoomout",
         svgNodes: stageEl.querySelectorAll("svg *").length,

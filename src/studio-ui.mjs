@@ -81,6 +81,11 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     font: inherit;
     color: inherit;
   }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
   button {
     cursor: pointer;
     border: 1px solid transparent;
@@ -899,8 +904,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     <div class="tb-right">
       <button type="button" class="tool-btn" id="btnGuide" title="Interactive Studio Walkthrough (?)">Guide</button>
       <button type="button" class="tool-btn" id="btnXray" aria-pressed="false" title="Toggle Live DOM X-Ray (X)">X-Ray</button>
+      <button type="button" class="tool-btn active" id="btnVoice" aria-pressed="true" title="Mute / Unmute Narration Voice (V)">Voice</button>
+      <button type="button" class="tool-btn active" id="btnBgm" aria-pressed="true" title="Toggle Background Music Pad (B)">BGM</button>
+      <button type="button" class="tool-btn active" id="btnSfx" aria-pressed="true" title="Toggle Procedural Sound Effects (M)">SFX</button>
       <button type="button" class="tool-btn active" id="btnCc" aria-pressed="true" title="Toggle Captions (C)">CC</button>
-      <button type="button" class="tool-btn active" id="btnSfx" aria-pressed="true" title="Toggle SFX (M)">SFX</button>
       <button type="button" class="tool-btn" id="btnTheme" aria-pressed="false" title="Toggle Light / Dark Studio UI">Dark</button>
       <button type="button" class="primary-btn" id="btnJumpExport">Export</button>
     </div>
@@ -923,7 +930,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       </button>
       <button type="button" class="stage-btn" data-stage="beats">
         <span class="stage-num">04</span>
-        <span class="stage-copy"><div class="stage-name">Audio &amp; Beats</div><div class="stage-sub" id="railAudioSub">Timing &amp; cues</div></span>
+        <span class="stage-copy"><div class="stage-name">Sound &amp; Beats</div><div class="stage-sub" id="railAudioSub">TTS · BGM · SFX · Cues</div></span>
       </button>
       <button type="button" class="stage-btn" data-stage="code">
         <span class="stage-num">05</span>
@@ -1009,10 +1016,18 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     activeHeroIdx: 0,
     xray: false,
     captions: true,
+    voiceOn: true,
+    voiceVolume: 1.0,
+    rate: 1.0,
+    bgmOn: true,
+    bgmVolume: 1.0,
     sfx: true,
+    sfxVolume: 1.0,
     dark: false,
     previewSeq: 0,
     exportJob: null,
+    audioJob: null,
+    audioPollTimer: null,
     pollTimer: null,
     telemetryTimer: null,
     tourIdx: -1,
@@ -1075,7 +1090,13 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       if (S.surface === "video") {
         if (typeof b.setXray === "function") b.setXray(S.xray);
         if (typeof b.setCaptions === "function") b.setCaptions(S.captions);
+        if (typeof b.setVoiceMuted === "function") b.setVoiceMuted(!S.voiceOn);
+        if (typeof b.setVoiceVolume === "function") b.setVoiceVolume(S.voiceVolume);
+        if (typeof b.setRate === "function") b.setRate(S.rate);
+        if (typeof b.setBgm === "function") b.setBgm(S.bgmOn);
+        if (typeof b.setBgmVolume === "function") b.setBgmVolume(S.bgmVolume);
         if (typeof b.setSfx === "function") b.setSfx(S.sfx);
+        if (typeof b.setSfxVolume === "function") b.setSfxVolume(S.sfxVolume);
       }
       if (seekAfterSec !== null && typeof b.seek === "function") {
         b.seek(seekAfterSec);
@@ -1206,7 +1227,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     $("railCurateSub").textContent = p.themeName;
     $("railStorySub").textContent = p.scenes.length + " scenes · " + p.pace + " pace";
     $("railHeroSub").textContent = p.heroAssets.length ? (p.heroAssets.length + " master plate(s)") : "No shared rigs";
-    $("railAudioSub").textContent = fmtTime(p.durationSec) + " · synced";
+    $("railAudioSub").textContent = (S.bgmOn ? "BGM" : "No BGM") + " · " + (S.sfx ? "SFX" : "Mute") + " · " + fmtTime(p.durationSec);
     $("railCodeSub").textContent = "s1–s" + p.scenes.length + " editable";
     $("railExportSub").textContent = p.exports.length ? (p.exports.length + " file(s) ready") : "MP4 · Slides · PPTX";
   }
@@ -1453,15 +1474,155 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
     if (S.stage === "beats") {
       const sc = p.scenes[S.activeSceneIdx] || p.scenes[0];
-      inspTitle.textContent = "Audio & Beat Cues";
-      inspSub.textContent = "Fine-tune beat timing for " + sc.id;
+      const mix = p.audioMix || {};
+      const curProv = mix.ttsProvider || "kokoro";
+      const provObj = (c.ttsProviders || []).find((pr) => pr.id === curProv) || (c.ttsProviders || [])[0] || { id: "kokoro", voices: ["af_heart"] };
+      const curVoice = mix.voice || provObj.voices[0] || "af_heart";
+      const curStyle = mix.voiceStyle || "documentary";
+      inspTitle.textContent = "Sound Mixer, TTS & Beats";
+      inspSub.textContent = "Live Voice (TTS), BGM pad, SFX audition & beat timing";
       inspBody.innerHTML = "";
-      inspBody.appendChild(buildScenePicker());
 
+      // 1. Narration Voice (TTS) Mixer + Re-synthesize
+      const ttsBox = document.createElement("div");
+      ttsBox.className = "group-box";
+      ttsBox.innerHTML =
+        '<div class="group-title"><span>Narration Voice (TTS)</span><span class="badge accent">' + (S.voiceOn ? Math.round(S.voiceVolume * 100) + "%" : "Muted") + "</span></div>" +
+        '<div class="field"><label>Voice Volume <span class="hint" id="lblVoiceVol">' + Math.round(S.voiceVolume * 100) + '%</span></label>' +
+        '<input type="range" id="rngVoiceVol" min="0" max="100" step="5" value="' + Math.round(S.voiceVolume * 100) + '" /></div>' +
+        '<div class="row-2">' +
+        '<div class="field"><label>Playback Speed</label><select id="selRate">' +
+        [0.75, 1, 1.25, 1.5].map((r) => '<option value="' + r + '"' + (Math.abs(S.rate - r) < 0.01 ? " selected" : "") + ">" + r + "&times;</option>").join("") +
+        "</select></div>" +
+        '<div class="field"><label>TTS Provider</label><select id="selTtsProv">' +
+        (c.ttsProviders || []).map((pr) => '<option value="' + esc(pr.id) + '"' + (pr.id === curProv ? " selected" : "") + ">" + esc(pr.name) + "</option>").join("") +
+        "</select></div></div>" +
+        '<div class="row-2">' +
+        '<div class="field"><label>Voice</label><select id="selTtsVoice">' +
+        [...new Set([curVoice, ...(provObj.voices || [])])].map((v) => '<option value="' + esc(v) + '"' + (v === curVoice ? " selected" : "") + ">" + esc(v) + "</option>").join("") +
+        "</select></div>" +
+        '<div class="field"><label>Delivery Style</label><select id="selTtsStyle">' +
+        (c.voiceStyles || ["documentary"]).map((vs) => '<option value="' + esc(vs) + '"' + (vs === curStyle ? " selected" : "") + ">" + esc(vs) + "</option>").join("") +
+        "</select></div></div>" +
+        '<div class="row-2">' +
+        '<button type="button" class="tool-btn" id="btnToggleVoicePanel">' + (S.voiceOn ? "Mute Voice" : "Unmute Voice") + "</button>" +
+        '<button type="button" class="primary-btn" id="btnResynthTts"' + (S.audioJob && S.audioJob.status === "running" ? " disabled" : "") + ">" + (S.audioJob && S.audioJob.status === "running" ? "Synthesizing..." : "Re-synthesize TTS") + "</button>" +
+        "</div>" +
+        (S.audioJob && S.audioJob.error ? '<div class="err-banner">' + esc(S.audioJob.error) + "</div>" : "");
+      inspBody.appendChild(ttsBox);
+
+      ttsBox.querySelector("#rngVoiceVol").oninput = (ev) => {
+        S.voiceVolume = Number(ev.target.value) / 100;
+        ttsBox.querySelector("#lblVoiceVol").textContent = Math.round(S.voiceVolume * 100) + "%";
+        const b = bridge();
+        if (b && b.setVoiceVolume) b.setVoiceVolume(S.voiceVolume);
+      };
+      ttsBox.querySelector("#selRate").onchange = (ev) => {
+        S.rate = Number(ev.target.value) || 1;
+        const b = bridge();
+        if (b && b.setRate) b.setRate(S.rate);
+      };
+      ttsBox.querySelector("#selTtsProv").onchange = (ev) => {
+        const nextPr = (c.ttsProviders || []).find((pr) => pr.id === ev.target.value);
+        const selV = ttsBox.querySelector("#selTtsVoice");
+        if (nextPr && selV) {
+          selV.innerHTML = nextPr.voices.map((v) => '<option value="' + esc(v) + '">' + esc(v) + "</option>").join("");
+        }
+      };
+      ttsBox.querySelector("#btnToggleVoicePanel").onclick = () => {
+        $("btnVoice").click();
+        renderInspector();
+      };
+      ttsBox.querySelector("#btnResynthTts").onclick = () => triggerResynthesize({
+        ttsProvider: ttsBox.querySelector("#selTtsProv").value,
+        voice: ttsBox.querySelector("#selTtsVoice").value,
+        voiceStyle: ttsBox.querySelector("#selTtsStyle").value,
+      });
+
+      // 2. Background Music (BGM) Channel
+      const bState = bridge() && bridge().getState ? bridge().getState() : null;
+      const bgmBox = document.createElement("div");
+      bgmBox.className = "group-box";
+      bgmBox.innerHTML =
+        '<div class="group-title"><span>Background Music (BGM)</span><span class="badge">' + esc((bState && bState.bgmKey) || p.themeName) + "</span></div>" +
+        '<div class="field"><label>Music Bed Level <span class="hint" id="lblBgmVol">' + Math.round(S.bgmVolume * 100) + '%</span></label>' +
+        '<input type="range" id="rngBgmVol" min="0" max="150" step="5" value="' + Math.round(S.bgmVolume * 100) + '" /></div>' +
+        '<div class="row-2">' +
+        '<button type="button" class="tool-btn' + (S.bgmOn ? " active" : "") + '" id="btnToggleBgmPanel">' + (S.bgmOn ? "Music: On" : "Music: Off") + "</button>" +
+        '<button type="button" class="tool-btn" id="btnTestCadence">Test Closing Chord</button>' +
+        "</div>";
+      inspBody.appendChild(bgmBox);
+
+      bgmBox.querySelector("#rngBgmVol").oninput = (ev) => {
+        S.bgmVolume = Number(ev.target.value) / 100;
+        bgmBox.querySelector("#lblBgmVol").textContent = Math.round(S.bgmVolume * 100) + "%";
+        const b = bridge();
+        if (b && b.setBgmVolume) b.setBgmVolume(S.bgmVolume);
+      };
+      bgmBox.querySelector("#btnToggleBgmPanel").onclick = () => {
+        $("btnBgm").click();
+        renderInspector();
+      };
+      bgmBox.querySelector("#btnTestCadence").onclick = () => {
+        const b = bridge();
+        if (b && b.auditionCadence) { b.auditionCadence(); showToast("Played world closing cadence chord"); }
+      };
+
+      // 3. Procedural Sound Effects (SFX) Channel + Live Audition
+      const sfxBox = document.createElement("div");
+      sfxBox.className = "group-box";
+      sfxBox.innerHTML =
+        '<div class="group-title"><span>Sound Effects (SFX)</span><span class="badge">' + (S.sfx ? Math.round(S.sfxVolume * 100) + "%" : "Off") + "</span></div>" +
+        '<div class="field"><label>SFX Level <span class="hint" id="lblSfxVol">' + Math.round(S.sfxVolume * 100) + '%</span></label>' +
+        '<input type="range" id="rngSfxVol" min="0" max="150" step="5" value="' + Math.round(S.sfxVolume * 100) + '" /></div>' +
+        '<div class="scene-picker">' +
+        ["cut", "beat", "metric", "stamp", "settle"].map((r) => '<button type="button" class="tool-btn" data-aud-sfx="' + r + '" style="padding:4px 8px;font-size:11px;">Test ' + r + "</button>").join("") +
+        "</div>" +
+        '<div class="row-2">' +
+        '<button type="button" class="tool-btn' + (S.sfx ? " active" : "") + '" id="btnToggleSfxPanel">' + (S.sfx ? "SFX: On" : "SFX: Off") + "</button>" +
+        '<button type="button" class="primary-btn" id="btnSaveAudioMix">Save Sound Mix</button>' +
+        "</div>";
+      inspBody.appendChild(sfxBox);
+
+      sfxBox.querySelector("#rngSfxVol").oninput = (ev) => {
+        S.sfxVolume = Number(ev.target.value) / 100;
+        sfxBox.querySelector("#lblSfxVol").textContent = Math.round(S.sfxVolume * 100) + "%";
+        const b = bridge();
+        if (b && b.setSfxVolume) b.setSfxVolume(S.sfxVolume);
+      };
+      sfxBox.querySelectorAll("[data-aud-sfx]").forEach((btn) => {
+        btn.onclick = () => {
+          const role = btn.getAttribute("data-aud-sfx");
+          const b = bridge();
+          if (b && b.auditionSfx) { b.auditionSfx(role); showToast("Auditioned '" + role + "' SFX"); }
+        };
+      });
+      sfxBox.querySelector("#btnToggleSfxPanel").onclick = () => {
+        $("btnSfx").click();
+        renderInspector();
+      };
+      sfxBox.querySelector("#btnSaveAudioMix").onclick = () => saveCurate({
+        musicMode: S.bgmOn ? "subtle" : "off",
+        audioMix: {
+          voiceVolume: S.voiceVolume,
+          voiceMuted: !S.voiceOn,
+          rate: S.rate,
+          bgmEnabled: S.bgmOn,
+          bgmVolume: S.bgmVolume,
+          sfxEnabled: S.sfx,
+          sfxVolume: S.sfxVolume,
+          ttsProvider: ttsBox.querySelector("#selTtsProv").value,
+          voice: ttsBox.querySelector("#selTtsVoice").value,
+          voiceStyle: ttsBox.querySelector("#selTtsStyle").value,
+        },
+      });
+
+      // 4. Per-Scene Beat Timing Cues
+      inspBody.appendChild(buildScenePicker());
       const box = document.createElement("div");
       box.className = "group-box";
       box.innerHTML =
-        '<div class="group-title"><span>' + esc(sc.shortLabel) + '</span><span class="badge">' + sc.durationSec.toFixed(2) + "s · " + esc(sc.aligner) + "</span></div>" +
+        '<div class="group-title"><span>' + esc(sc.shortLabel) + ' · Beat Cues</span><span class="badge">' + sc.durationSec.toFixed(2) + "s · " + esc(sc.aligner) + "</span></div>" +
         (sc.beatStarts || []).map((bs, bi) =>
           '<div class="field"><label>Beat ' + (bi + 1) + ' Start (sec) <span class="hint">global ' + (sc.startSec + bs).toFixed(1) + 's</span></label>' +
           '<div class="row-2"><input type="number" step="0.1" min="0" max="' + sc.durationSec.toFixed(1) + '" data-beat-input="' + bi + '" value="' + bs.toFixed(2) + '" />' +
@@ -1479,7 +1640,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
       const saveBtn = document.createElement("button");
       saveBtn.type = "button";
-      saveBtn.className = "primary-btn";
+      saveBtn.className = "tool-btn";
       saveBtn.textContent = "Save Beat Timings & Reload";
       saveBtn.onclick = async () => {
         const vals = [...box.querySelectorAll("[data-beat-input]")].map((i) => Number(i.value) || 0);
@@ -1624,6 +1785,33 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     }
   }
 
+  async function triggerResynthesize(opts) {
+    try {
+      const data = await apiPost("/api/audio/resynthesize", opts);
+      S.audioJob = data.job;
+      renderInspector();
+      showToast("Re-synthesizing narration via " + opts.ttsProvider + " (" + opts.voice + ")...");
+      clearInterval(S.audioPollTimer);
+      S.audioPollTimer = setInterval(async () => {
+        try {
+          const r = await fetch("/api/jobs/" + encodeURIComponent(S.audioJob.id));
+          const jData = await r.json();
+          if (!jData.ok) return;
+          S.audioJob = jData.job;
+          if (S.audioJob.status !== "running") {
+            clearInterval(S.audioPollTimer);
+            await refreshProject();
+            reloadPreview(0);
+            showToast(S.audioJob.status === "done" ? "Narration audio updated & beat cues re-aligned" : ("TTS error: " + S.audioJob.error));
+          }
+          if (S.stage === "beats") renderInspector();
+        } catch (_) {}
+      }, 700);
+    } catch (err) {
+      showToast("TTS error: " + err.message);
+    }
+  }
+
   async function triggerExport(fmt) {
     try {
       const resSel = $("expRes");
@@ -1635,6 +1823,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         mode: modeSel ? modeSel.value : "scenes",
         includeSubtitles: S.captions,
         includeSfx: S.sfx,
+        includeMusic: S.bgmOn,
       });
       S.exportJob = data.job;
       renderInspector();
@@ -1686,6 +1875,23 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     if (b && b.setXray) b.setXray(S.xray);
     refreshTelemetry();
   };
+  $("btnVoice").onclick = () => {
+    S.voiceOn = !S.voiceOn;
+    $("btnVoice").classList.toggle("active", S.voiceOn);
+    $("btnVoice").setAttribute("aria-pressed", S.voiceOn ? "true" : "false");
+    const b = bridge();
+    if (b && b.setVoiceMuted) b.setVoiceMuted(!S.voiceOn);
+    showToast(S.voiceOn ? "Narration Voice: On" : "Narration Voice: Muted");
+  };
+  $("btnBgm").onclick = () => {
+    S.bgmOn = !S.bgmOn;
+    $("btnBgm").classList.toggle("active", S.bgmOn);
+    $("btnBgm").setAttribute("aria-pressed", S.bgmOn ? "true" : "false");
+    const b = bridge();
+    if (b && b.setBgm) b.setBgm(S.bgmOn);
+    renderHeaderAndRail();
+    showToast(S.bgmOn ? "Background Music: On" : "Background Music: Off");
+  };
   $("btnCc").onclick = () => {
     S.captions = !S.captions;
     $("btnCc").classList.toggle("active", S.captions);
@@ -1699,6 +1905,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     $("btnSfx").setAttribute("aria-pressed", S.sfx ? "true" : "false");
     const b = bridge();
     if (b && b.setSfx) b.setSfx(S.sfx);
+    renderHeaderAndRail();
+    showToast(S.sfx ? "Sound Effects: On" : "Sound Effects: Off");
   };
 
   const TOUR_STORAGE_KEY = "impulse_studio_onboarded_v1";
@@ -1734,11 +1942,11 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     },
     {
       selector: ".inspector",
-      title: "4. Edit script, labels & beat timings",
-      body: "Switch to <strong>02 · Story &amp; Script</strong> (or <strong>04 · Audio &amp; Beats</strong>) in the left rail to tighten titles, narration copy, layout format, or beat timestamps without regenerating the whole video.",
-      tip: "All edits write atomically to your build's stages/ files and hot-reload the live stage.",
+      title: "4. Mix Voice (TTS), Background Music & SFX",
+      body: "Open <strong>04 · Sound &amp; Beats</strong> to adjust live <strong>Voice volume/speed</strong>, switch <strong>TTS provider &amp; voice</strong> (and re-synthesize), mix <strong>Background Music</strong>, audition <strong>procedural SFX</strong>, and adjust beat timings.",
+      tip: "You can also toggle Voice (V), BGM (B), and SFX (M) right from the top bar anytime.",
       onEnter() {
-        setStage("story");
+        setStage("beats");
       },
     },
     {
@@ -1893,6 +2101,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       $("btnXray").click();
     } else if (ev.key === "c" || ev.key === "C") {
       $("btnCc").click();
+    } else if (ev.key === "v" || ev.key === "V") {
+      $("btnVoice").click();
+    } else if (ev.key === "b" || ev.key === "B") {
+      $("btnBgm").click();
     } else if (ev.key === "m" || ev.key === "M") {
       $("btnSfx").click();
     } else if (ev.key === "ArrowLeft") {
@@ -1952,6 +2164,17 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     if (!data.ok) throw new Error(data.error || "Failed to load project");
     S.project = data.project;
     S.catalog = data.catalog;
+    const am = S.project?.audioMix || {};
+    S.voiceOn = !am.voiceMuted;
+    S.voiceVolume = Number.isFinite(Number(am.voiceVolume)) ? Number(am.voiceVolume) : 1.0;
+    S.rate = Number.isFinite(Number(am.rate)) ? Number(am.rate) : 1.0;
+    S.bgmOn = S.project?.musicMode !== "off" && am.bgmEnabled !== false;
+    S.bgmVolume = Number.isFinite(Number(am.bgmVolume)) ? Number(am.bgmVolume) : 1.0;
+    S.sfx = am.sfxEnabled !== false;
+    S.sfxVolume = Number.isFinite(Number(am.sfxVolume)) ? Number(am.sfxVolume) : 1.0;
+    $("btnVoice").classList.toggle("active", S.voiceOn);
+    $("btnBgm").classList.toggle("active", S.bgmOn);
+    $("btnSfx").classList.toggle("active", S.sfx);
     renderHeaderAndRail();
     renderTimeline();
     renderInspector();
