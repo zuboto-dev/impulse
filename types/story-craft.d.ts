@@ -26,8 +26,66 @@ export interface EndingArchetypeSpec {
   readonly slideEquivalent: string;
 }
 
+export type OpeningHookPresetId =
+  | "cold_open_paradox"
+  | "visual_hook_first"
+  | "bold_claim_reveal"
+  | "question_tension"
+  | "editorial_cover"
+  | "chapter_index";
+
+export type SlideEndingPresetId =
+  | "transformed_cover"
+  | "unified_map"
+  | "action_rule"
+  | "qa_horizon"
+  | "minimal_mark"
+  | "summary_loop";
+
+export interface OpeningHookPresetSpec {
+  readonly id: OpeningHookPresetId;
+  readonly name: string;
+  readonly bestFor: string;
+  readonly videoLeadInSec: number;
+  readonly slidesIncludeCover: boolean;
+  readonly slidesCoverStyle: string;
+  readonly promptGuide: string;
+}
+
+export interface SlideEndingPresetSpec {
+  readonly id: SlideEndingPresetId;
+  readonly name: string;
+  readonly appendClosingSlide: boolean;
+  readonly videoCounterpart: EndingArchetypeId;
+  readonly closingEyebrow: string;
+  readonly bestFor: string;
+}
+
+export interface ResolvedHeadTailConfig {
+  video: {
+    head: OpeningHookPresetId;
+    tail: EndingArchetypeId;
+    headSpec: OpeningHookPresetSpec;
+    tailSpec: EndingArchetypeSpec;
+  };
+  slides: {
+    head: OpeningHookPresetId;
+    tail: SlideEndingPresetId;
+    headSpec: OpeningHookPresetSpec;
+    tailSpec: SlideEndingPresetSpec;
+    includeCover: boolean;
+    appendClosingSlide: boolean;
+  };
+}
+
 export const ENDING_ARCHETYPES: Readonly<Record<EndingArchetypeId, EndingArchetypeSpec>>;
 export const ENDING_ARCHETYPE_IDS: readonly EndingArchetypeId[];
+export const OPENING_HOOK_PRESETS: Readonly<Record<OpeningHookPresetId, OpeningHookPresetSpec>>;
+export const OPENING_HOOK_PRESET_IDS: readonly OpeningHookPresetId[];
+export const SLIDE_ENDING_PRESETS: Readonly<Record<SlideEndingPresetId, SlideEndingPresetSpec>>;
+export const SLIDE_ENDING_PRESET_IDS: readonly SlideEndingPresetId[];
+export function normalizeOpeningPreset(raw?: string | null): OpeningHookPresetId | "auto";
+export function normalizeSlideEndingPreset(raw?: string | null): SlideEndingPresetId | "auto";
 export function normalizeEndingArchetype(raw?: string | null): EndingArchetypeId | "auto";
 export function selectEndingArchetype(opts?: {
   requestedEnding?: string | null;
@@ -36,6 +94,19 @@ export function selectEndingArchetype(opts?: {
   title?: string;
   vibe?: string;
 }): EndingArchetypeSpec;
+export function resolveHeadTailConfig(opts?: {
+  opening?: string | null;
+  ending?: string | null;
+  videoHead?: string | null;
+  videoTail?: string | null;
+  slidesHead?: string | null;
+  slidesTail?: string | null;
+  narrativeArcId?: string;
+  domain?: string;
+  title?: string;
+  vibe?: string;
+  includeCover?: boolean;
+}): ResolvedHeadTailConfig;
 
 export interface IntakeBudgetSpec {
   readonly maxActiveWords: number;
@@ -98,6 +169,7 @@ export function buildStoryArchitectPrompt(
     vibe?: ImpulseVibeId;
     themeId?: ImpulseThemeId | null;
     intakeBudget?: IntakeBudgetId | string;
+    openingPreset?: OpeningHookPresetId | "auto" | string;
     endingArchetype?: EndingArchetypeId | "auto" | string;
     pace?: PacingModeId | "auto" | string;
   }

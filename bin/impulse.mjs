@@ -29,8 +29,11 @@ import {
   ingestReportToTopicSpec,
   normalizeIntakeBudget,
   normalizePacingMode,
+  normalizeOpeningPreset,
+  normalizeSlideEndingPreset,
   normalizeEndingArchetype,
   ENDING_ARCHETYPE_IDS,
+  startImpulseStudio,
   IMPULSE_VERSION,
 } from "../src/engine.mjs";
 
@@ -118,6 +121,7 @@ Usage:
   impulse render --input <topic.json> --out <dir> [options]  (alias of build)
   impulse ingest --from <report.md|html|pdf> [--out topic.json] [--assets-dir <dir>] [options]
   impulse export --dir <buildDir> --format <slides|mp4|webm|gif|pptx|pdf|all> [--out <path>] [options]
+  impulse studio --dir <buildDir> [--port 4892] [--no-open]   (local Impulse Studio UI workbench)
   impulse batch --inputs <a.json,b.json|dir> --out <dir> [--concurrency 2] [options]
   impulse audio-daemon [--port 4891] [--idle 900] [--no-preload]
 
@@ -139,6 +143,8 @@ Export Options (impulse export):
   --mode <scenes|beats>   Slide granularity for pptx/pdf decks (default: scenes)
   --no-notes              Omit speaker notes (pptx) or archival transcript footer (pdf)
   --no-cover              Omit Slide 1 / Page 1 cover thumbnail
+  --slides-head <preset>  Slides opening preset: auto | editorial_cover | chapter_index | cold_open_paradox | visual_hook_first | bold_claim_reveal | question_tension
+  --slides-tail <preset>  Slides closing preset: auto | transformed_cover | unified_map | action_rule | qa_horizon | minimal_mark | summary_loop
   --no-embed-assets       For slides format, link ./assets/ instead of inlining data URIs
   --embed-audio           For slides format, inline narration.mp3 inside slides.html
   --audio-src <url>       For slides format (and --format all), audio URL override (default: ./narration.mp3)
@@ -302,6 +308,11 @@ async function main() {
       warmAudio: !hasFlag("--no-warm-audio"),
       vibe: argVal("--vibe", undefined),
       intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
+      opening: argVal("--opening") ? normalizeOpeningPreset(argVal("--opening")) : undefined,
+      videoHead: argVal("--video-head") ? normalizeOpeningPreset(argVal("--video-head")) : undefined,
+      videoTail: argVal("--video-tail") ? normalizeEndingArchetype(argVal("--video-tail")) : undefined,
+      slidesHead: argVal("--slides-head") ? normalizeOpeningPreset(argVal("--slides-head")) : undefined,
+      slidesTail: argVal("--slides-tail") ? normalizeSlideEndingPreset(argVal("--slides-tail")) : undefined,
       ending: argVal("--ending") ? normalizeEndingArchetype(argVal("--ending")) : undefined,
       music: hasFlag("--no-music") ? "off" : argVal("--music", undefined),
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
@@ -406,6 +417,29 @@ async function main() {
     return;
   }
 
+  if (cmd === "studio") {
+    const buildDir = argVal("--dir") || (process.argv[3] && !process.argv[3].startsWith("-") ? process.argv[3] : null);
+    if (!buildDir) {
+      printHelp();
+      process.exit(1);
+    }
+    const port = Number(argVal("--port", "4892"));
+    const host = argVal("--host", "127.0.0.1");
+    if (!["127.0.0.1", "localhost", "::1"].includes(String(host).trim().toLowerCase())) {
+      throw new Error(`impulse studio only binds to loopback hosts (127.0.0.1, localhost, ::1); refused --host ${host}`);
+    }
+    const openBrowser = !hasFlag("--no-open");
+    const studio = await startImpulseStudio({ buildDir: path.resolve(buildDir), host, port, openBrowser });
+    console.log(JSON.stringify({ ok: true, url: studio.url, buildDir: studio.buildDir, version: IMPULSE_VERSION }, null, 2));
+    const shutdown = async () => {
+      await studio.close().catch(() => {});
+      process.exit(0);
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+    return;
+  }
+
   if (cmd === "export") {
     const buildDir = argVal("--dir") || (process.argv[3] && !process.argv[3].startsWith("-") ? process.argv[3] : null);
     if (!buildDir) {
@@ -427,7 +461,9 @@ async function main() {
     const musicMode = hasFlag("--no-music") ? "off" : argVal("--music", undefined);
     const mode = String(argVal("--mode", "scenes")).toLowerCase();
     const includeNotes = !hasFlag("--no-notes");
-    const includeCover = !hasFlag("--no-cover");
+    const includeCover = hasFlag("--no-cover") ? false : undefined;
+    const slidesHead = argVal("--slides-head") ? normalizeOpeningPreset(argVal("--slides-head")) : undefined;
+    const slidesTail = argVal("--slides-tail") ? normalizeSlideEndingPreset(argVal("--slides-tail")) : undefined;
     const embedAssets = !hasFlag("--no-embed-assets");
     const embedAudio = hasFlag("--embed-audio");
 
@@ -441,6 +477,8 @@ async function main() {
         embedAssets,
         embedAudio,
         includeCover,
+        slidesHead,
+        slidesTail,
         defaultViewport: viewport === "all" ? "desktop" : viewport,
         mountId: argVal("--mount-id", "imp_deck"),
       });
@@ -493,6 +531,8 @@ async function main() {
         embedAssets,
         embedAudio,
         includeCover,
+        slidesHead,
+        slidesTail,
         defaultViewport: viewport === "all" ? "desktop" : viewport,
         mountId: argVal("--mount-id", "imp_deck"),
       });
@@ -575,6 +615,11 @@ async function main() {
       concurrency: argVal("--concurrency") ? Math.max(1, Number(argVal("--concurrency"))) : undefined,
       vibe: argVal("--vibe", undefined),
       intakeBudget: argVal("--intake-budget") ? normalizeIntakeBudget(argVal("--intake-budget")) : undefined,
+      opening: argVal("--opening") ? normalizeOpeningPreset(argVal("--opening")) : undefined,
+      videoHead: argVal("--video-head") ? normalizeOpeningPreset(argVal("--video-head")) : undefined,
+      videoTail: argVal("--video-tail") ? normalizeEndingArchetype(argVal("--video-tail")) : undefined,
+      slidesHead: argVal("--slides-head") ? normalizeOpeningPreset(argVal("--slides-head")) : undefined,
+      slidesTail: argVal("--slides-tail") ? normalizeSlideEndingPreset(argVal("--slides-tail")) : undefined,
       ending: argVal("--ending") ? normalizeEndingArchetype(argVal("--ending")) : undefined,
       music: hasFlag("--no-music") ? "off" : argVal("--music", undefined),
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,

@@ -71,8 +71,15 @@ import {
   resolvePacingMode,
   ENDING_ARCHETYPES,
   ENDING_ARCHETYPE_IDS,
+  OPENING_HOOK_PRESETS,
+  OPENING_HOOK_PRESET_IDS,
+  SLIDE_ENDING_PRESETS,
+  SLIDE_ENDING_PRESET_IDS,
+  normalizeOpeningPreset,
+  normalizeSlideEndingPreset,
   normalizeEndingArchetype,
   selectEndingArchetype,
+  resolveHeadTailConfig,
   auditScriptAntiSlop,
   auditVisualCraft,
   enforceThemeToneCongruence,
@@ -124,6 +131,11 @@ import {
   invokeBlindGeminiVideoJudge,
   runBlindAbEvaluation,
 } from "../src/eval-gate.mjs";
+import {
+  startImpulseStudio,
+  loadStudioProject,
+  buildStudioCatalog,
+} from "../src/studio-server.mjs";
 import { pathToFileURL } from "node:url";
 
 let passed = 0;
@@ -3465,6 +3477,242 @@ await test("Studio-Ready Pipeline: Natural Story Pacing, Asset-Locked Storyboard
       await pool.close();
       await fs.rm(qaDir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+});
+
+// 36. v1.2 Opening/Ending Preset Contract (Video vs Slides) & Local Impulse Studio Server/UI
+await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Studio UI server/API/exports", async () => {
+  // 1. Preset catalogs & normalizers
+  assert.equal(OPENING_HOOK_PRESET_IDS.length, 6);
+  assert.equal(SLIDE_ENDING_PRESET_IDS.length, 6);
+  assert.equal(normalizeOpeningPreset("chapters"), "chapter_index");
+  assert.equal(normalizeOpeningPreset("cold-open"), "cold_open_paradox");
+  assert.equal(normalizeSlideEndingPreset("qa"), "qa_horizon");
+  assert.equal(normalizeSlideEndingPreset("bookend_mirror"), "transformed_cover");
+
+  // 2. Independent Video vs Slides Head/Tail resolution
+  const ht = resolveHeadTailConfig({
+    videoHead: "cold_open_paradox",
+    videoTail: "bookend_mirror",
+    slidesHead: "chapter_index",
+    slidesTail: "qa_horizon",
+    vibe: "editorial",
+  });
+  assert.equal(ht.video.head, "cold_open_paradox");
+  assert.equal(ht.video.tail, "bookend_mirror");
+  assert.equal(ht.slides.head, "chapter_index");
+  assert.equal(ht.slides.tail, "qa_horizon");
+  assert.equal(ht.slides.includeCover, true);
+  assert.equal(ht.slides.appendClosingSlide, true);
+
+  // Direct cold-open slide deck omits cover and appends no closing slide on unified_map
+  const htDirect = resolveHeadTailConfig({
+    slidesHead: "cold_open_paradox",
+    slidesTail: "unified_map",
+  });
+  assert.equal(htDirect.slides.includeCover, false);
+  assert.equal(htDirect.slides.appendClosingSlide, false);
+
+  // 3. Video player & Slides deck honor independent Head/Tail metadata cleanly with zero CSP leaks
+  const sampleScene = `function mount_st_s1(root, api) {
+    const st = api.createStage(root, { fill: "#f5edd9", color: "#141413" });
+    const rig = api.hero("demo_plate");
+    st.svg.appendChild(rig.root);
+    return { update(S) { const vp = st.update(S.viewport); rig.fitToBox(20, 20, vp.w - 40, vp.h - 60); } };
+  }`;
+  const sampleHero = `function hero_demo_plate(api, opts) {
+    const p = (opts && opts.prefix) || "dp_";
+    const root = api.el("g", {});
+    const base = api.el("g", {});
+    base.appendChild(api.el("rect", { id: p + "bg", x: 0, y: 0, width: 960, height: 540, fill: "#0f4c81" }));
+    root.appendChild(base);
+    return { root, layers: { base }, bounds: { w: 960, h: 540 }, setState() {} };
+  }`;
+  const heroObj = { id: "demo_plate", fnName: "hero_demo_plate", name: "Demo Plate", layers: ["base"], usedInScenes: ["s1"], svgNodes: 40, code: sampleHero };
+
+  const slidesWithHeadTail = compileSlidesDeckBundle({
+    mountId: "imp_ht",
+    title: "Head Tail Proof",
+    closingPayoff: "One plate drives every cut.",
+    slidesHead: "chapter_index",
+    slidesTail: "qa_horizon",
+    timelineScenes: [{ id: "s1", s: 0, e: 8, durationSec: 8, layout: "editorial-poster", shortLabel: "1 · Hook", beatStarts: [0.2, 3.0, 6.0], narration: "Hook line." }],
+    mergedChunks: [],
+    wordMaps: [{}],
+    sceneCodes: [sampleScene],
+    fnNames: ["mount_st_s1"],
+    heroAssets: [heroObj],
+  });
+  assert.equal(slidesWithHeadTail.slideCount, 3, "Expected cover + 1 scene + Q&A closing slide = 3");
+  assert.equal(slidesWithHeadTail.slidesHead, "chapter_index");
+  assert.equal(slidesWithHeadTail.slidesTail, "qa_horizon");
+  assert.ok(slidesWithHeadTail.markup.includes('data-imp-slides-head="chapter_index"'));
+  assert.ok(slidesWithHeadTail.markup.includes('data-imp-slides-tail="qa_horizon"'));
+  assert.ok(!/https?:\/\//.test(slidesWithHeadTail.script), "Slides bundle with Head/Tail must remain 100% CSP-safe");
+  // Guard against accidental stray closing-slide blocks inside captions/keydown handlers
+  assert.equal(
+    (slidesWithHeadTail.script.match(/notesTitleEl\.textContent = \(sl\.eyebrow/g) || []).length,
+    1,
+    "Closing-slide notes branch must appear exactly once (in updateNotesDrawer only)"
+  );
+
+  // 4. Live local Impulse Studio server: Loopback lock, CSRF/Host/Token guards, Range 206, Curation, Embed preservation, Validation, Hero edit & Export
+  const studioDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-studio-unit-"));
+  try {
+    await fs.mkdir(path.join(studioDir, "stages", "03_heroes"), { recursive: true });
+    await fs.mkdir(path.join(studioDir, "stages", "05_scenes"), { recursive: true });
+    await fs.writeFile(path.join(studioDir, "narration.mp3"), Buffer.alloc(4096, 0x41));
+    const customEmbedPayload = { mountId: "imp", script: 'const DATA = {"audioSrc":"/api/files/file_custom_audio/content"};' };
+    await fs.writeFile(path.join(studioDir, "pharos_embed.json"), JSON.stringify(customEmbedPayload, null, 2));
+    await fs.writeFile(
+      path.join(studioDir, "manifest.json"),
+      JSON.stringify({
+        id: "studio_unit",
+        title: "Studio Unit Film",
+        vibe: "editorial",
+        themeId: "illustrated_field_manual",
+        theme: "Illustrated Field-Manual",
+        endingArchetype: "bookend_mirror",
+        musicMode: "subtle",
+        durationSec: 8,
+        scenes: [{ id: "s1", shortLabel: "1 · Hook", layout: "editorial-poster", fnName: "mount_st_s1", durationSec: 8, beatStarts: [0.2, 3.0, 6.0] }],
+      }, null, 2)
+    );
+    await fs.writeFile(
+      path.join(studioDir, "scenes.cache.json"),
+      JSON.stringify({
+        blueprint: {
+          title: "Studio Unit Film",
+          vibe: "editorial",
+          chosenThemeId: "illustrated_field_manual",
+          endingArchetype: "bookend_mirror",
+          scenes: [{ id: "s1", shortLabel: "1 · Hook", layout: "editorial-poster", narration: "Hook line.", mustShowExact: ["1831"] }],
+        },
+        scenesAudio: [{ durationSec: 8, chunks: [], wordMap: {}, beatStarts: [0.2, 3.0, 6.0], alignerUsed: "parakeet" }],
+        heroAssets: [heroObj],
+        finalScenes: [{ id: "s1", shortLabel: "1 · Hook", layout: "editorial-poster", fnName: "mount_st_s1", code: sampleScene, durationSec: 8, beatStarts: [0.2, 3.0, 6.0], wordMap: {}, narration: "Hook line.", mustShowExact: ["1831"], qa: { svgNodes: 40 } }],
+      }, null, 2)
+    );
+
+    const catalog = buildStudioCatalog();
+    assert.equal(catalog.themes.length, 9);
+    assert.equal(catalog.openingPresets.length, 6);
+    assert.equal(catalog.slidesEndingPresets.length, 6);
+
+    const proj0 = await loadStudioProject(studioDir);
+    assert.equal(proj0.scenes.length, 1);
+    assert.equal(proj0.heroAssets.length, 1);
+
+    // Non-loopback host must be refused
+    await assert.rejects(() => startImpulseStudio({ buildDir: studioDir, host: "0.0.0.0", port: 0 }), /loopback/i);
+
+    const studio = await startImpulseStudio({ buildDir: studioDir, port: 0, openBrowser: false });
+    const authHeaders = { "Content-Type": "application/json", "X-Impulse-Studio-Token": studio.token };
+    try {
+      const uiHtml = await (await fetch(`${studio.url}/`)).text();
+      assert.ok(uiHtml.includes("Impulse Studio") && uiHtml.includes("__impulseStudio"));
+      assert.ok(!/https?:\/\//.test(uiHtml), "Studio UI must remain 100% self-contained without external http(s) URLs");
+
+      // Security checks: CSRF text/plain, cross-origin, missing token must all be rejected
+      const csrfTextRes = await fetch(`${studio.url}/api/curate`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain", "X-Impulse-Studio-Token": studio.token },
+        body: JSON.stringify({ vibe: "punchy" }),
+      });
+      assert.equal(csrfTextRes.status, 415, "Non-JSON Content-Type POST must be rejected");
+
+      const noTokRes = await fetch(`${studio.url}/api/curate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vibe: "punchy" }),
+      });
+      assert.equal(noTokRes.status, 403, "Missing X-Impulse-Studio-Token must be rejected");
+
+      const badOriginRes = await fetch(`${studio.url}/api/curate`, {
+        method: "POST",
+        headers: { ...authHeaders, Origin: "https://evil.example" },
+        body: JSON.stringify({ vibe: "punchy" }),
+      });
+      assert.equal(badOriginRes.status, 403, "Cross-origin POST must be rejected");
+
+      const rangeRes = await fetch(`${studio.url}/media/narration.mp3`, { headers: { Range: "bytes=0-255" } });
+      assert.equal(rangeRes.status, 206, "Narration stream must support HTTP 206 Partial Content");
+      assert.equal((await rangeRes.arrayBuffer()).byteLength, 256);
+
+      const travRes = await fetch(`${studio.url}/assets/..%2Fmanifest.json`);
+      assert.ok(travRes.status === 400 || travRes.status === 404, "Path traversal must be rejected");
+
+      // Curate independent Video vs Slides Head/Tail + theme
+      const curRes = await fetch(`${studio.url}/api/curate`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          themeId: "architectural_cutaway",
+          vibe: "punchy",
+          musicMode: "off",
+          headTail: {
+            video: { head: "visual_hook_first", tail: "practical_button" },
+            slides: { head: "chapter_index", tail: "action_rule" },
+          },
+        }),
+      });
+      const curJson = await curRes.json();
+      assert.equal(curJson.ok, true);
+      assert.equal(curJson.project.themeId, "architectural_cutaway");
+      assert.equal(curJson.project.headTail.video.head, "visual_hook_first");
+      assert.equal(curJson.project.headTail.video.tail, "practical_button");
+      assert.equal(curJson.project.headTail.slides.head, "chapter_index");
+      assert.equal(curJson.project.headTail.slides.tail, "action_rule");
+
+      // Custom hosted pharos_embed.json URLs must NOT be overwritten by Studio local saves
+      const embedAfter = JSON.parse(await fs.readFile(path.join(studioDir, "pharos_embed.json"), "utf8"));
+      assert.ok(embedAfter.script.includes("/api/files/file_custom_audio/content"), "Hosted pharos_embed.json URLs must be preserved");
+
+      // Reject forbidden CSP code on scene edit
+      const badSceneRes = await fetch(`${studio.url}/api/scene/s1`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ code: `function mount_st_s1(r,a){ fetch("x"); }` }),
+      });
+      assert.equal(badSceneRes.status, 400, "Invalid CSP scene code must be rejected");
+
+      // Save valid hero rig update
+      const heroRes = await fetch(`${studio.url}/api/hero/demo_plate`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ code: sampleHero.replace("#0f4c81", "#1e3a5f") }),
+      });
+      assert.equal((await heroRes.json()).ok, true);
+
+      // Verify both live preview surfaces render cleanly
+      const videoHtml = await (await fetch(`${studio.url}/preview/video?viewport=mobile`)).text();
+      assert.ok(videoHtml.includes('data-imp-head="visual_hook_first"') && videoHtml.includes("__impulseStudioBridge"));
+      const slidesHtml = await (await fetch(`${studio.url}/preview/slides?viewport=tablet`)).text();
+      assert.ok(slidesHtml.includes('data-imp-slides-head="chapter_index"') && slidesHtml.includes('data-imp-slides-tail="action_rule"'));
+
+      // Trigger real Slides export job and verify artifact download
+      const expRes = await fetch(`${studio.url}/api/export`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ format: "slides", viewport: "desktop" }),
+      });
+      assert.equal(expRes.status, 202);
+      const { job } = await expRes.json();
+      let doneJob = job;
+      for (let k = 0; k < 40 && doneJob.status === "running"; k++) {
+        await new Promise((r) => setTimeout(r, 150));
+        const jr = await (await fetch(`${studio.url}/api/jobs/${job.id}`)).json();
+        doneJob = jr.job;
+      }
+      assert.equal(doneJob.status, "done", `Slides export job failed: ${doneJob.error}`);
+      const dlRes = await fetch(`${studio.url}${doneJob.result.url}`);
+      assert.equal(dlRes.status, 200);
+      assert.ok((await dlRes.text()).includes('data-imp-slides-head="chapter_index"'));
+    } finally {
+      await studio.close();
+    }
+  } finally {
+    await fs.rm(studioDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 

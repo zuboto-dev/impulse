@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { IMPULSE_VIEWPORTS, MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
 import { resolveBuildAssets } from "./exporter-video.mjs";
 import { getThemeSpec, normalizeThemeId } from "./themes.mjs";
+import { resolveHeadTailConfig } from "./story-craft.mjs";
 
 const MIME_BY_EXT = {
   ".jpg": "image/jpeg",
@@ -342,8 +343,21 @@ export function compileSlidesDeckBundle({
   sceneCodes = [],
   fnNames = [],
   heroAssets = [],
-  includeCover = true,
+  includeCover = undefined,
+  slidesHead = "auto",
+  slidesTail = "auto",
+  closingPayoff = "",
 } = {}) {
+  const headTail = resolveHeadTailConfig({
+    slidesHead,
+    slidesTail,
+    vibe,
+    title,
+    domain,
+    includeCover,
+  });
+  const slidesHeadSpec = headTail.slides.headSpec;
+  const slidesTailSpec = headTail.slides.tailSpec;
   const validHeroes = Array.isArray(heroAssets) ? heroAssets.filter((h) => h && h.id && h.fnName && h.code) : [];
   const heroRegistryLiteral = `{${validHeroes.map((h) => `${JSON.stringify(h.id)}:${h.fnName}`).join(",")}}`;
   const heroCodeBlock = validHeroes.map((h) => h.code).join("\n\n");
@@ -356,9 +370,11 @@ export function compileSlidesDeckBundle({
   const cleanDomain = stripUrlsForCsp(domain);
   const cleanHook = stripUrlsForCsp(hookLine);
   const cleanMetric = stripUrlsForCsp(keyMetric);
+  const cleanClosing = stripUrlsForCsp(closingPayoff);
   const cleanAudioSrc = audioSrc && !isRemoteHttpUrl(audioSrc) ? String(audioSrc).trim() : "";
   const cleanCoverUri = coverDataUri && !isRemoteHttpUrl(coverDataUri) ? String(coverDataUri).trim() : "";
-  const showCover = Boolean(includeCover);
+  const showCover = headTail.slides.includeCover;
+  const showClosingSlide = headTail.slides.appendClosingSlide;
 
   const normalizedScenes = (timelineScenes || []).map((sc, idx) => {
     const start = Number(sc.s) || 0;
@@ -453,6 +469,20 @@ export function compileSlidesDeckBundle({
       beatCount: sc.beatStarts.length,
     });
   }
+  if (showClosingSlide) {
+    slides.push({
+      kind: "closing",
+      slideIdx: slides.length,
+      sceneIdx: -1,
+      shortLabel: slidesTailSpec.closingEyebrow || "Closing",
+      presetId: slidesTailSpec.id,
+      presetName: slidesTailSpec.name,
+      eyebrow: slidesTailSpec.closingEyebrow || "Takeaway",
+      title: cleanClosing || cleanTitle,
+      subtitle: cleanHook || `${normalizedScenes.length} chapters · ${fmtClock(totalDurationSec)}`,
+      durationSec: 0,
+    });
+  }
 
   const { pool: assetPool, map: assetMap } = packAssetPool(assets);
   const cleanChunks = (mergedChunks || []).map((ch) => ({
@@ -488,7 +518,11 @@ export function compileSlidesDeckBundle({
     coverDataUri: cleanCoverUri,
     hookLine: cleanHook,
     keyMetric: cleanMetric,
+    closingPayoff: cleanClosing,
+    slidesHead: slidesHeadSpec.id,
+    slidesTail: slidesTailSpec.id,
     includeCover: showCover,
+    appendClosingSlide: showClosingSlide,
     totalDurationSec,
     assetPool,
     assetMap,
@@ -1406,8 +1440,15 @@ html.dark .${mid}-deck {
 }
 `.trim();
 
+  const cleanChapterLabel = (lbl) => String(lbl || "").replace(/^\s*\d+\s*[·.:-]\s*/, "").trim();
+  const chapterListMarkup =
+    slidesHeadSpec.id === "chapter_index"
+      ? `<div style="margin-top:16px;display:grid;gap:6px;font-size:0.9rem;opacity:0.92;">${normalizedScenes
+          .map((sc, i) => `<div><strong>${String(i + 1).padStart(2, "0")}</strong> &middot; ${escHtml(cleanChapterLabel(sc.shortLabel))}</div>`)
+          .join("")}</div>`
+      : "";
   const coverMarkup = showCover
-    ? cleanCoverUri
+    ? cleanCoverUri && slidesHeadSpec.id !== "chapter_index" && slidesHeadSpec.id !== "question_tension"
       ? `
       <div class="${mid}-cover-img-wrap">
         <img id="${mid}_coverImg" class="${mid}-cover-img" src="${escHtml(cleanCoverUri)}" alt="${escHtml(cleanTitle)} cover" />
@@ -1415,9 +1456,10 @@ html.dark .${mid}-deck {
       : `
       <div class="${mid}-cover-typo">
         <div>
-          ${cleanDomain ? `<div class="${mid}-cover-kicker">${escHtml(cleanDomain)}</div>` : ""}
+          ${cleanDomain ? `<div class="${mid}-cover-kicker">${escHtml(cleanDomain)}${slidesHeadSpec.id === "chapter_index" ? " &middot; Agenda" : ""}</div>` : ""}
           <h2 class="${mid}-cover-h1">${escHtml(cleanTitle)}</h2>
           ${cleanHook ? `<p class="${mid}-cover-hook">${escHtml(cleanHook)}</p>` : ""}
+          ${chapterListMarkup}
         </div>
         <div class="${mid}-cover-foot">
           <div class="${mid}-cover-meta">
@@ -1427,9 +1469,28 @@ html.dark .${mid}-deck {
         </div>
       </div>`
     : "";
+  const closingMarkup = showClosingSlide
+    ? `
+      <div class="${mid}-cover-typo">
+        <div>
+          <div class="${mid}-cover-kicker">${escHtml(slidesTailSpec.closingEyebrow || slidesTailSpec.name)}</div>
+          <h2 class="${mid}-cover-h1">${escHtml(cleanClosing || cleanTitle)}</h2>
+          ${slidesTailSpec.id === "summary_loop"
+            ? `<div style="margin-top:14px;display:grid;gap:6px;font-size:0.88rem;opacity:0.9;">${normalizedScenes
+                .map((sc, i) => `<div><strong>${String(i + 1).padStart(2, "0")}</strong> &middot; ${escHtml(sc.shortLabel)}</div>`)
+                .join("")}</div>`
+            : `<p class="${mid}-cover-hook">${escHtml(slidesTailSpec.id === "qa_horizon" ? "Open for discussion and questions." : (cleanHook || cleanTitle))}</p>`}
+        </div>
+        <div class="${mid}-cover-foot">
+          <div class="${mid}-cover-meta">
+            <span>${escHtml(cleanTitle)} &middot; ${normalizedScenes.length} scenes</span>
+          </div>
+        </div>
+      </div>`
+    : "";
 
   const markup = `
-<div class="${mid}-deck" id="${mid}_wrap" tabindex="0" role="region" aria-label="${escHtml(cleanTitle)} interactive slide deck">
+<div class="${mid}-deck" id="${mid}_wrap" data-imp-slides-head="${escHtml(slidesHeadSpec.id)}" data-imp-slides-tail="${escHtml(slidesTailSpec.id)}" tabindex="0" role="region" aria-label="${escHtml(cleanTitle)} interactive slide deck">
   <div class="${mid}-topbar">
     <div class="${mid}-tb-left">
       <button type="button" class="${mid}-ibtn" id="${mid}_railBtn" title="Slides sidebar (S)" aria-label="Toggle slides sidebar">${deckIcon("sidebar")}</button>
@@ -1467,6 +1528,7 @@ html.dark .${mid}-deck {
         <div class="${mid}-frame ${initVp}" id="${mid}_frame">
           <div class="${mid}-prog-track" id="${mid}_progTrack"><div class="${mid}-prog-bar" id="${mid}_progBar"></div></div>
           <div class="${mid}-cover${showCover ? "" : " hidden"}" id="${mid}_cover">${coverMarkup}</div>
+          <div class="${mid}-cover hidden" id="${mid}_closing">${closingMarkup}</div>
           <div class="${mid}-stage-inner${showCover ? " hidden" : ""}" id="${mid}_stage"></div>
           <div class="${mid}-sub" id="${mid}_sub"></div>
           <div class="${mid}-laser-dot" id="${mid}_laser" aria-hidden="true"></div>
@@ -1584,6 +1646,7 @@ html.dark .${mid}-deck {
   const progTrackEl = document.getElementById("${mid}_progTrack");
   const progBarEl = document.getElementById("${mid}_progBar");
   const coverEl = document.getElementById("${mid}_cover");
+  const closingEl = document.getElementById("${mid}_closing");
   const stageEl = document.getElementById("${mid}_stage");
   const subEl = document.getElementById("${mid}_sub");
   const laserEl = document.getElementById("${mid}_laser");
@@ -1822,7 +1885,9 @@ html.dark .${mid}-deck {
       stepTrackEl.classList.add("hidden");
       stepTrackEl.innerHTML = "";
       stepTrackEl.dataset.scIdx = "";
-      const covStatus = (st.slideIdx + 1) + " / " + total + " · Cover";
+      const curSl = activeSlide();
+      const nonSceneLabel = curSl && curSl.kind === "closing" ? (curSl.eyebrow || "Closing") : "Cover";
+      const covStatus = (st.slideIdx + 1) + " / " + total + " · " + nonSceneLabel;
       if (st.lastStatusTxt !== covStatus) {
         st.lastStatusTxt = covStatus;
         statusEl.textContent = covStatus;
@@ -1961,6 +2026,13 @@ html.dark .${mid}-deck {
       });
       return;
     }
+    if (sl.kind === "closing") {
+      notesTitleEl.textContent = (sl.eyebrow || "Closing") + " · " + DATA.title;
+      notesScriptEl.textContent = sl.title || DATA.closingPayoff || DATA.title;
+      notesCuesEl.innerHTML = "";
+      notesChipsEl.innerHTML = "";
+      return;
+    }
 
     const sc = DATA.scenes[sl.sceneIdx];
     notesTitleEl.textContent = sc.shortLabel + (sc.narrativeRole ? " · " + sc.narrativeRole : "");
@@ -1998,6 +2070,10 @@ html.dark .${mid}-deck {
           '<div class="${mid}-rail-top"><span class="${mid}-rail-num">00</span><span>' + escHtml(fmtDur(DATA.totalDurationSec)) + "</span></div>" +
           (DATA.coverDataUri ? '<div class="${mid}-rail-thumb"><img src="' + escHtml(DATA.coverDataUri) + '" alt="Cover preview" /></div>' : "") +
           '<div class="${mid}-rail-title">' + escHtml(DATA.title) + "</div>";
+      } else if (sl.kind === "closing") {
+        btn.innerHTML =
+          '<div class="${mid}-rail-top"><span class="${mid}-rail-num">END</span><span>' + escHtml(sl.eyebrow || "Close") + "</span></div>" +
+          '<div class="${mid}-rail-title">' + escHtml(sl.presetName || sl.shortLabel) + "</div>";
       } else {
         const sc = DATA.scenes[sl.sceneIdx];
         const numStr = (sl.sceneIdx + 1 < 10 ? "0" : "") + (sl.sceneIdx + 1);
@@ -2025,6 +2101,10 @@ html.dark .${mid}-deck {
           (DATA.coverDataUri ? '<div class="${mid}-rail-thumb"><img src="' + escHtml(DATA.coverDataUri) + '" alt="Cover" /></div>' : "") +
           '<div class="${mid}-grid-card-title">' + escHtml(DATA.title) + "</div>" +
           (DATA.hookLine ? '<div class="${mid}-grid-card-excerpt">' + escHtml(DATA.hookLine) + "</div>" : "");
+      } else if (sl.kind === "closing") {
+        card.innerHTML =
+          '<div class="${mid}-grid-card-top"><span>END · ' + escHtml(sl.eyebrow || "Closing") + "</span><span></span></div>" +
+          '<div class="${mid}-grid-card-title">' + escHtml(sl.title || DATA.title) + "</div>";
       } else {
         const sc = DATA.scenes[sl.sceneIdx];
         const numStr = (sl.sceneIdx + 1 < 10 ? "0" : "") + (sl.sceneIdx + 1);
@@ -2206,10 +2286,11 @@ html.dark .${mid}-deck {
     st.beatStepIdx = 0;
 
     const sl = activeSlide();
-    if (sl.kind === "cover") {
+    if (sl.kind === "cover" || sl.kind === "closing") {
       stageEl.innerHTML = "";
       stageEl.classList.add("hidden");
-      coverEl.classList.remove("hidden");
+      coverEl.classList.toggle("hidden", sl.kind !== "cover");
+      if (closingEl) closingEl.classList.toggle("hidden", sl.kind !== "closing");
       progTrackEl.style.display = "none";
       subEl.style.opacity = "0";
       subEl.innerHTML = "";
@@ -2218,6 +2299,7 @@ html.dark .${mid}-deck {
       updateStepTrackUi(null, 0, 0);
     } else {
       coverEl.classList.add("hidden");
+      if (closingEl) closingEl.classList.add("hidden");
       stageEl.classList.remove("hidden");
       progTrackEl.style.display = "block";
       const sc = DATA.scenes[sl.sceneIdx];
@@ -2750,6 +2832,36 @@ html.dark .${mid}-deck {
     state: getState,
   };
 
+  window.__impulseStudioBridge = {
+    surface: "slides",
+    setViewport(vpId) { setViewport(vpId); },
+    goToSlide(idx, opts) { goToSlide(idx, opts); },
+    next() { next(); },
+    prev() { prev(); },
+    togglePlay() { if (st.playingTimeline) pause(); else play(); },
+    seek(tSec) {
+      const target = Math.max(0, Number(tSec) || 0);
+      const scIdx = DATA.scenes.findIndex((s) => target >= s.s && target < s.e);
+      const i = scIdx >= 0 ? scIdx : Math.max(0, DATA.scenes.length - 1);
+      const slIdx = DATA.slides.findIndex((sl) => sl.kind === "scene" && sl.sceneIdx === i);
+      if (slIdx >= 0) goToSlide(slIdx, { localT: Math.max(0, target - DATA.scenes[i].s) });
+    },
+    getState() {
+      const s = getState();
+      return {
+        surface: "slides",
+        slideIdx: s.slideIdx,
+        slideCount: DATA.slides.length,
+        sceneIdx: s.sceneIdx,
+        viewport: s.viewport,
+        playing: Boolean(s.playing),
+        slidesHead: DATA.slidesHead,
+        slidesTail: DATA.slidesTail,
+        svgNodes: stageEl.querySelectorAll("svg *").length,
+      };
+    },
+  };
+
   buildRail();
   buildGridCards();
   fitStageFrame();
@@ -2758,7 +2870,17 @@ html.dark .${mid}-deck {
 })();
 `.trim();
 
-  return { mountId: mid, css, markup, script };
+  return {
+    mountId: mid,
+    css,
+    markup,
+    script,
+    slideCount: slides.length,
+    slidesHead: slidesHeadSpec.id,
+    slidesTail: slidesTailSpec.id,
+    includeCover: showCover,
+    appendClosingSlide: showClosingSlide,
+  };
 }
 
 /**
@@ -2833,7 +2955,9 @@ export async function exportImpulseSlides({
   assetUrls = {},
   embedAssets = true,
   embedAudio = false,
-  includeCover = true,
+  includeCover = undefined,
+  slidesHead = null,
+  slidesTail = null,
   defaultViewport = "desktop",
   mountId = "imp_deck",
 } = {}) {
@@ -3104,12 +3228,15 @@ export async function exportImpulseSlides({
     fnNames,
     heroAssets: Array.isArray(cache?.heroAssets) ? cache.heroAssets : [],
     includeCover,
+    slidesHead: slidesHead || manifest?.headTail?.slides?.head || blueprint?.headTail?.slides?.head || "auto",
+    slidesTail: slidesTail || manifest?.headTail?.slides?.tail || blueprint?.headTail?.slides?.tail || "auto",
+    closingPayoff: manifest?.closingPayoff || blueprint?.closingPayoff || "",
   });
 
   const html = compileStandaloneSlidesHtml(bundle, { title });
   await fs.writeFile(absOutPath, html, "utf8");
 
-  const slideCount = timelineScenes.length + (includeCover ? 1 : 0);
+  const slideCount = Number(bundle.slideCount || timelineScenes.length);
   const bytes = Buffer.byteLength(html, "utf8");
   const renderSec = Number(((Date.now() - t0) / 1000).toFixed(2));
 
@@ -3118,6 +3245,8 @@ export async function exportImpulseSlides({
     format: "slides",
     outPath: absOutPath,
     slideCount,
+    slidesHead: bundle.slidesHead,
+    slidesTail: bundle.slidesTail,
     bytes,
     embedAssets: Boolean(embedAssets),
     renderSec,

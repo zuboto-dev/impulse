@@ -12,7 +12,7 @@
  *      - Keyboard shortcuts (Space, Left/Right seek, 1-9 scenes, Escape closes settings) + Live DOM X-Ray
  */
 import { MOTION_KIT_BROWSER_SOURCE, resolveSfxProfile, resolveBgmProfile, resolveSceneTransition } from "./motion-kit.mjs";
-import { ENDING_ARCHETYPES, normalizeEndingArchetype } from "./story-craft.mjs";
+import { ENDING_ARCHETYPES, normalizeEndingArchetype, OPENING_HOOK_PRESETS, normalizeOpeningPreset } from "./story-craft.mjs";
 
 function esc(s) {
   return String(s ?? "")
@@ -76,6 +76,7 @@ export function compilePharosEmbedBundle({
   themeAlert = "#fb5a6a",
   themeWin = "#2dd4bf",
   vibe = "editorial",
+  openingPreset = "cold_open_paradox",
   endingArchetype = "systems_zoomout",
   musicMode = "subtle",
   defaultViewport = "auto",
@@ -99,6 +100,8 @@ export function compilePharosEmbedBundle({
   const capTheme = captionTheme || "precision";
   const resolvedSfxProfile = resolveSfxProfile(themeId || sfxProfile || (isKinetic ? "default" : "editorial_paper"));
   const resolvedBgmProfile = resolveBgmProfile(themeId || sfxProfile || (isKinetic ? "default" : "editorial_paper"));
+  const normOpening = normalizeOpeningPreset(openingPreset);
+  const openingSpec = OPENING_HOOK_PRESETS[normOpening !== "auto" ? normOpening : "cold_open_paradox"] || OPENING_HOOK_PRESETS.cold_open_paradox;
   const normEnding = normalizeEndingArchetype(endingArchetype);
   const endingSpec = ENDING_ARCHETYPES[normEnding !== "auto" ? normEnding : "systems_zoomout"] || ENDING_ARCHETYPES.systems_zoomout;
   const resolvedMusicMode =
@@ -125,6 +128,7 @@ export function compilePharosEmbedBundle({
     bgmProfile: resolvedBgmProfile,
     transition: resolveSceneTransition(themeId, vibe),
     sfxLegacyProfile: effSfxLegacy,
+    openingPreset: openingSpec.id,
     endingArchetype: endingSpec.id,
     autoUnDim: endingSpec.autoUnDim !== false,
     cadenceKind: endingSpec.cadence,
@@ -534,7 +538,7 @@ html.dark .${mountId}-wrap {
   ].join("");
 
   const markup = `
-<div class="${mountId}-wrap" id="${mountId}_wrap" data-imp-player="swiss" data-imp-vibe="${esc(vibe)}" tabindex="0" aria-label="${esc(title)} interactive player"${posterAttrs} style="--imp-cap-border:${capBorder};--imp-cap-hi:${capAccent};">
+<div class="${mountId}-wrap" id="${mountId}_wrap" data-imp-player="swiss" data-imp-vibe="${esc(vibe)}" data-imp-head="${esc(openingSpec.id)}" data-imp-tail="${esc(endingSpec.id)}" tabindex="0" aria-label="${esc(title)} interactive player"${posterAttrs} style="--imp-cap-border:${capBorder};--imp-cap-hi:${capAccent};">
   <div id="${mountId}_frame" class="${mountId}-frame ${defaultViewport === "mobile" ? "mobile" : defaultViewport === "tablet" ? "tablet" : "desktop"}" data-pharos-player-slot="stage">
     ${isKinetic ? `<div class="${mountId}-prog-track"><div id="${mountId}_prog" class="${mountId}-prog-bar"></div></div>` : ""}
     <div id="${mountId}_stage" class="${mountId}-stage-inner"></div>
@@ -1254,6 +1258,60 @@ html.dark .${mountId}-wrap {
       htmlNodes: stageEl.querySelectorAll(".imp-html *").length,
       canvases: stageEl.querySelectorAll("canvas").length,
     };
+  };
+
+  window.__impulseStudioBridge = {
+    surface: "video",
+    seek(tSec) {
+      dismissCover();
+      clock.seek(Math.max(0, Math.min(DATA.durationSec || 0, Number(tSec) || 0)));
+      if (st.xray) drawXray();
+    },
+    togglePlay() {
+      dismissCover();
+      if (playBtn) playBtn.click();
+    },
+    setViewport(vpId) {
+      if (vpId === "desktop" || vpId === "tablet" || vpId === "mobile") {
+        st.vpMode = vpId;
+        applyViewport(vpId);
+        if (st.xray) drawXray();
+      }
+    },
+    setXray(on) {
+      const want = Boolean(on);
+      if (st.xray !== want && xrayBtn) xrayBtn.click();
+    },
+    setCaptions(on) {
+      const want = Boolean(on);
+      const isActive = ccBtn ? ccBtn.classList.contains("active") : true;
+      if (ccBtn && isActive !== want) ccBtn.click();
+    },
+    setSfx(on) {
+      const want = Boolean(on);
+      if (sfxBtn && sfxOn !== want) sfxBtn.click();
+    },
+    getState() {
+      const t = Number(clock.now ? clock.now() : (audioEl ? audioEl.currentTime : 0)) || 0;
+      const curIdx = DATA.scenes.findIndex((s) => t >= s.s && t < s.e);
+      const scIdx = curIdx >= 0 ? curIdx : Math.max(0, DATA.scenes.length - 1);
+      const heroes = [...stageEl.querySelectorAll("[data-imp-hero]")].map((el) => el.getAttribute("data-imp-hero"));
+      return {
+        surface: "video",
+        t: Number(t.toFixed(2)),
+        durationSec: DATA.durationSec || 0,
+        playing: Boolean(clock.isPlaying && clock.isPlaying()),
+        sceneIdx: scIdx,
+        viewport: st.vp,
+        xray: Boolean(st.xray),
+        captions: ccBtn ? ccBtn.classList.contains("active") : true,
+        sfx: Boolean(sfxOn),
+        openingPreset: DATA.openingPreset || "cold_open_paradox",
+        endingArchetype: DATA.endingArchetype || "systems_zoomout",
+        svgNodes: stageEl.querySelectorAll("svg *").length,
+        heroMounts: [...new Set(heroes)],
+      };
+    },
   };
 
   clock.seek(0);

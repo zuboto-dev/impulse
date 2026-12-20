@@ -113,6 +113,10 @@
       "types": "./types/ingest.d.ts",
       "default": "./src/ingest.mjs"
     },
+    "./studio-server": {
+      "types": "./types/studio-server.d.ts",
+      "default": "./src/studio-server.mjs"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

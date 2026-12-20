@@ -152,6 +152,226 @@ export function selectEndingArchetype({
   return ENDING_ARCHETYPES.systems_zoomout;
 }
 
+/**
+ * Independent Opening Hook ("Head") preset catalog shared across Video and Browser Slides,
+ * allowing creators to pick distinct opening treatments for each output surface.
+ */
+export const OPENING_HOOK_PRESETS = Object.freeze({
+  cold_open_paradox: Object.freeze({
+    id: "cold_open_paradox",
+    name: "Cold-Open Paradox",
+    bestFor: "Documentaries, mysteries, origin stories, surprising reversals",
+    videoLeadInSec: 0,
+    slidesIncludeCover: false,
+    slidesCoverStyle: "none",
+    promptGuide: "Open at frame 0 with one sharp concrete paradox or tension question — zero preamble, no title throat-clearing, immediately drop the viewer inside the mystery.",
+  }),
+  visual_hook_first: Object.freeze({
+    id: "visual_hook_first",
+    name: "Visual Hook First",
+    bestFor: "High-retention shorts, physical mechanisms, visual before/after reveals",
+    videoLeadInSec: 0.45,
+    slidesIncludeCover: false,
+    slidesCoverStyle: "none",
+    promptGuide: "Lead with unmistakable visual motion in the first 0.5 seconds before a punchy <= 12-word opening line lands the stakes.",
+  }),
+  bold_claim_reveal: Object.freeze({
+    id: "bold_claim_reveal",
+    name: "Bold Metric / Claim",
+    bestFor: "Executive briefs, benchmarks, audits, finance & engineering tradeoffs",
+    videoLeadInSec: 0,
+    slidesIncludeCover: true,
+    slidesCoverStyle: "metric_cover",
+    promptGuide: "Lead Sentence 1 with one concrete decisive number, cost, or measurable claim, then immediately show the visual proof behind it.",
+  }),
+  question_tension: Object.freeze({
+    id: "question_tension",
+    name: "Open Question Loop",
+    bestFor: "Curiosity essays, science explainers, Socratic teaching",
+    videoLeadInSec: 0,
+    slidesIncludeCover: true,
+    slidesCoverStyle: "question_cover",
+    promptGuide: "Open with a crisp, genuine 'why' or 'how' question that creates an immediate curiosity gap paid off verbatim in the final scene.",
+  }),
+  editorial_cover: Object.freeze({
+    id: "editorial_cover",
+    name: "Editorial Title Cover",
+    bestFor: "Executive decks, standalone reports, formal briefings",
+    videoLeadInSec: 0.35,
+    slidesIncludeCover: true,
+    slidesCoverStyle: "editorial_cover",
+    promptGuide: "Establish the subject's crisp archival framing and core thesis cleanly in Sentence 1 with poised documentary authority.",
+  }),
+  chapter_index: Object.freeze({
+    id: "chapter_index",
+    name: "Chapter Roadmap Cover",
+    bestFor: "Multi-part walkthroughs, workshops, structured slide presentations",
+    videoLeadInSec: 0.35,
+    slidesIncludeCover: true,
+    slidesCoverStyle: "chapter_index",
+    promptGuide: "Frame the overarching question clearly in Sentence 1 while establishing clean chapter progression across all scenes.",
+  }),
+});
+
+export const OPENING_HOOK_PRESET_IDS = Object.freeze(Object.keys(OPENING_HOOK_PRESETS));
+
+/**
+ * Independent Closing ("Tail") preset catalog specifically shaped for Browser Slide Decks
+ * (separate from Video's ENDING_ARCHETYPES so videos and slide decks can end differently).
+ */
+export const SLIDE_ENDING_PRESETS = Object.freeze({
+  transformed_cover: Object.freeze({
+    id: "transformed_cover",
+    name: "Transformed Cover Callback",
+    appendClosingSlide: false,
+    videoCounterpart: "bookend_mirror",
+    closingEyebrow: "Full Circle",
+    bestFor: "Narrative decks where the final animated scene itself mirrors and resolves the opening image",
+  }),
+  unified_map: Object.freeze({
+    id: "unified_map",
+    name: "Unified Architecture Map",
+    appendClosingSlide: false,
+    videoCounterpart: "systems_zoomout",
+    closingEyebrow: "System Synthesis",
+    bestFor: "Technical & scientific decks ending on the complete unified visual diagram",
+  }),
+  action_rule: Object.freeze({
+    id: "action_rule",
+    name: "Action Rule & Next Steps",
+    appendClosingSlide: true,
+    videoCounterpart: "practical_button",
+    closingEyebrow: "Key Takeaway",
+    bestFor: "Decision briefs, playbooks, finance & ops decks needing a crisp takeaway slide",
+  }),
+  qa_horizon: Object.freeze({
+    id: "qa_horizon",
+    name: "Discussion & Q&A Horizon",
+    appendClosingSlide: true,
+    videoCounterpart: "open_horizon",
+    closingEyebrow: "Discussion & Q&A",
+    bestFor: "Live talks, team reviews, and seminars ending with open room discussion",
+  }),
+  minimal_mark: Object.freeze({
+    id: "minimal_mark",
+    name: "Minimal Closing Mark",
+    appendClosingSlide: true,
+    videoCounterpart: "native_film_coda",
+    closingEyebrow: "End of Deck",
+    bestFor: "Clean editorial decks closing on a quiet title mark and key thesis",
+  }),
+  summary_loop: Object.freeze({
+    id: "summary_loop",
+    name: "Summary & Chapter Recap",
+    appendClosingSlide: true,
+    videoCounterpart: "ouroboros_loop",
+    closingEyebrow: "Recap",
+    bestFor: "Self-paced decks providing a clean clickable recap of all scene takeaways",
+  }),
+});
+
+export const SLIDE_ENDING_PRESET_IDS = Object.freeze(Object.keys(SLIDE_ENDING_PRESETS));
+
+export function normalizeOpeningPreset(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s || s === "auto" || s === "default") return "auto";
+  if (OPENING_HOOK_PRESETS[s]) return s;
+  if (s === "cold_open" || s === "paradox") return "cold_open_paradox";
+  if (s === "visual" || s === "visual_first" || s === "motion_first") return "visual_hook_first";
+  if (s === "bold" || s === "claim" || s === "metric" || s === "stat") return "bold_claim_reveal";
+  if (s === "question" || s === "curiosity" || s === "why") return "question_tension";
+  if (s === "cover" || s === "title" || s === "slate" || s === "editorial") return "editorial_cover";
+  if (s === "chapters" || s === "agenda" || s === "index" || s === "roadmap") return "chapter_index";
+  return "auto";
+}
+
+export function normalizeSlideEndingPreset(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s || s === "auto" || s === "default") return "auto";
+  if (SLIDE_ENDING_PRESETS[s]) return s;
+  if (s === "bookend_mirror" || s === "bookend" || s === "callback") return "transformed_cover";
+  if (s === "systems_zoomout" || s === "zoomout" || s === "map") return "unified_map";
+  if (s === "practical_button" || s === "action" || s === "rule" || s === "next_steps") return "action_rule";
+  if (s === "open_horizon" || s === "qa" || s === "discussion" || s === "horizon") return "qa_horizon";
+  if (s === "native_film_coda" || s === "coda" || s === "mark" || s === "minimal") return "minimal_mark";
+  if (s === "ouroboros_loop" || s === "loop" || s === "summary" || s === "recap") return "summary_loop";
+  return "auto";
+}
+
+/**
+ * Resolves independent Opening (Head) and Ending (Tail) presets for Video vs. Browser Slides.
+ * Creators can customize each surface separately (e.g., cold_open_paradox + bookend_mirror for
+ * Video while using chapter_index + qa_horizon for Browser Slides).
+ */
+export function resolveHeadTailConfig({
+  opening = "auto",
+  ending = "auto",
+  videoHead = null,
+  videoTail = null,
+  slidesHead = null,
+  slidesTail = null,
+  narrativeArcId = "",
+  domain = "",
+  title = "",
+  vibe = "editorial",
+  includeCover = undefined,
+} = {}) {
+  const v = String(vibe || "editorial").toLowerCase();
+  const reqVHead = normalizeOpeningPreset(videoHead ?? opening ?? "auto");
+  const reqVTail = normalizeEndingArchetype(videoTail ?? ending ?? "auto");
+  const reqSHead = normalizeOpeningPreset(slidesHead ?? "auto");
+  const reqSTail = normalizeSlideEndingPreset(slidesTail ?? "auto");
+
+  const videoTailSpec = selectEndingArchetype({
+    requestedEnding: reqVTail,
+    narrativeArcId,
+    domain,
+    title,
+    vibe: v,
+  });
+
+  let videoHeadId = reqVHead;
+  if (videoHeadId === "auto") {
+    if (v === "doomscroll" || v === "punchy") videoHeadId = "visual_hook_first";
+    else if (narrativeArcId === "bottleneck_unlock" || narrativeArcId === "myth_vs_reality") videoHeadId = "bold_claim_reveal";
+    else videoHeadId = "cold_open_paradox";
+  }
+  const videoHeadSpec = OPENING_HOOK_PRESETS[videoHeadId] || OPENING_HOOK_PRESETS.cold_open_paradox;
+
+  let slidesHeadId = reqSHead;
+  if (slidesHeadId === "auto") {
+    slidesHeadId = includeCover === false ? "cold_open_paradox" : "editorial_cover";
+  }
+  const slidesHeadSpec = OPENING_HOOK_PRESETS[slidesHeadId] || OPENING_HOOK_PRESETS.editorial_cover;
+
+  let slidesTailId = reqSTail;
+  if (slidesTailId === "auto") {
+    // Default Slides Tail mirrors the video ending's slide counterpart cleanly without adding an unexpected extra slide unless requested
+    const matched = Object.values(SLIDE_ENDING_PRESETS).find((p) => p.videoCounterpart === videoTailSpec.id);
+    slidesTailId = matched && !matched.appendClosingSlide ? matched.id : "unified_map";
+  }
+  const slidesTailSpec = SLIDE_ENDING_PRESETS[slidesTailId] || SLIDE_ENDING_PRESETS.unified_map;
+  const resolvedIncludeCover =
+    includeCover !== undefined ? Boolean(includeCover) : Boolean(slidesHeadSpec.slidesIncludeCover);
+
+  return {
+    video: {
+      head: videoHeadSpec.id,
+      tail: videoTailSpec.id,
+      headSpec: videoHeadSpec,
+      tailSpec: videoTailSpec,
+    },
+    slides: {
+      head: slidesHeadSpec.id,
+      tail: slidesTailSpec.id,
+      headSpec: slidesHeadSpec,
+      tailSpec: slidesTailSpec,
+      includeCover: resolvedIncludeCover,
+      appendClosingSlide: Boolean(slidesTailSpec.appendClosingSlide),
+    },
+  };
+}
+
 export const NARRATIVE_ARCS = {
   paradox_reveal: {
     id: "paradox_reveal",
@@ -830,7 +1050,7 @@ function formatThemeMenuForPrompt(ids) {
 
 export function buildStoryArchitectPrompt(
   topicSpec,
-  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced", endingArchetype = "auto", pace = "short" } = {}
+  { targetSceneCount = 3, availableAssets = [], vibe = "editorial", themeId = null, intakeBudget = "balanced", openingPreset = "auto", endingArchetype = "auto", pace = "short" } = {}
 ) {
   const vSpec = IMPULSE_VIBES[normalizeVibe(vibe)];
   const budgetKey = normalizeIntakeBudget(intakeBudget);
@@ -839,12 +1059,16 @@ export function buildStoryArchitectPrompt(
   const isStoryPace = paceSpec.id === "story";
   const lockedThemeId = normalizeThemeId(themeId || topicSpec.preferredThemeId);
   const lockedTheme = lockedThemeId ? IMPULSE_THEMES[lockedThemeId] : null;
+  const normOpening = normalizeOpeningPreset(openingPreset || topicSpec.openingPreset || "auto");
+  const openingDirectiveLine = normOpening !== "auto" && OPENING_HOOK_PRESETS[normOpening]
+    ? `\n- LOCKED OPENING HOOK PRESET ("${normOpening}" — ${OPENING_HOOK_PRESETS[normOpening].name}): ${OPENING_HOOK_PRESETS[normOpening].promptGuide}`
+    : "";
   const normEnding = normalizeEndingArchetype(endingArchetype || topicSpec.endingArchetype || "auto");
   const endingMenu = Object.values(ENDING_ARCHETYPES)
     .map((e) => `- "${e.id}" (${e.name} | cadence=${e.cadence}): ${e.bestFor}. Craft: ${e.promptGuide}`)
     .join("\n");
   const singleThesisBlock = `
-SINGLE-THESIS & HOOK-TO-CLOSER THREAD LOCK (RULE #1 OF SHORT-FORM STORYTELLING):
+SINGLE-THESIS & HOOK-TO-CLOSER THREAD LOCK (RULE #1 OF SHORT-FORM STORYTELLING):${openingDirectiveLine}
 - ONE STORY, NEVER A TRIVIA LIST: Pick ONE clear central thesis ("coreThesis") that gives the whole ${paceSpec.targetRuntimeLabel} film a single unmistakable purpose. Every scene (s1 -> s${targetSceneCount}) must advance the EXACT SAME central question via clear BUT / THEREFORE turns — never tack on disconnected trivia!
 - STRICT HOOK <-> CLOSING-LINE CALLBACK: Scene ${targetSceneCount}'s final sentence ("closingPayoff") MUST directly echo, invert, or answer Scene 1 Sentence 1's exact opening premise — NEVER switch to a different sub-topic in the middle and tack on an unrelated second ending in Scene ${targetSceneCount}!
 - NO DOUBLE-ENDINGS IN THE FINAL SCENE: Do NOT wrap up Story Thread A in Beat 1 of Scene ${targetSceneCount} and then jump to Story Thread B in the final sentence. Every beat in Scene ${targetSceneCount} must build toward ONE unified closing punchline (8-16 words, two-part rhythm separated by comma, colon, or em-dash).`;

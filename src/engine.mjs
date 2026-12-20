@@ -31,12 +31,19 @@ import {
   IMPULSE_PACING_MODES,
   ENDING_ARCHETYPES,
   ENDING_ARCHETYPE_IDS,
+  OPENING_HOOK_PRESETS,
+  OPENING_HOOK_PRESET_IDS,
+  SLIDE_ENDING_PRESETS,
+  SLIDE_ENDING_PRESET_IDS,
   normalizeVibe,
   normalizeIntakeBudget,
   normalizePacingMode,
   resolvePacingMode,
+  normalizeOpeningPreset,
+  normalizeSlideEndingPreset,
   normalizeEndingArchetype,
   selectEndingArchetype,
+  resolveHeadTailConfig,
   auditScriptAntiSlop,
   auditVisualCraft,
   enforceThemeToneCongruence,
@@ -93,14 +100,28 @@ export {
   resolvePacingMode,
   ENDING_ARCHETYPES,
   ENDING_ARCHETYPE_IDS,
+  OPENING_HOOK_PRESETS,
+  OPENING_HOOK_PRESET_IDS,
+  SLIDE_ENDING_PRESETS,
+  SLIDE_ENDING_PRESET_IDS,
+  normalizeOpeningPreset,
+  normalizeSlideEndingPreset,
   normalizeEndingArchetype,
   selectEndingArchetype,
+  resolveHeadTailConfig,
 } from "./story-craft.mjs";
 export { buildImpulseBatch } from "./batch-runner.mjs";
 export { exportImpulseVideo, VIDEO_EXPORT_PRESETS, VIDEO_EXPORT_PRESETS_720P, resolveBuildAssets } from "./exporter-video.mjs";
 export { exportImpulsePptx, exportImpulsePdf, captureDeckSlides, buildMinimalZip } from "./exporter-deck.mjs";
 export { exportImpulseSlides, compileSlidesDeckBundle, compileStandaloneSlidesHtml } from "./exporter-slides.mjs";
 export { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport, decodeHtmlEntities } from "./ingest.mjs";
+export {
+  startImpulseStudio,
+  loadStudioProject,
+  buildStudioCatalog,
+  recompileBuildPlayer,
+  renderStudioPreviewHtml,
+} from "./studio-server.mjs";
 
 export const IMPULSE_VERSION = "1.1.0";
 
@@ -374,12 +395,14 @@ async function runStoryArchitectStage({
   vibe = "editorial",
   themeId = null,
   intakeBudget = "balanced",
+  openingPreset = "auto",
   endingArchetype = "auto",
   pace = "short",
   slug,
   perf = null,
 }) {
   // Pass 1A: Story Architect (pure storytelling, hooks, variable pacing, cohesive visual world & concrete detail mapping)
+  const normRequestedOpening = normalizeOpeningPreset(openingPreset);
   const normRequestedEnding = normalizeEndingArchetype(endingArchetype);
   const storyPrompt = buildStoryArchitectPrompt(topicSpec, {
     targetSceneCount,
@@ -387,6 +410,7 @@ async function runStoryArchitectStage({
     vibe,
     themeId,
     intakeBudget,
+    openingPreset: normRequestedOpening,
     endingArchetype: normRequestedEnding,
     pace,
   });
@@ -1258,7 +1282,10 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const activePaceSpec = resolvePacingMode({ pace: requestedPace, topicSpec, vibe });
   const activePace = activePaceSpec.id;
   const noHeroRig = Boolean(opts.noHeroRig);
-  const requestedEnding = normalizeEndingArchetype(opts.ending ?? opts.endingArchetype ?? topicSpec.endingArchetype ?? "auto");
+  const requestedOpening = normalizeOpeningPreset(opts.videoHead ?? opts.opening ?? topicSpec.openingPreset ?? "auto");
+  const requestedEnding = normalizeEndingArchetype(opts.videoTail ?? opts.ending ?? opts.endingArchetype ?? topicSpec.endingArchetype ?? "auto");
+  const requestedSlidesHead = normalizeOpeningPreset(opts.slidesHead ?? topicSpec.slidesHead ?? "auto");
+  const requestedSlidesTail = normalizeSlideEndingPreset(opts.slidesTail ?? topicSpec.slidesTail ?? "auto");
   const hasExplicitEnding = requestedEnding !== "auto";
   const hasExplicitMusic = opts.music !== undefined || opts.musicMode !== undefined;
   const rawMusic = opts.music ?? opts.musicMode ?? topicSpec.music ?? "subtle";
@@ -1386,6 +1413,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           vibe,
           themeId: requestedThemeId,
           intakeBudget,
+          openingPreset: requestedOpening,
           endingArchetype: requestedEnding,
           pace: activePace,
           slug,
@@ -1460,6 +1488,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           vibe,
           themeId: requestedThemeId,
           intakeBudget,
+          openingPreset: requestedOpening,
           endingArchetype: requestedEnding,
           pace: activePace,
           slug,
@@ -2356,6 +2385,25 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
   const avgCriticScore = criticScores.length ? Number((criticScores.reduce((a, b) => a + b, 0) / criticScores.length).toFixed(1)) : null;
 
   const activeVibe = blueprint.vibe || vibe;
+  const resolvedHeadTail = resolveHeadTailConfig({
+    videoHead: requestedOpening !== "auto" ? requestedOpening : (blueprint.headTail?.video?.head || "auto"),
+    videoTail: activeEndingId,
+    slidesHead: requestedSlidesHead !== "auto" ? requestedSlidesHead : (blueprint.headTail?.slides?.head || "auto"),
+    slidesTail: requestedSlidesTail !== "auto" ? requestedSlidesTail : (blueprint.headTail?.slides?.tail || "auto"),
+    narrativeArcId: blueprint.narrativeArcId,
+    domain: topicSpec.domain,
+    title: topicSpec.title,
+    vibe: activeVibe,
+  });
+  const compactHeadTail = {
+    video: { head: resolvedHeadTail.video.head, tail: resolvedHeadTail.video.tail },
+    slides: {
+      head: resolvedHeadTail.slides.head,
+      tail: resolvedHeadTail.slides.tail,
+      includeCover: resolvedHeadTail.slides.includeCover,
+      appendClosingSlide: resolvedHeadTail.slides.appendClosingSlide,
+    },
+  };
   const telemetryLine = `Impulse v${IMPULSE_VERSION} · Vibe: ${activeVibe} · ${chosenTheme.name} · Formats: ${finalScenes.map((s) => s.layout).join(" / ")} · D/T/M: ${totalDeskBad}/${totalTabBad}/${totalMobBad}${avgCriticScore !== null ? ` · Critic: ${avgCriticScore}/10` : ""} · Leaks: ${totalLeaks}/${totalChecks}`;
 
   const baseCompileOpts = {
@@ -2370,6 +2418,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     themeAlert: chosenTheme.toneLock?.alertColor || "#fb5a6a",
     themeWin: chosenTheme.toneLock?.winColor || "#2dd4bf",
     vibe: activeVibe,
+    openingPreset: compactHeadTail.video.head,
     endingArchetype: activeEndingId,
     musicMode: activeMusicMode,
     defaultViewport,
@@ -2429,8 +2478,10 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     headerLock: blueprint.headerLock || "",
     heroAssets: authoredHeroes.map(({ code: _omit, ...meta }) => meta),
     stagesDir: "stages",
+    openingPreset: compactHeadTail.video.head,
     endingArchetype: activeEndingId,
     endingCadence: activeEndingSpec.cadence,
+    headTail: compactHeadTail,
     musicMode: activeMusicMode,
     stage4aParallelWorkers,
     stage4aRepairRounds,
@@ -2524,7 +2575,9 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     pace: activePace,
     vibe: activeVibe,
     intakeBudget,
+    openingPreset: compactHeadTail.video.head,
     endingArchetype: activeEndingId,
+    headTail: compactHeadTail,
     themeId: chosenTheme.id,
     headerLock: blueprint.headerLock || "",
     agents: {

@@ -674,3 +674,19 @@ export function ingestReportToTopicSpec(
 export function parseMarkdownReport(mdText: string, baseDir?: string): ParsedReportDocument;
 export function parseHtmlReport(htmlText: string, baseDir?: string): ParsedReportDocument;
 export function decodeHtmlEntities(input: string): string;
+export {
+  OPENING_HOOK_PRESETS,
+  OPENING_HOOK_PRESET_IDS,
+  SLIDE_ENDING_PRESETS,
+  SLIDE_ENDING_PRESET_IDS,
+  normalizeOpeningPreset,
+  normalizeSlideEndingPreset,
+  resolveHeadTailConfig,
+} from "./story-craft.js";
+export {
+  startImpulseStudio,
+  loadStudioProject,
+  buildStudioCatalog,
+  recompileBuildPlayer,
+  renderStudioPreviewHtml,
+} from "./studio-server.js";
