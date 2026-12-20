@@ -534,7 +534,8 @@ export async function recompileBuildPlayer(buildDir) {
   const prevScript = String(prevEmbed?.script || "");
   const hasCustomHostedUrls =
     /\/api\/files\/[^"'\s]+\/content/i.test(prevScript) ||
-    /"audioSrc"\s*:\s*"(?!\.\/narration\.mp3")[^"]+"/i.test(prevScript);
+    /"audioSrc"\s*:\s*"(?!\.\/narration\.mp3")[^"]+"/i.test(prevScript) ||
+    /"assets"\s*:\s*\{[^}]*"(?:https?:\/\/|\/(?!assets\/))/i.test(prevScript);
   if (!hasCustomHostedUrls) {
     const embedBundle = compilePharosEmbedBundle({
       ...baseOpts,
@@ -714,7 +715,8 @@ export async function startImpulseStudio({
       if (!isAllowedHostHeader(req.headers.host)) {
         return sendJson(res, 403, { ok: false, error: "Forbidden Host header (loopback only)" });
       }
-      const reqUrl = new URL(req.url || "/", `http://${safeHost}:${actualPort}`);
+      const reqHost = safeHost === "::1" ? "[::1]" : safeHost;
+      const reqUrl = new URL(req.url || "/", `http://${reqHost}:${actualPort}`);
       const pathname = reqUrl.pathname;
       const method = (req.method || "GET").toUpperCase();
 
