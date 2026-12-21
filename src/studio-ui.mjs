@@ -18,8 +18,17 @@ function escHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
-export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0", studioToken = "" } = {}) {
+export function renderStudioUiHtml({
+  title = "Impulse Studio",
+  version = "1.1.0",
+  studioToken = "",
+  initialView = "editor",
+  initialProjectKey = "",
+} = {}) {
   const safeTokenJson = JSON.stringify(String(studioToken || "")).replace(/<\/script/gi, "<\\/script");
+  const safeInitialViewJson = JSON.stringify(initialView === "projects" ? "projects" : "editor");
+  const safeInitialKeyJson = JSON.stringify(String(initialProjectKey || "")).replace(/<\/script/gi, "<\\/script");
+  const isProjectsInitial = initialView === "projects";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -412,9 +421,6 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     grid-template-columns: 72px 360px minmax(0, 1fr);
     min-height: 0;
     height: 100%;
-  }
-  .workbench.drawer-wide {
-    grid-template-columns: 72px 520px minmax(0, 1fr);
   }
   .workbench.drawer-collapsed {
     grid-template-columns: 72px 0px minmax(0, 1fr);
@@ -1468,8 +1474,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   .tour-actions { display: flex; gap: 6px; }
 
   @media (max-width: 1100px) {
-    .workbench,
-    .workbench.drawer-wide {
+    .workbench {
       grid-template-columns: 72px minmax(0, 1fr);
     }
     .drawer {
@@ -1480,24 +1485,534 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       width: 360px;
       box-shadow: var(--shadow-pop);
     }
-    .workbench.drawer-wide .drawer { width: min(520px, calc(100vw - 88px)); }
     .workbench.drawer-collapsed .drawer { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; }
   }
+
+  /* ── Projects Home View & Project Switcher ─────────────────────────────── */
+  .view-hidden { display: none !important; }
+  .proj-home-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .proj-home-btn:hover { background: var(--surface-2); color: var(--ink); border-color: var(--rule-strong); }
+  .proj-switch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 340px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 7px;
+    color: var(--ink);
+    min-width: 0;
+  }
+  .proj-switch-btn:hover { background: var(--surface-2); }
+  .proj-switch-btn .proj-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .proj-switch-chev { color: var(--mute); flex-shrink: 0; }
+  .pop-projects {
+    left: 16px;
+    right: auto;
+    width: 320px;
+    max-height: 420px;
+    overflow-y: auto;
+  }
+  .pop-proj-item {
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--ink);
+  }
+  .pop-proj-item:hover { background: var(--surface-2); }
+  .pop-proj-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .pop-proj-title {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+  }
+  .pop-proj-meta { font-size: 11px; color: var(--mute); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+  .projects-app {
+    display: grid;
+    grid-template-rows: 52px minmax(0, 1fr);
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .home-topbar {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) minmax(260px, 480px) minmax(200px, 1fr);
+    align-items: center;
+    gap: 16px;
+    padding: 0 20px;
+    height: 52px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--rule);
+    z-index: 20;
+  }
+  .home-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .home-brand-name { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
+  .home-count-pill {
+    font-size: 11.5px;
+    color: var(--mute);
+    background: var(--surface-2);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .home-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .home-search {
+    flex: 1;
+    height: 32px;
+    padding: 0 11px;
+    border-radius: 7px;
+    border: 1px solid var(--rule);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 12.5px;
+  }
+  .home-search:focus { border-color: var(--accent); outline: none; background: var(--surface); }
+  .home-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .projects-scroll {
+    overflow-y: auto;
+    padding: 28px 32px 56px;
+  }
+  .projects-inner {
+    max-width: 1220px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .projects-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .projects-head h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .projects-sub {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--mute);
+  }
+  .active-builds {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .build-banner {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .build-banner.is-done { border-color: var(--accent); }
+  .build-banner.is-error { border-color: var(--danger); }
+  .build-banner-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .build-banner-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .build-banner-meta { font-size: 12px; color: var(--mute); }
+  .build-bar-track {
+    height: 6px;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .build-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+    transition: width 260ms var(--ease-out);
+  }
+  .build-banner.is-error .build-bar-fill { background: var(--danger); }
+  .projects-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 18px;
+  }
+  .proj-card {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    overflow: hidden;
+    text-align: left;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 140ms var(--ease-out), transform 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+  }
+  .proj-card:hover {
+    border-color: var(--rule-strong);
+    box-shadow: var(--shadow-stage);
+    transform: translateY(-1px);
+  }
+  .proj-card-thumb {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: var(--mat);
+    overflow: hidden;
+    border-bottom: 1px solid var(--rule);
+  }
+  .proj-card-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .proj-card-poster {
+    width: 100%;
+    height: 100%;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .proj-card-poster-bar { width: 32px; height: 4px; border-radius: 2px; }
+  .proj-card-poster-title {
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .proj-dur-badge {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    background: rgba(15, 19, 26, 0.8);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .proj-flag-badge {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    background: var(--warn);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 5px;
+  }
+  .proj-card-body {
+    padding: 12px 14px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+  }
+  .proj-card-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .proj-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--mute);
+    margin-top: auto;
+  }
+  .proj-card-meta-left {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .proj-empty {
+    background: var(--surface);
+    border: 1px dashed var(--rule-strong);
+    border-radius: 12px;
+    padding: 48px 24px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .proj-empty h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .proj-empty p { margin: 0 0 8px; color: var(--mute); max-width: 420px; }
+
+  /* ── + New Video Creator Modal ─────────────────────────────────────────── */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 19, 26, 0.45);
+    backdrop-filter: blur(3px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 90;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: 100%;
+    max-width: 560px;
+    max-height: min(88vh, 720px);
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    box-shadow: var(--shadow-pop);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .modal-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+  .modal-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .modal-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    background: var(--surface-rail);
+  }
+  .nv-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .nv-dropzone {
+    border: 1.5px dashed var(--rule-strong);
+    border-radius: 9px;
+    padding: 22px 16px;
+    text-align: center;
+    background: var(--bg);
+    cursor: pointer;
+    transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+  }
+  .nv-dropzone:hover, .nv-dropzone.is-drag {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .nv-dropzone-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .nv-dropzone-sub { font-size: 11.5px; color: var(--mute); margin-top: 4px; }
+  .nv-file-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    font-size: 12.5px;
+  }
+  .nv-adv {
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 8px 12px;
+    background: var(--surface-rail);
+  }
+  .nv-adv summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    list-style: none;
+  }
+  .nv-adv-inner {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .nv-check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .nv-steps {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .nv-step {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 12.5px;
+    color: var(--mute);
+  }
+  .nv-step.is-active { color: var(--ink); font-weight: 600; }
+  .nv-step.is-done { color: var(--accent); }
+  .nv-step-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--rule-strong);
+    flex-shrink: 0;
+  }
+  .nv-step.is-active .nv-step-dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .nv-step.is-done .nv-step-dot { background: var(--accent); }
+  @media (max-width: 780px) {
+    .home-topbar { grid-template-columns: auto 1fr auto; padding: 0 12px; gap: 8px; }
+    .projects-scroll { padding: 18px 14px 40px; }
+    .nv-grid-2 { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
-<div class="app" id="studioApp">
-  <header class="topbar">
-    <div class="tb-left">
+<!-- ── Projects Home View ─────────────────────────────────────────────────── -->
+<div class="projects-app${isProjectsInitial ? "" : " view-hidden"}" id="projectsHome">
+  <header class="home-topbar">
+    <div class="home-brand">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
           <polygon points="4.5,2.5 13,8 4.5,13.5"/>
         </svg>
       </span>
-      <span class="proj-title" id="projTitle">${escHtml(title)}</span>
+      <span class="home-brand-name">Impulse Studio</span>
+      <span class="home-count-pill" id="homeCountPill">0 videos</span>
+    </div>
+
+    <div class="home-search-wrap">
+      <input type="search" class="home-search" id="inpProjSearch" placeholder="Search videos…" aria-label="Search videos" />
+      <div class="seg" role="group" aria-label="Filter videos">
+        <button type="button" class="active" data-proj-filter="all">All</button>
+        <button type="button" data-proj-filter="ready">Ready</button>
+        <button type="button" data-proj-filter="stale">Needs update</button>
+      </div>
+    </div>
+
+    <div class="home-actions">
+      <button type="button" class="icon-btn" id="btnHomeTheme" title="Toggle light / dark appearance" aria-label="Toggle appearance">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="3.2"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>
+        </svg>
+      </button>
+      <button type="button" class="btn-primary" id="btnNewVideoHome">+ New Video</button>
+    </div>
+  </header>
+
+  <main class="projects-scroll">
+    <div class="projects-inner">
+      <div class="projects-head">
+        <div>
+          <h1>Your videos</h1>
+          <p class="projects-sub" id="homeWorkspaceSub">Open any project to edit or start a new video from a topic or document.</p>
+        </div>
+      </div>
+
+      <section class="active-builds view-hidden" id="activeBuildsHost" aria-label="Active video builds"></section>
+      <section class="projects-grid" id="projectsGrid" aria-label="Video projects"></section>
+    </div>
+  </main>
+</div>
+
+<!-- ── Studio Editor View ─────────────────────────────────────────────────── -->
+<div class="app${isProjectsInitial ? " view-hidden" : ""}" id="studioApp">
+  <header class="topbar">
+    <div class="tb-left">
+      <button type="button" class="proj-home-btn" id="btnProjectsHome" title="All projects">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2.2" y="2.2" width="4.5" height="4.5" rx="1"/>
+          <rect x="9.3" y="2.2" width="4.5" height="4.5" rx="1"/>
+          <rect x="2.2" y="9.3" width="4.5" height="4.5" rx="1"/>
+          <rect x="9.3" y="9.3" width="4.5" height="4.5" rx="1"/>
+        </svg>
+      </button>
+      <button type="button" class="proj-switch-btn" id="btnProjSwitcher" aria-expanded="false" title="Switch project or create new">
+        <span class="proj-title" id="projTitle">${escHtml(title)}</span>
+        <svg class="proj-switch-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="4.5,6.5 8,10 11.5,6.5"/>
+        </svg>
+      </button>
       <button type="button" class="save-pill" id="saveStatus" title="Save status">
         <span class="save-dot" aria-hidden="true"></span>
         <span id="saveStatusText">Saved</span>
@@ -1587,15 +2102,6 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         </svg>
         <span class="stage-lbl">Code</span>
       </button>
-      <button type="button" class="stage-btn" data-stage="export">
-        <span class="stage-dot" id="dotExport"></span>
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M10 3.5v8.5"/>
-          <polyline points="6.5,8.5 10,12 13.5,8.5"/>
-          <path d="M4 13.5v2a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-2"/>
-        </svg>
-        <span class="stage-lbl">Export</span>
-      </button>
     </nav>
 
     <aside class="drawer" id="drawer" aria-label="Stage editor">
@@ -1663,6 +2169,148 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   </main>
 </div>
 
+<!-- Project Switcher Popover (Editor top-left) -->
+<div class="popover pop-projects" id="popProjects" role="dialog" aria-label="Switch video project">
+  <div class="pop-head">Switch video</div>
+  <div id="popProjectsList"></div>
+  <div class="pop-sep"></div>
+  <button type="button" class="pop-item" id="btnPopNewVideo"><span>+ New video…</span></button>
+  <button type="button" class="pop-item" id="btnPopAllProjects"><span>All projects</span></button>
+</div>
+
+<!-- + New Video Modal -->
+<div class="modal-backdrop" id="newVideoBackdrop" aria-hidden="true">
+  <div class="modal-card" id="newVideoModal" role="dialog" aria-modal="true" aria-labelledby="nvModalTitle">
+    <div class="modal-head">
+      <h2 id="nvModalTitle">New video</h2>
+      <button type="button" class="icon-btn" id="btnCloseNewVideo" style="width:28px;height:28px;border:0;" title="Close (Esc)" aria-label="Close">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="modal-body" id="nvFormPane">
+      <div class="seg" role="group" aria-label="Creation source" style="width:100%;">
+        <button type="button" id="nvTabTopic" class="active" data-nv-mode="topic" style="flex:1;">From topic</button>
+        <button type="button" id="nvTabFile" data-nv-mode="file" style="flex:1;">From document</button>
+      </div>
+
+      <div id="nvTopicFields" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="field">
+          <label for="nvTitle">Video topic or title</label>
+          <input type="text" id="nvTitle" placeholder="e.g. Why Suspension Bridges Survive Earthquakes" />
+        </div>
+        <div class="field">
+          <label for="nvNotes">Key points or rough notes <span class="field-hint">optional</span></label>
+          <textarea id="nvNotes" rows="4" placeholder="Paste rough notes or one key fact per line…"></textarea>
+        </div>
+      </div>
+
+      <div id="nvFileFields" class="view-hidden" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="file" id="nvFileInput" accept=".md,.markdown,.html,.htm,.pdf,.txt" class="view-hidden" />
+        <div class="nv-dropzone" id="nvDropzone" tabindex="0" role="button" aria-label="Upload document">
+          <div class="nv-dropzone-title">Drop a report or click to browse</div>
+          <div class="nv-dropzone-sub">Supports Markdown (.md), HTML (.html), PDF (.pdf), or text (.txt) up to 12 MB</div>
+        </div>
+        <div class="nv-file-pill view-hidden" id="nvFilePill">
+          <span id="nvFileMeta" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+          <button type="button" class="link-btn" id="btnClearNvFile">Remove</button>
+        </div>
+        <div class="field">
+          <label for="nvDocTitle">Title override <span class="field-hint">optional</span></label>
+          <input type="text" id="nvDocTitle" placeholder="Leave blank to use the document heading" />
+        </div>
+      </div>
+
+      <div class="nv-grid-2">
+        <div class="field">
+          <label for="nvPace">Length</label>
+          <select id="nvPace">
+            <option value="story" selected>Story (~90–120s)</option>
+            <option value="short">Short (~60s)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nvVibe">Pacing &amp; vibe</label>
+          <select id="nvVibe">
+            <option value="editorial" selected>Editorial — calm &amp; precise</option>
+            <option value="punchy">Punchy — brisk &amp; dynamic</option>
+            <option value="doomscroll">Fast-paced — kinetic</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nvTheme">Visual world</label>
+          <select id="nvTheme">
+            <option value="auto" selected>Auto (match topic)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nvTtsProv">Voice provider</label>
+          <select id="nvTtsProv"></select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="nvTtsVoice">Narrator voice</label>
+        <select id="nvTtsVoice"></select>
+      </div>
+
+      <details class="nv-adv">
+        <summary>Engine options</summary>
+        <div class="nv-adv-inner">
+          <div class="nv-grid-2">
+            <div class="field">
+              <label for="nvAgent">Authoring agent</label>
+              <select id="nvAgent"></select>
+            </div>
+            <div class="field">
+              <label for="nvCritic">Visual review</label>
+              <select id="nvCritic">
+                <option value="self" selected>Standard (fast)</option>
+                <option value="auto">Vision Critic (local CLI)</option>
+                <option value="off">Off</option>
+              </select>
+            </div>
+          </div>
+          <label class="nv-check-row">
+            <input type="checkbox" id="nvFast" checked />
+            <span>Lossless fast mode (parallel storyboard + voice, surgical QA repair)</span>
+          </label>
+        </div>
+      </details>
+
+      <div id="nvError"></div>
+    </div>
+
+    <div class="modal-body view-hidden" id="nvProgressPane">
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;">
+        <div class="build-banner-title" id="nvProgTitle">Building video…</div>
+        <span class="build-banner-meta" id="nvProgClock" style="font-variant-numeric:tabular-nums;">0:00</span>
+      </div>
+      <div class="build-bar-track"><div class="build-bar-fill" id="nvProgFill" style="width:6%;"></div></div>
+      <div class="build-banner-meta" id="nvProgLabel">Preparing project…</div>
+      <ul class="nv-steps" id="nvProgSteps">
+        <li class="nv-step" data-nv-step="story"><span class="nv-step-dot"></span><span>Story &amp; script</span></li>
+        <li class="nv-step" data-nv-step="storyboard"><span class="nv-step-dot"></span><span>Storyboard &amp; narration</span></li>
+        <li class="nv-step" data-nv-step="heroes"><span class="nv-step-dot"></span><span>Shared artwork</span></li>
+        <li class="nv-step" data-nv-step="scenes"><span class="nv-step-dot"></span><span>Animated scenes &amp; QA</span></li>
+        <li class="nv-step" data-nv-step="compile"><span class="nv-step-dot"></span><span>Player, slides &amp; cover art</span></li>
+      </ul>
+      <div id="nvProgError"></div>
+    </div>
+
+    <div class="modal-foot" id="nvFormFoot">
+      <button type="button" class="btn-outline" id="btnCancelNewVideo">Cancel</button>
+      <button type="button" class="btn-primary" id="btnCreateVideoSubmit">Create video</button>
+    </div>
+    <div class="modal-foot view-hidden" id="nvProgressFoot">
+      <button type="button" class="btn-outline" id="btnNvBackground">Run in background</button>
+      <button type="button" class="btn-primary view-hidden" id="btnNvOpenCreated">Open in Studio</button>
+    </div>
+  </div>
+</div>
+
 <!-- Help & Shortcuts Popover -->
 <div class="popover" id="popHelp" role="dialog" aria-label="Help and shortcuts">
   <div class="pop-head">Quick actions</div>
@@ -1720,6 +2368,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 <script>
 (function () {
   const STUDIO_TOKEN = ${safeTokenJson};
+  const INITIAL_VIEW = ${safeInitialViewJson};
+  const INITIAL_PROJECT_KEY = ${safeInitialKeyJson};
   const CHECKLIST_KEY = "impulse_studio_checklist_v2";
   const STAGE_ALIASES = { look: "curate", artwork: "heroes", sound: "beats" };
   const STAGE_META = {
@@ -1767,11 +2417,24 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   ];
 
   const S = {
+    view: INITIAL_VIEW, // "projects" | "editor"
+    activeProjectKey: INITIAL_PROJECT_KEY,
+    projects: [],
+    activeBuilds: [],
+    projectSearch: "",
+    projectFilter: "all", // all | ready | stale
+    newVideoOpen: false,
+    newVideoMode: "topic", // topic | file
+    newVideoFile: null,
+    createJob: null,
+    createPollTimer: null,
+    createClockTimer: null,
     project: null,
     catalog: null,
     surface: "video",
     viewport: "desktop",
     stage: "story",
+    prevStage: "story",
     drawerCollapsed: false,
     heroCodeOpen: false,
     editingSceneIdx: 0,
@@ -1794,6 +2457,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     previewSeq: 0,
     exportJob: null,
     audioJob: null,
+    rebuildJob: null,
+    rebuildPollTimer: null,
     audioPollTimer: null,
     pollTimer: null,
     playheadT: 0,
@@ -2021,7 +2686,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     $("dotHeroes").className = "stage-dot" + (hasHeroDraft ? " edited" : "");
     $("dotBeats").className = "stage-dot" + (audioErr ? " error" : audioStale ? " stale" : "");
     $("dotCode").className = "stage-dot" + (hasCodeDraft ? " edited" : "");
-    $("dotExport").className = "stage-dot" + (expErr ? " error" : "");
+    $("btnJumpExport").classList.toggle("has-error", Boolean(expErr));
 
     syncSaveStatus();
   }
@@ -2050,8 +2715,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
 
   function reloadPreview(seekAfterSec = null, slideIdxAfter = null) {
+    if (S.view !== "editor" || !S.project) return;
     S.previewSeq += 1;
-    const url = "/preview/" + S.surface + "?viewport=" + S.viewport + "&dark=" + (S.dark ? "1" : "0") + "&v=" + S.previewSeq;
+    const pParam = S.activeProjectKey ? "&project=" + encodeURIComponent(S.activeProjectKey) : "";
+    const url = "/preview/" + S.surface + "?viewport=" + S.viewport + "&dark=" + (S.dark ? "1" : "0") + pParam + "&v=" + S.previewSeq;
     frameEl.onload = () => {
       const b = bridge();
       if (!b) return;
@@ -2073,8 +2740,6 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
 
   function updateWorkbenchClass() {
-    const isWide = !S.drawerCollapsed && (S.stage === "code" || (S.stage === "heroes" && S.heroCodeOpen));
-    workbenchEl.classList.toggle("drawer-wide", isWide);
     workbenchEl.classList.toggle("drawer-collapsed", S.drawerCollapsed);
     $("btnJumpExport").classList.toggle("is-open", !S.drawerCollapsed && S.stage === "export");
   }
@@ -2112,8 +2777,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     S.dark = Boolean(dark);
     document.documentElement.classList.toggle("dark", S.dark);
     $("lblTheme").textContent = S.dark ? "Dark" : "Light";
-    reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null);
-    drawWaveform();
+    if (S.view === "editor" && S.project) {
+      reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null);
+      drawWaveform();
+    }
   }
 
   function toggleDrawer(forceOpen = null) {
@@ -2125,10 +2792,15 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     const stageId = STAGE_ALIASES[rawStageId] || rawStageId;
     if (!STAGE_META[stageId]) return;
     if (toggleIfActive && S.stage === stageId) {
+      if (stageId === "export") {
+        setStage(S.prevStage && S.prevStage !== "export" ? S.prevStage : "story");
+        return;
+      }
       S.drawerCollapsed = !S.drawerCollapsed;
       updateWorkbenchClass();
       return;
     }
+    if (S.stage !== "export") S.prevStage = S.stage;
     S.stage = stageId;
     S.drawerCollapsed = false;
     if (stageId !== "heroes") S.heroCodeOpen = false;
@@ -2171,13 +2843,22 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
 
   async function apiPost(url, payload) {
+    const isProjectScoped =
+      url === "/api/curate" ||
+      url.startsWith("/api/scene/") ||
+      url.startsWith("/api/hero/") ||
+      url === "/api/audio/resynthesize" ||
+      url === "/api/export";
+    const bodyObj = isProjectScoped && S.activeProjectKey && payload && !Object.prototype.hasOwnProperty.call(payload, "projectKey")
+      ? { ...payload, projectKey: S.activeProjectKey }
+      : payload;
     const res = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Impulse-Studio-Token": STUDIO_TOKEN,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(bodyObj),
     });
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
@@ -2336,6 +3017,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         if (staleEl) {
           const isStale = Array.isArray(S.project?.scenesStale) && S.project.scenesStale.includes(sceneId);
           staleEl.style.display = isStale ? "" : "none";
+          const rbWrap = $("storyRebuildBox");
+          if (rbWrap) rbWrap.style.display = isStale ? "" : "none";
         }
         return true;
       } catch (err) {
@@ -2879,6 +3562,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
       const secForm = document.createElement("div");
       secForm.className = "section";
+      const rebuildingThis = S.rebuildJob && S.rebuildJob.status === "running";
       secForm.innerHTML =
         '<div class="field"><label for="inpSceneLabel">Scene title</label><input type="text" id="inpSceneLabel" value="' + esc(cleanSceneTitle(eff.shortLabel, S.editingSceneIdx)) + '" /></div>' +
         '<div class="field"><label for="txtNarration">Narration <span class="field-hint" id="lblWordCount">' + wordCount + ' words</span></label><textarea id="txtNarration">' + esc(eff.narration) + '</textarea></div>' +
@@ -2886,8 +3570,13 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         '<div class="field"><label for="selSceneLayout">Visual layout</label><select id="selSceneLayout">' +
         c.layouts.map((l) => '<option value="' + esc(l.id) + '"' + (eff.layout === l.id ? " selected" : "") + ">" + esc(HUMAN_LAYOUT_NAMES[l.id] || cleanPresetName(l.name)) + "</option>").join("") +
         "</select></div>" +
-        '<div class="help-note">Changing layout or on-screen facts updates the blueprint and flags this scene for visual rebuild in Code or CLI.</div>';
+        '<div id="storyRebuildBox" class="warn-banner" style="' + (isSceneStale || rebuildingThis ? "" : "display:none;") + '">' +
+        '<div>' + (rebuildingThis ? esc(S.rebuildJob.progress?.label || "Rebuilding scene visuals…") : "Layout or on-screen facts changed — rebuild this scene to update visuals before exporting.") + '</div>' +
+        '<button type="button" class="btn-primary" id="btnRebuildScene" style="height:28px;align-self:flex-start;"' + (rebuildingThis ? " disabled" : "") + '>' + (rebuildingThis ? "Rebuilding…" : "Rebuild scene " + (S.editingSceneIdx + 1)) + '</button>' +
+        '</div>' +
+        (S.rebuildJob && S.rebuildJob.status === "error" ? '<div class="err-banner">' + esc(S.rebuildJob.error) + '</div>' : "");
       drawerBody.appendChild(secForm);
+      if ($("btnRebuildScene")) $("btnRebuildScene").onclick = () => triggerSceneRebuild(sc.id);
 
       const syncStoryDraft = () => {
         const narr = $("txtNarration").value;
@@ -3413,6 +4102,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
           const nums = staleScenesList.map((id) => { const m = String(id).match(/(\\d+)/); return m ? m[1] : id; });
           msgs.push("Visual layout or facts changed for scene" + (nums.length > 1 ? "s " : " ") + nums.join(", ") + " — update scene code or rebuild before exporting.");
         }
+        const rebuildingStale = S.rebuildJob && S.rebuildJob.status === "running";
         secPre.innerHTML =
           '<div class="warn-banner" id="exportPreflightWarn">' +
           '<div><strong>Resolve before exporting</strong></div>' +
@@ -3420,12 +4110,12 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
           (unappliedCode ? '<button type="button" class="btn-outline" id="btnGoCodeFix" style="height:28px;">Review code</button>' : "") +
           (staleAudioBlocks ? '<button type="button" class="btn-outline" id="btnGoSoundFix" style="height:28px;">Go to Sound</button>' : "") +
-          (staleScenesList.length > 0 ? '<button type="button" class="btn-outline" id="btnGoStoryFix" style="height:28px;">Review scenes</button>' : "") +
+          (staleScenesList.length > 0 ? '<button type="button" class="btn-primary" id="btnRebuildAllStale" style="height:28px;"' + (rebuildingStale ? " disabled" : "") + '>' + (rebuildingStale ? "Rebuilding…" : "Rebuild stale scenes") + '</button>' : "") +
           "</div></div>";
         drawerBody.appendChild(secPre);
         if ($("btnGoCodeFix")) $("btnGoCodeFix").onclick = () => setStage(Object.keys(S.drafts.code).length ? "code" : "heroes");
         if ($("btnGoSoundFix")) $("btnGoSoundFix").onclick = () => setStage("beats");
-        if ($("btnGoStoryFix")) $("btnGoStoryFix").onclick = () => setStage("code");
+        if ($("btnRebuildAllStale")) $("btnRebuildAllStale").onclick = () => triggerSceneRebuild("stale");
       }
 
       // Active Job Status
@@ -3446,7 +4136,8 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
         (p.exports.length
           ? '<div class="file-list">' + p.exports.map((f) => {
               const label = f.displayName || f.name;
-              return '<div class="file-row"><span class="file-name" title="' + esc(f.downloadName || label) + '">' + esc(label) + '</span><span class="file-size">' + fmtBytes(f.bytes) + '</span><span class="file-acts"><a href="' + esc(f.url) + '" target="_blank" rel="noopener">View</a> &middot; <a href="' + esc(f.url) + '?download=1">Save</a></span></div>';
+              const dlSep = f.url.includes("?") ? "&download=1" : "?download=1";
+              return '<div class="file-row"><span class="file-name" title="' + esc(f.downloadName || label) + '">' + esc(label) + '</span><span class="file-size">' + fmtBytes(f.bytes) + '</span><span class="file-acts"><a href="' + esc(f.url) + '" target="_blank" rel="noopener">View</a> &middot; <a href="' + esc(f.url + dlSep) + '">Save</a></span></div>';
             }).join("") + "</div>"
           : '<div class="help-note">No files exported yet.</div>');
       drawerBody.appendChild(secFiles);
@@ -3491,6 +4182,42 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       codeApplyError = true;
       syncSaveStatus();
       if (errEl) errEl.innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
+    }
+  }
+
+  async function triggerSceneRebuild(targetSceneId) {
+    try {
+      const flush = await flushPendingSaves();
+      if (!flush.ok) {
+        showToast(flush.reason || "Pending edits failed to save — retry before rebuilding");
+        return;
+      }
+      const data = await apiPost("/api/scene/" + encodeURIComponent(targetSceneId) + "/rebuild", {
+        fast: true,
+        critic: "self",
+      });
+      S.rebuildJob = data.job;
+      renderDrawer();
+      showToast(targetSceneId === "stale" ? "Rebuilding stale scenes…" : ("Rebuilding scene " + targetSceneId + "…"));
+      clearInterval(S.rebuildPollTimer);
+      S.rebuildPollTimer = setInterval(async () => {
+        try {
+          const r = await fetch("/api/jobs/" + encodeURIComponent(S.rebuildJob.id));
+          const jData = await r.json();
+          if (!jData.ok) return;
+          S.rebuildJob = jData.job;
+          if (S.rebuildJob.status !== "running") {
+            clearInterval(S.rebuildPollTimer);
+            await refreshProject();
+            reloadPreview(S.surface === "video" ? S.playheadT : null, S.surface === "slides" ? S.slideIdx : null);
+            showToast(S.rebuildJob.status === "done" ? "Scene rebuilt and ready to export" : ("Rebuild failed: " + S.rebuildJob.error));
+          }
+          updateRailDots();
+          if (S.stage === "story" || S.stage === "export") renderDrawer();
+        } catch (_) {}
+      }, 700);
+    } catch (err) {
+      showToast("Rebuild error: " + err.message);
     }
   }
 
@@ -3580,9 +4307,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
           S.exportJob = jData.job;
           if (S.exportJob.status !== "running") {
             clearInterval(S.pollTimer);
-            const projRes = await fetch("/api/project");
-            const projData = await projRes.json();
-            if (projData.ok) S.project = projData.project;
+            await refreshProject();
             showToast(S.exportJob.status === "done" ? ("Export ready: " + (S.exportJob.result?.displayName || fmt.toUpperCase())) : ("Export failed: " + S.exportJob.error));
           }
           updateRailDots();
@@ -3598,8 +4323,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   function closePopovers() {
     $("popHelp").classList.remove("open");
     $("popMore").classList.remove("open");
+    $("popProjects").classList.remove("open");
     $("btnGuide").setAttribute("aria-expanded", "false");
     $("btnMore").setAttribute("aria-expanded", "false");
+    $("btnProjSwitcher").setAttribute("aria-expanded", "false");
   }
 
   function togglePopover(popId, btnId) {
@@ -3612,6 +4339,693 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     }
   }
 
+  // ── Projects Home, Switcher & + New Video Creator ────────────────────────
+  function fmtRelTime(iso) {
+    if (!iso) return "";
+    const diffSec = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+    if (!Number.isFinite(diffSec)) return "";
+    if (diffSec < 60) return "Just now";
+    if (diffSec < 3600) return Math.floor(diffSec / 60) + "m ago";
+    if (diffSec < 86400) return Math.floor(diffSec / 3600) + "h ago";
+    const days = Math.floor(diffSec / 86400);
+    if (days === 1) return "Yesterday";
+    if (days < 30) return days + "d ago";
+    return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  function fmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v < 1024) return v + " B";
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
+    return (v / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function fmtElapsed(startedIso) {
+    const sec = Math.max(0, Math.floor((Date.now() - Date.parse(startedIso || Date.now())) / 1000));
+    return fmtTime(sec);
+  }
+
+  function resetEditorStateForSwitch() {
+    clearTimeout(S.autosaveTimers.curate);
+    Object.values(S.autosaveTimers.scenes).forEach((t) => clearTimeout(t));
+    clearTimeout(audioMixTimer);
+    clearInterval(S.pollTimer);
+    clearInterval(S.audioPollTimer);
+    clearInterval(S.rebuildPollTimer);
+    S.autosaveTimers.curate = null;
+    S.autosaveTimers.scenes = Object.create(null);
+    pendingSaveRunners.curate = null;
+    pendingSaveRunners.scenes = Object.create(null);
+    pendingSaveRunners.audioMix = null;
+    failedSaveRunners.curate = null;
+    failedSaveRunners.scenes = Object.create(null);
+    failedSaveRunners.beats = Object.create(null);
+    failedSaveRunners.audioMix = null;
+    codeApplyError = false;
+    S.lastFailedSave = null;
+    S.pendingAudioMix = null;
+    S.drafts.scenes = Object.create(null);
+    S.drafts.curate = null;
+    S.drafts.code = Object.create(null);
+    S.drafts.heroCode = Object.create(null);
+    S.exportJob = null;
+    S.audioJob = null;
+    S.rebuildJob = null;
+    S.editingSceneIdx = 0;
+    S.playingSceneIdx = 0;
+    S.activeHeroIdx = 0;
+    S.playheadT = 0;
+    S.playing = false;
+    S.slideIdx = 0;
+    S.heroCodeOpen = false;
+    syncSaveStatus();
+  }
+
+  async function confirmLeaveActiveProject() {
+    if (S.view !== "editor" || !S.project) return true;
+    const hasCodeDrafts = Object.keys(S.drafts.code).length > 0 || Object.keys(S.drafts.heroCode).length > 0;
+    if (!hasCodeDrafts && !hasFailedSaves() && !codeApplyError && hasUnsavedWork()) {
+      const flush = await flushPendingSaves();
+      if (flush.ok) return true;
+    }
+    if (hasUnsavedWork()) {
+      return window.confirm("You have unsaved edits or failed saves in this video. Leave anyway and discard them?");
+    }
+    return true;
+  }
+
+  function applyLoadedProjectToEditor(project) {
+    S.project = project;
+    S.activeProjectKey = project.projectKey || S.activeProjectKey;
+    $("projTitle").textContent = S.project.title;
+    document.title = S.project.title + " — Impulse Studio";
+
+    const am = S.project?.audioMix || {};
+    S.voiceOn = !am.voiceMuted;
+    S.voicePct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.voiceVolume)) ? Number(am.voiceVolume) : 1) * 100)));
+    S.rate = Number.isFinite(Number(am.rate)) ? Number(am.rate) : 1.0;
+    $("selSpeed").value = String(S.rate);
+    S.bgmOn = S.project?.musicMode !== "off" && am.bgmEnabled !== false;
+    S.bgmPct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.bgmVolume)) ? Number(am.bgmVolume) : 1) * 100)));
+    S.sfxOn = am.sfxEnabled !== false;
+    S.sfxPct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.sfxVolume)) ? Number(am.sfxVolume) : 1) * 100)));
+    S.slidesList = computeExpectedSlidesList();
+
+    updateWorkbenchClass();
+    updateRailDots();
+    renderTimeline();
+    renderDrawer();
+    reloadPreview(0, 0);
+  }
+
+  function syncViewVisibility() {
+    const isHome = S.view === "projects";
+    $("projectsHome").classList.toggle("view-hidden", !isHome);
+    $("studioApp").classList.toggle("view-hidden", isHome);
+    if (isHome) {
+      document.title = "Projects — Impulse Studio";
+      try {
+        const b = bridge();
+        if (b && b.pause) b.pause();
+      } catch (_) {}
+      if (frameEl.src && frameEl.src !== "about:blank") {
+        frameEl.src = "about:blank";
+      }
+      if (S.tourIdx >= 0) closeTour();
+    }
+  }
+
+  async function loadProjectsList() {
+    const res = await fetch("/api/projects");
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || "Failed to load projects");
+    S.projects = Array.isArray(data.projects) ? data.projects : [];
+    S.activeBuilds = Array.isArray(data.activeBuilds) ? data.activeBuilds : [];
+    if (data.catalog) {
+      S.catalog = data.catalog;
+      populateNewVideoSelects();
+    }
+    renderProjectsHome();
+    renderProjectSwitcher();
+    ensureActiveBuildsPolling();
+    return data;
+  }
+
+  function renderProjectSwitcher() {
+    const listEl = $("popProjectsList");
+    if (!listEl) return;
+    if (!S.projects.length) {
+      listEl.innerHTML = '<div style="padding:8px 10px;color:var(--mute);font-size:12px;">No videos yet</div>';
+      return;
+    }
+    listEl.innerHTML = S.projects.slice(0, 10).map((p) => {
+      const isCur = p.projectKey === S.activeProjectKey;
+      return (
+        '<button type="button" class="pop-proj-item' + (isCur ? " active" : "") + '" data-switch-key="' + esc(p.projectKey) + '">' +
+          '<span class="pop-proj-title">' + esc(p.title) + "</span>" +
+          '<span class="pop-proj-meta">' + esc(fmtTime(p.durationSec)) + "</span>" +
+        "</button>"
+      );
+    }).join("");
+    listEl.querySelectorAll("[data-switch-key]").forEach((btn) => {
+      btn.onclick = () => {
+        closePopovers();
+        openProject(btn.getAttribute("data-switch-key"));
+      };
+    });
+  }
+
+  function renderActiveBuilds() {
+    const host = $("activeBuildsHost");
+    if (!host) return;
+    const list = S.activeBuilds || [];
+    if (!list.length) {
+      host.classList.add("view-hidden");
+      host.innerHTML = "";
+      return;
+    }
+    host.classList.remove("view-hidden");
+    host.innerHTML = list.map((j) => {
+      const pct = j.status === "done" ? 100 : Math.max(4, Number(j.progress?.pct || 6));
+      const label = j.status === "done"
+        ? "Ready to edit"
+        : j.status === "error"
+          ? ("Build failed: " + (j.error || "Unknown error"))
+          : (j.progress?.label || "Building video…");
+      const cls = j.status === "done" ? " is-done" : j.status === "error" ? " is-error" : "";
+      const actions = j.status === "running"
+        ? '<button type="button" class="btn-outline" data-view-job="' + esc(j.id) + '" style="height:28px;padding:0 10px;">View progress</button>'
+        : j.status === "done" && j.result?.projectKey
+          ? '<button type="button" class="btn-primary" data-open-created="' + esc(j.result.projectKey) + '" data-dismiss-job="' + esc(j.id) + '" style="height:28px;padding:0 12px;">Open in Studio</button>' +
+            '<button type="button" class="btn-outline" data-dismiss-only="' + esc(j.id) + '" style="height:28px;padding:0 10px;">Dismiss</button>'
+          : '<button type="button" class="btn-outline" data-dismiss-only="' + esc(j.id) + '" style="height:28px;padding:0 10px;">Dismiss</button>';
+      return (
+        '<div class="build-banner' + cls + '">' +
+          '<div class="build-banner-top">' +
+            '<div>' +
+              '<div class="build-banner-title">' + esc(j.meta?.title || "New video") + "</div>" +
+              '<div class="build-banner-meta">' + esc(label) + (j.status === "running" ? (" · " + fmtElapsed(j.startedAt)) : "") + "</div>" +
+            "</div>" +
+            '<div style="display:flex;align-items:center;gap:8px;">' + actions + "</div>" +
+          "</div>" +
+          '<div class="build-bar-track"><div class="build-bar-fill" style="width:' + pct + '%;"></div></div>' +
+        "</div>"
+      );
+    }).join("");
+
+    host.querySelectorAll("[data-view-job]").forEach((btn) => {
+      btn.onclick = () => {
+        const job = (S.activeBuilds || []).find((x) => x.id === btn.getAttribute("data-view-job"));
+        if (job) showNewVideoProgress(job);
+      };
+    });
+    host.querySelectorAll("[data-open-created]").forEach((btn) => {
+      btn.onclick = async () => {
+        const key = btn.getAttribute("data-open-created");
+        const jid = btn.getAttribute("data-dismiss-job");
+        if (jid) await apiPost("/api/jobs/" + encodeURIComponent(jid) + "/dismiss", {}).catch(() => {});
+        await openProject(key);
+      };
+    });
+    host.querySelectorAll("[data-dismiss-only]").forEach((btn) => {
+      btn.onclick = async () => {
+        const jid = btn.getAttribute("data-dismiss-only");
+        await apiPost("/api/jobs/" + encodeURIComponent(jid) + "/dismiss", {}).catch(() => {});
+        await loadProjectsList();
+      };
+    });
+  }
+
+  function renderProjectsHome() {
+    const count = S.projects.length;
+    $("homeCountPill").textContent = count + (count === 1 ? " video" : " videos");
+    renderActiveBuilds();
+
+    const q = String(S.projectSearch || "").trim().toLowerCase();
+    const filtered = S.projects.filter((p) => {
+      const isStale = Boolean(p.audioOutOfDate || p.scenesStaleCount > 0);
+      if (S.projectFilter === "ready" && isStale) return false;
+      if (S.projectFilter === "stale" && !isStale) return false;
+      if (q) {
+        const hay = (p.title + " " + p.themeName + " " + p.folder + " " + p.id).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const grid = $("projectsGrid");
+    if (!grid) return;
+    if (!filtered.length) {
+      grid.classList.remove("projects-grid");
+      if (count === 0) {
+        grid.innerHTML =
+          '<div class="proj-empty">' +
+            '<h2>Create your first explainer video</h2>' +
+            '<p>Start from a topic, rough notes, or any Markdown, HTML, or PDF report — Impulse builds the story, visuals, voice, and slides automatically.</p>' +
+            '<button type="button" class="btn-primary" id="btnEmptyNewVideo">+ New Video</button>' +
+          "</div>";
+        const b = $("btnEmptyNewVideo");
+        if (b) b.onclick = () => openNewVideoModal();
+      } else {
+        grid.innerHTML =
+          '<div class="proj-empty">' +
+            '<h2>No matching videos</h2>' +
+            '<p>Try a different search term or reset the filter.</p>' +
+            '<button type="button" class="btn-outline" id="btnClearProjSearch">Clear filter</button>' +
+          "</div>";
+        const b = $("btnClearProjSearch");
+        if (b) b.onclick = () => {
+          S.projectSearch = "";
+          S.projectFilter = "all";
+          $("inpProjSearch").value = "";
+          document.querySelectorAll("[data-proj-filter]").forEach((x) => x.classList.toggle("active", x.getAttribute("data-proj-filter") === "all"));
+          renderProjectsHome();
+        };
+      }
+      return;
+    }
+
+    grid.classList.add("projects-grid");
+    grid.innerHTML = filtered.map((p) => {
+      const flag = p.audioOutOfDate
+        ? '<span class="proj-flag-badge">Needs audio</span>'
+        : p.scenesStaleCount > 0
+          ? '<span class="proj-flag-badge">Needs rebuild</span>'
+          : "";
+      const isDarkCard = /^#0|^#1|^#2/i.test(p.themeBackdrop || "");
+      const thumbInner = p.thumbUrl
+        ? '<img src="' + esc(p.thumbUrl) + '" loading="lazy" alt="' + esc(p.title) + '" />'
+        : '<div class="proj-card-poster" style="background:' + esc(p.themeBackdrop || "#f5f4f0") + ';color:' + (isDarkCard ? "#f1f5f9" : "#141413") + ';">' +
+            '<div class="proj-card-poster-bar" style="background:' + esc(p.themeAccent || "#0f766e") + ';"></div>' +
+            '<div class="proj-card-poster-title">' + esc(p.title) + "</div>" +
+            '<div style="font-size:11px;opacity:0.7;">' + esc(p.themeName) + "</div>" +
+          "</div>";
+      return (
+        '<button type="button" class="proj-card" data-open-project="' + esc(p.projectKey) + '">' +
+          '<div class="proj-card-thumb">' +
+            thumbInner +
+            flag +
+            '<span class="proj-dur-badge">' + esc(fmtTime(p.durationSec)) + "</span>" +
+          "</div>" +
+          '<div class="proj-card-body">' +
+            '<div class="proj-card-title">' + esc(p.title) + "</div>" +
+            '<div class="proj-card-meta">' +
+              '<span class="proj-card-meta-left">' + p.sceneCount + ' scenes · ' + esc(p.themeName) + "</span>" +
+              '<span>' + esc(fmtRelTime(p.updatedAt)) + "</span>" +
+            "</div>" +
+          "</div>" +
+        "</button>"
+      );
+    }).join("");
+
+    grid.querySelectorAll("[data-open-project]").forEach((card) => {
+      card.onclick = () => openProject(card.getAttribute("data-open-project"));
+    });
+  }
+
+  async function openProject(projectKey, { skipConfirm = false, updateHash = true } = {}) {
+    if (!projectKey) return false;
+    if (S.view === "editor" && projectKey === S.activeProjectKey && S.project) {
+      return true;
+    }
+    if (!skipConfirm && S.view === "editor") {
+      const ok = await confirmLeaveActiveProject();
+      if (!ok) return false;
+    }
+    try {
+      const data = await apiPost("/api/projects/select", { projectKey });
+      resetEditorStateForSwitch();
+      if (data.catalog) S.catalog = data.catalog;
+      S.view = "editor";
+      S.activeProjectKey = data.activeProjectKey;
+      syncViewVisibility();
+      applyLoadedProjectToEditor(data.project);
+      if (updateHash) {
+        try { window.history.replaceState(null, "", "#project=" + encodeURIComponent(projectKey)); } catch (_) {}
+      }
+      renderProjectSwitcher();
+      return true;
+    } catch (err) {
+      showToast("Couldn't open video: " + err.message);
+      return false;
+    }
+  }
+
+  async function showProjectsHome({ skipConfirm = false } = {}) {
+    if (!skipConfirm && S.view === "editor") {
+      const ok = await confirmLeaveActiveProject();
+      if (!ok) return false;
+    }
+    closePopovers();
+    resetEditorStateForSwitch();
+    S.view = "projects";
+    syncViewVisibility();
+    try { window.history.replaceState(null, "", "#projects"); } catch (_) {}
+    await loadProjectsList().catch((err) => showToast("Couldn't refresh projects: " + err.message));
+    return true;
+  }
+
+  let bgBuildsTimer = null;
+  function ensureActiveBuildsPolling() {
+    const hasRunning = (S.activeBuilds || []).some((j) => j.status === "running");
+    if (hasRunning && !bgBuildsTimer) {
+      bgBuildsTimer = setInterval(async () => {
+        try {
+          const res = await fetch("/api/projects");
+          const data = await res.json();
+          if (!data.ok) return;
+          S.projects = data.projects || [];
+          S.activeBuilds = data.activeBuilds || [];
+          renderProjectsHome();
+          renderProjectSwitcher();
+          if (S.createJob) {
+            const live = S.activeBuilds.find((x) => x.id === S.createJob.id);
+            if (live) {
+              S.createJob = live;
+              updateNewVideoProgressUi(live);
+              if (live.status === "done" && live.result?.projectKey && S.newVideoOpen) {
+                clearInterval(S.createClockTimer);
+                closeNewVideoModal();
+                const opened = await openProject(live.result.projectKey);
+                if (opened) {
+                  await apiPost("/api/jobs/" + encodeURIComponent(live.id) + "/dismiss", {}).catch(() => {});
+                  showToast("Video ready: " + live.result.title);
+                } else {
+                  showToast("Video ready in Projects Home: " + live.result.title);
+                }
+              }
+            }
+          }
+          if (!S.activeBuilds.some((j) => j.status === "running")) {
+            clearInterval(bgBuildsTimer);
+            bgBuildsTimer = null;
+          }
+        } catch (_) {}
+      }, 900);
+    } else if (!hasRunning && bgBuildsTimer) {
+      clearInterval(bgBuildsTimer);
+      bgBuildsTimer = null;
+    }
+  }
+
+  function populateNewVideoSelects() {
+    const cat = S.catalog;
+    if (!cat) return;
+    const thSel = $("nvTheme");
+    if (thSel && thSel.options.length <= 1) {
+      (cat.themes || []).forEach((t) => {
+        const opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = t.name;
+        thSel.appendChild(opt);
+      });
+    }
+    const provSel = $("nvTtsProv");
+    if (provSel && provSel.options.length === 0) {
+      (cat.ttsProviders || []).forEach((pr) => {
+        const opt = document.createElement("option");
+        opt.value = pr.id;
+        opt.textContent = pr.name + " (" + pr.costLabel + ")";
+        provSel.appendChild(opt);
+      });
+      syncNewVideoVoices();
+    }
+    const agSel = $("nvAgent");
+    if (agSel && agSel.options.length === 0) {
+      (cat.agents || []).forEach((ag) => {
+        const opt = document.createElement("option");
+        opt.value = ag.id;
+        opt.textContent = ag.name + (ag.available ? "" : " (not detected)");
+        agSel.appendChild(opt);
+      });
+      if (cat.defaultAgent) agSel.value = cat.defaultAgent;
+    }
+  }
+
+  function syncNewVideoVoices() {
+    const provId = $("nvTtsProv").value || "kokoro";
+    const prov = (S.catalog?.ttsProviders || []).find((p) => p.id === provId) || (S.catalog?.ttsProviders || [])[0];
+    const vSel = $("nvTtsVoice");
+    if (!vSel || !prov) return;
+    vSel.innerHTML = "";
+    (prov.voices || []).forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = humanizeToken(v);
+      vSel.appendChild(opt);
+    });
+  }
+
+  function setNewVideoMode(mode) {
+    S.newVideoMode = mode === "file" ? "file" : "topic";
+    $("nvTabTopic").classList.toggle("active", S.newVideoMode === "topic");
+    $("nvTabFile").classList.toggle("active", S.newVideoMode === "file");
+    $("nvTopicFields").classList.toggle("view-hidden", S.newVideoMode !== "topic");
+    $("nvFileFields").classList.toggle("view-hidden", S.newVideoMode !== "file");
+    $("nvError").innerHTML = "";
+  }
+
+  function setNewVideoFile(file) {
+    S.newVideoFile = file || null;
+    if (!file) {
+      $("nvFilePill").classList.add("view-hidden");
+      $("nvDropzone").classList.remove("view-hidden");
+      $("nvFileInput").value = "";
+      return;
+    }
+    $("nvFileMeta").textContent = file.name + " · " + fmtBytes(file.size);
+    $("nvFilePill").classList.remove("view-hidden");
+    $("nvDropzone").classList.add("view-hidden");
+    $("nvError").innerHTML = "";
+  }
+
+  function updateNewVideoProgressUi(job) {
+    if (!job) return;
+    $("nvProgTitle").textContent = job.meta?.title || "New video";
+    $("nvProgClock").textContent = fmtElapsed(job.startedAt);
+    const pct = job.status === "done" ? 100 : Math.max(4, Number(job.progress?.pct || 6));
+    $("nvProgFill").style.width = pct + "%";
+    $("nvProgLabel").textContent = job.status === "done"
+      ? "Video ready!"
+      : job.status === "error"
+        ? "Build failed"
+        : (job.progress?.label || "Building video…") + (job.progress?.detail ? (" · " + job.progress.detail) : "");
+
+    const curStage = job.progress?.stage || "init";
+    const doneStages = Array.isArray(job.progress?.stagesDone) ? job.progress.stagesDone : [];
+    const order = ["story", "storyboard", "heroes", "scenes", "compile"];
+    const curIdx = order.indexOf(curStage);
+    document.querySelectorAll("[data-nv-step]").forEach((li) => {
+      const st = li.getAttribute("data-nv-step");
+      const idx = order.indexOf(st);
+      const isDone = job.status === "done" || doneStages.includes(st) || (curIdx > idx && idx >= 0);
+      const isAct = job.status === "running" && st === curStage;
+      li.classList.toggle("is-done", isDone);
+      li.classList.toggle("is-active", isAct);
+    });
+
+    if (job.status === "error") {
+      $("nvProgError").innerHTML = '<div class="err-banner">' + esc(job.error || "Video build failed") + "</div>";
+      $("btnNvBackground").textContent = "Back to form";
+      $("btnNvOpenCreated").classList.add("view-hidden");
+    } else if (job.status === "done" && job.result?.projectKey) {
+      $("nvProgError").innerHTML = "";
+      $("btnNvBackground").textContent = "Close";
+      $("btnNvOpenCreated").classList.remove("view-hidden");
+    } else {
+      $("nvProgError").innerHTML = "";
+      $("btnNvBackground").textContent = "Run in background";
+      $("btnNvOpenCreated").classList.add("view-hidden");
+    }
+  }
+
+  function showNewVideoProgress(job) {
+    S.createJob = job;
+    S.newVideoOpen = true;
+    $("nvModalTitle").textContent = "Creating video";
+    $("nvFormPane").classList.add("view-hidden");
+    $("nvFormFoot").classList.add("view-hidden");
+    $("nvProgressPane").classList.remove("view-hidden");
+    $("nvProgressFoot").classList.remove("view-hidden");
+    $("newVideoBackdrop").classList.add("open");
+    $("newVideoBackdrop").setAttribute("aria-hidden", "false");
+    updateNewVideoProgressUi(job);
+    clearInterval(S.createClockTimer);
+    if (job.status === "running") {
+      S.createClockTimer = setInterval(() => {
+        if (S.createJob && S.createJob.status === "running") {
+          $("nvProgClock").textContent = fmtElapsed(S.createJob.startedAt);
+        }
+      }, 1000);
+    }
+    ensureActiveBuildsPolling();
+  }
+
+  function openNewVideoModal({ mode = "topic" } = {}) {
+    closePopovers();
+    populateNewVideoSelects();
+    S.newVideoOpen = true;
+    S.createJob = null;
+    clearInterval(S.createClockTimer);
+    $("nvModalTitle").textContent = "New video";
+    $("nvFormPane").classList.remove("view-hidden");
+    $("nvFormFoot").classList.remove("view-hidden");
+    $("nvProgressPane").classList.add("view-hidden");
+    $("nvProgressFoot").classList.add("view-hidden");
+    $("nvError").innerHTML = "";
+    $("btnCreateVideoSubmit").disabled = false;
+    $("btnCreateVideoSubmit").textContent = "Create video";
+    setNewVideoMode(mode);
+    $("newVideoBackdrop").classList.add("open");
+    $("newVideoBackdrop").setAttribute("aria-hidden", "false");
+    requestAnimationFrame(() => {
+      if (S.newVideoMode === "topic") $("nvTitle").focus();
+    });
+  }
+
+  function closeNewVideoModal() {
+    S.newVideoOpen = false;
+    clearInterval(S.createClockTimer);
+    $("newVideoBackdrop").classList.remove("open");
+    $("newVideoBackdrop").setAttribute("aria-hidden", "true");
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        const comma = res.indexOf(",");
+        resolve(comma >= 0 ? res.slice(comma + 1) : res);
+      };
+      reader.onerror = () => reject(new Error("Could not read file"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function submitNewVideo() {
+    $("nvError").innerHTML = "";
+    const payload = {
+      mode: S.newVideoMode,
+      pace: $("nvPace").value || "story",
+      vibe: $("nvVibe").value || "editorial",
+      themeId: $("nvTheme").value || "auto",
+      ttsProvider: $("nvTtsProv").value || "kokoro",
+      voice: $("nvTtsVoice").value || "",
+      agent: $("nvAgent").value || "",
+      fast: $("nvFast").checked,
+      critic: $("nvCritic").value || "self",
+    };
+
+    try {
+      if (S.newVideoMode === "topic") {
+        const title = $("nvTitle").value.trim();
+        if (!title) {
+          $("nvError").innerHTML = '<div class="err-banner">Enter a topic or title for your video.</div>';
+          $("nvTitle").focus();
+          return;
+        }
+        payload.title = title;
+        payload.notes = $("nvNotes").value.trim();
+      } else {
+        if (!S.newVideoFile) {
+          $("nvError").innerHTML = '<div class="err-banner">Choose a .md, .html, .pdf, or .txt document first.</div>';
+          return;
+        }
+        if (S.newVideoFile.size > 12 * 1024 * 1024) {
+          $("nvError").innerHTML = '<div class="err-banner">Document exceeds the 12 MB limit.</div>';
+          return;
+        }
+        payload.fileName = S.newVideoFile.name;
+        payload.title = $("nvDocTitle").value.trim();
+        const isBinary = S.newVideoFile.name.toLowerCase().endsWith(".pdf");
+        if (isBinary) payload.sourceBase64 = await readFileAsBase64(S.newVideoFile);
+        else payload.sourceText = await S.newVideoFile.text();
+      }
+
+      $("btnCreateVideoSubmit").disabled = true;
+      $("btnCreateVideoSubmit").textContent = "Starting…";
+      const data = await apiPost("/api/projects/create", payload);
+      $("nvTitle").value = "";
+      $("nvNotes").value = "";
+      $("nvDocTitle").value = "";
+      setNewVideoFile(null);
+      await loadProjectsList().catch(() => {});
+      showNewVideoProgress(data.job);
+    } catch (err) {
+      $("btnCreateVideoSubmit").disabled = false;
+      $("btnCreateVideoSubmit").textContent = "Create video";
+      $("nvError").innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
+    }
+  }
+
+  // Projects Home & Modal bindings
+  $("btnHomeTheme").onclick = () => setDarkMode(!S.dark);
+  $("btnNewVideoHome").onclick = () => openNewVideoModal();
+  $("btnProjectsHome").onclick = () => showProjectsHome();
+  $("btnProjSwitcher").onclick = (ev) => {
+    ev.stopPropagation();
+    renderProjectSwitcher();
+    togglePopover("popProjects", "btnProjSwitcher");
+  };
+  $("btnPopNewVideo").onclick = () => openNewVideoModal();
+  $("btnPopAllProjects").onclick = () => showProjectsHome();
+  $("inpProjSearch").oninput = (ev) => {
+    S.projectSearch = ev.target.value;
+    renderProjectsHome();
+  };
+  document.querySelectorAll("[data-proj-filter]").forEach((btn) => {
+    btn.onclick = () => {
+      S.projectFilter = btn.getAttribute("data-proj-filter") || "all";
+      document.querySelectorAll("[data-proj-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderProjectsHome();
+    };
+  });
+  document.querySelectorAll("[data-nv-mode]").forEach((btn) => {
+    btn.onclick = () => setNewVideoMode(btn.getAttribute("data-nv-mode"));
+  });
+  $("nvTtsProv").onchange = () => syncNewVideoVoices();
+  $("btnCloseNewVideo").onclick = () => closeNewVideoModal();
+  $("btnCancelNewVideo").onclick = () => closeNewVideoModal();
+  $("newVideoBackdrop").onclick = (ev) => {
+    if (ev.target === $("newVideoBackdrop")) closeNewVideoModal();
+  };
+  $("btnCreateVideoSubmit").onclick = () => submitNewVideo();
+  $("btnNvBackground").onclick = () => {
+    if (S.createJob && S.createJob.status === "error") {
+      openNewVideoModal({ mode: S.newVideoMode });
+    } else {
+      closeNewVideoModal();
+    }
+  };
+  $("btnNvOpenCreated").onclick = async () => {
+    const key = S.createJob?.result?.projectKey;
+    const jid = S.createJob?.id;
+    if (!key) return;
+    const opened = await openProject(key);
+    if (opened) {
+      closeNewVideoModal();
+      if (jid) await apiPost("/api/jobs/" + encodeURIComponent(jid) + "/dismiss", {}).catch(() => {});
+    }
+  };
+  $("nvDropzone").onclick = () => $("nvFileInput").click();
+  $("nvDropzone").onkeydown = (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); $("nvFileInput").click(); }
+  };
+  $("nvDropzone").ondragover = (ev) => { ev.preventDefault(); $("nvDropzone").classList.add("is-drag"); };
+  $("nvDropzone").ondragleave = () => $("nvDropzone").classList.remove("is-drag");
+  $("nvDropzone").ondrop = (ev) => {
+    ev.preventDefault();
+    $("nvDropzone").classList.remove("is-drag");
+    const f = ev.dataTransfer?.files?.[0];
+    if (f) setNewVideoFile(f);
+  };
+  $("nvFileInput").onchange = (ev) => {
+    const f = ev.target?.files?.[0];
+    if (f) setNewVideoFile(f);
+  };
+  $("btnClearNvFile").onclick = () => setNewVideoFile(null);
+
   // Event bindings
   document.querySelectorAll("[data-surface]").forEach((btn) => {
     btn.onclick = () => setSurface(btn.getAttribute("data-surface"));
@@ -3623,7 +5037,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     btn.onclick = () => setStage(btn.getAttribute("data-stage"), { toggleIfActive: true });
   });
   $("btnCollapseDrawer").onclick = () => toggleDrawer(false);
-  $("btnJumpExport").onclick = () => setStage("export");
+  $("btnJumpExport").onclick = () => setStage("export", { toggleIfActive: true });
   $("btnGuide").onclick = (ev) => { ev.stopPropagation(); togglePopover("popHelp", "btnGuide"); };
   $("btnMore").onclick = (ev) => { ev.stopPropagation(); togglePopover("popMore", "btnMore"); };
   $("btnStartTour").onclick = () => { closePopovers(); startTour(0); };
@@ -3675,7 +5089,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   };
 
   document.addEventListener("click", (ev) => {
-    if (!ev.target.closest("#popHelp, #popMore, #btnGuide, #btnMore")) closePopovers();
+    if (!ev.target.closest("#popHelp, #popMore, #popProjects, #btnGuide, #btnMore, #btnProjSwitcher")) closePopovers();
   });
 
   // Short Optional 4-Step Tour (only launched on demand from ? menu)
@@ -3774,6 +5188,13 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
   // Keyboard shortcuts
   document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if (S.newVideoOpen) { closeNewVideoModal(); return; }
+      closePopovers();
+      if (S.tourIdx >= 0) closeTour();
+      return;
+    }
+    if (S.newVideoOpen || S.view !== "editor") return;
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
       if (S.stage === "code") {
         ev.preventDefault();
@@ -3788,11 +5209,6 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     }
     const tag = (ev.target && ev.target.tagName || "").toUpperCase();
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (ev.key === "Escape") {
-      closePopovers();
-      if (S.tourIdx >= 0) closeTour();
-      return;
-    }
     if (S.tourIdx >= 0) {
       if (ev.key === "ArrowRight" || ev.key === "Enter") { ev.preventDefault(); $("tourNext").click(); return; }
       if (ev.key === "ArrowLeft") { ev.preventDefault(); $("tourPrev").click(); return; }
@@ -3812,21 +5228,23 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
 
   // 60fps Playhead RAF loop (only polls bridge time cleanly — never redraws forms!)
   function rafLoop() {
-    const b = bridge();
-    if (b && typeof b.getState === "function" && S.surface === "video") {
-      const st = b.getState();
-      if (st && st.surface === "video") {
-        const nextT = Number(st.t) || 0;
-        if (Math.abs(nextT - S.playheadT) > 0.015 || Boolean(st.playing) !== S.playing) {
-          S.playheadT = nextT;
-          S.playing = Boolean(st.playing);
-          tlClock.textContent = fmtTime(S.playheadT) + " / " + fmtTime(st.durationSec);
-          syncPlayButtonIcon(S.playing);
-          updatePlayheadVisual();
-          if (typeof st.sceneIdx === "number" && st.sceneIdx !== S.playingSceneIdx) {
-            S.playingSceneIdx = st.sceneIdx;
-            syncActiveClipHighlight();
-            updatePlaybackIndicator();
+    if (S.view === "editor" && S.project) {
+      const b = bridge();
+      if (b && typeof b.getState === "function" && S.surface === "video") {
+        const st = b.getState();
+        if (st && st.surface === "video") {
+          const nextT = Number(st.t) || 0;
+          if (Math.abs(nextT - S.playheadT) > 0.015 || Boolean(st.playing) !== S.playing) {
+            S.playheadT = nextT;
+            S.playing = Boolean(st.playing);
+            tlClock.textContent = fmtTime(S.playheadT) + " / " + fmtTime(st.durationSec);
+            syncPlayButtonIcon(S.playing);
+            updatePlayheadVisual();
+            if (typeof st.sceneIdx === "number" && st.sceneIdx !== S.playingSceneIdx) {
+              S.playingSceneIdx = st.sceneIdx;
+              syncActiveClipHighlight();
+              updatePlaybackIndicator();
+            }
           }
         }
       }
@@ -3835,7 +5253,9 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
 
   async function refreshProject() {
-    const res = await fetch("/api/project");
+    if (!S.activeProjectKey && S.view !== "editor") return;
+    const q = S.activeProjectKey ? "?project=" + encodeURIComponent(S.activeProjectKey) : "";
+    const res = await fetch("/api/project" + q);
     const data = await res.json();
     if (data.ok) {
       S.project = data.project;
@@ -3849,6 +5269,11 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
   }
 
   window.__impulseStudio = {
+    showProjectsHome,
+    openProject,
+    openNewVideoModal,
+    closeNewVideoModal,
+    loadProjectsList,
     setViewport,
     setSurface,
     setDarkMode,
@@ -3865,6 +5290,7 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
     setSelectedExportFormat: (fmt) => { S.selectedExportFmt = fmt; if (S.stage === "export") renderDrawer(); },
     setHeroCodeOpen: (open) => { S.heroCodeOpen = Boolean(open); updateWorkbenchClass(); if (S.stage === "heroes") renderDrawer(); },
     dismissChecklist: () => { S.checklist.dismissed = true; persistChecklistState(); renderDrawer(); },
+    getProjects: () => S.projects,
     getDrafts: () => ({
       scenes: Object.keys(S.drafts.scenes),
       curate: S.drafts.curate,
@@ -3872,6 +5298,10 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       heroCode: Object.keys(S.drafts.heroCode),
     }),
     getState: () => ({
+      view: S.view,
+      activeProjectKey: S.activeProjectKey,
+      projectCount: S.projects.length,
+      newVideoOpen: S.newVideoOpen,
       surface: S.surface,
       viewport: S.viewport,
       stage: S.stage,
@@ -3890,40 +5320,34 @@ export function renderStudioUiHtml({ title = "Impulse Studio", version = "1.1.0"
       heroCount: S.project?.heroAssets?.length || 0,
       slideCount: S.slidesList.length,
       headTail: S.project?.headTail || null,
-      preview: bridge() ? bridge().getState() : null,
+      preview: S.view === "editor" && bridge() ? bridge().getState() : null,
     }),
   };
 
   async function init() {
     loadChecklistState();
-    const res = await fetch("/api/project");
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed to load project");
-    S.project = data.project;
-    S.catalog = data.catalog;
-    $("projTitle").textContent = S.project.title;
+    await loadProjectsList();
+    const hash = String(window.location.hash || "");
+    const hashMatch = hash.match(/^#project=([^&]+)$/);
+    const hashKey = hashMatch ? decodeURIComponent(hashMatch[1]) : "";
 
-    const am = S.project?.audioMix || {};
-    S.voiceOn = !am.voiceMuted;
-    S.voicePct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.voiceVolume)) ? Number(am.voiceVolume) : 1) * 100)));
-    S.rate = Number.isFinite(Number(am.rate)) ? Number(am.rate) : 1.0;
-    $("selSpeed").value = String(S.rate);
-    S.bgmOn = S.project?.musicMode !== "off" && am.bgmEnabled !== false;
-    S.bgmPct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.bgmVolume)) ? Number(am.bgmVolume) : 1) * 100)));
-    S.sfxOn = am.sfxEnabled !== false;
-    S.sfxPct = Math.max(0, Math.min(100, Math.round((Number.isFinite(Number(am.sfxVolume)) ? Number(am.sfxVolume) : 1) * 100)));
-    S.slidesList = computeExpectedSlidesList();
-
-    updateWorkbenchClass();
-    updateRailDots();
-    renderTimeline();
-    renderDrawer();
-    reloadPreview();
-    setInterval(refreshTelemetry, 350);
+    if (hash === "#projects") {
+      S.view = "projects";
+      syncViewVisibility();
+    } else if (hashKey && S.projects.some((p) => p.projectKey === hashKey)) {
+      await openProject(hashKey, { skipConfirm: true, updateHash: false });
+    } else if (INITIAL_VIEW === "editor" && INITIAL_PROJECT_KEY) {
+      await openProject(INITIAL_PROJECT_KEY, { skipConfirm: true, updateHash: false });
+    } else {
+      S.view = "projects";
+      syncViewVisibility();
+    }
+    setInterval(() => { if (S.view === "editor" && S.project) refreshTelemetry(); }, 350);
     requestAnimationFrame(rafLoop);
   }
 
   init().catch((err) => {
+    showToast("Studio init error: " + err.message);
     drawerBody.innerHTML = '<div class="err-banner">' + esc(err.message) + "</div>";
   });
 })();

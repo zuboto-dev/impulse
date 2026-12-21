@@ -705,6 +705,8 @@ export {
 export {
   startImpulseStudio,
   loadStudioProject,
+  discoverStudioProjects,
+  buildTopicSpecFromPrompt,
   buildStudioCatalog,
   recompileBuildPlayer,
   renderStudioPreviewHtml,

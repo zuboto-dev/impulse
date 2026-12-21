@@ -121,7 +121,7 @@ Usage:
   impulse render --input <topic.json> --out <dir> [options]  (alias of build)
   impulse ingest --from <report.md|html|pdf> [--out topic.json] [--assets-dir <dir>] [options]
   impulse export --dir <buildDir> --format <slides|mp4|webm|gif|pptx|pdf|all> [--out <path>] [options]
-  impulse studio --dir <buildDir> [--port 4892] [--no-open]   (local Impulse Studio UI workbench)
+  impulse studio [--dir <buildDir>] [--workspace <dir>] [--port 4892] [--no-open]   (local Impulse Studio Projects Home & Editor)
   impulse batch --inputs <a.json,b.json|dir> --out <dir> [--concurrency 2] [options]
   impulse audio-daemon [--port 4891] [--idle 900] [--no-preload]
 
@@ -418,19 +418,40 @@ async function main() {
   }
 
   if (cmd === "studio") {
-    const buildDir = argVal("--dir") || (process.argv[3] && !process.argv[3].startsWith("-") ? process.argv[3] : null);
-    if (!buildDir) {
-      printHelp();
-      process.exit(1);
-    }
+    const buildDirArg = argVal("--dir") || (process.argv[3] && !process.argv[3].startsWith("-") ? process.argv[3] : null);
+    const workspaceArg = argVal("--workspace");
     const port = Number(argVal("--port", "4892"));
     const host = argVal("--host", "127.0.0.1");
     if (!["127.0.0.1", "localhost", "::1"].includes(String(host).trim().toLowerCase())) {
       throw new Error(`impulse studio only binds to loopback hosts (127.0.0.1, localhost, ::1); refused --host ${host}`);
     }
     const openBrowser = !hasFlag("--no-open");
-    const studio = await startImpulseStudio({ buildDir: path.resolve(buildDir), host, port, openBrowser });
-    console.log(JSON.stringify({ ok: true, url: studio.url, buildDir: studio.buildDir, version: IMPULSE_VERSION }, null, 2));
+    let resolvedWorkspace = workspaceArg ? path.resolve(workspaceArg) : null;
+    if (!buildDirArg && !resolvedWorkspace) {
+      const distCandidate = path.resolve("dist");
+      try {
+        await fs.access(distCandidate);
+        resolvedWorkspace = distCandidate;
+      } catch {
+        resolvedWorkspace = path.resolve("studio_projects");
+        await fs.mkdir(resolvedWorkspace, { recursive: true });
+      }
+    }
+    const studio = await startImpulseStudio({
+      buildDir: buildDirArg ? path.resolve(buildDirArg) : null,
+      workspaceDir: resolvedWorkspace,
+      host,
+      port,
+      openBrowser,
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      url: studio.url,
+      mode: studio.mode,
+      workspaceDir: studio.workspaceDir,
+      buildDir: studio.buildDir,
+      version: IMPULSE_VERSION,
+    }, null, 2));
     const shutdown = async () => {
       await studio.close().catch(() => {});
       process.exit(0);

@@ -118,6 +118,8 @@ export { ingestReportToTopicSpec, parseMarkdownReport, parseHtmlReport, decodeHt
 export {
   startImpulseStudio,
   loadStudioProject,
+  discoverStudioProjects,
+  buildTopicSpecFromPrompt,
   buildStudioCatalog,
   recompileBuildPlayer,
   renderStudioPreviewHtml,
@@ -1372,6 +1374,12 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const onlyScene = opts.onlyScene ? String(opts.onlyScene).toLowerCase() : null;
   const mountId = opts.mountId || "imp";
   const slug = String(topicSpec.id || "video").replace(/[^a-z0-9_]/gi, "_").toLowerCase();
+  const emitProgress = (stage, label, pct, detail = "") => {
+    if (typeof opts.onProgress === "function") {
+      try { opts.onProgress({ stage, label, pct, detail }); } catch {}
+    }
+  };
+  emitProgress("story", "Planning story & script", 10, topicSpec.title || slug);
 
   // Stage 0: Context Rebuilding & Multi-Part Series Auto-Splitter (runs before Director unless forced single / resuming / already inside a series)
   const splitMode = normalizeSplitMode(opts.split ?? opts.splitMode ?? topicSpec?.splitMode ?? "auto");
@@ -1573,6 +1581,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           vibe,
         });
 
+        emitProgress("storyboard", "Storyboarding & recording narration", 28, `${storyPlan.scenes.length} scenes`);
         console.log(`[Impulse:${slug}] Stage 1B || Stage 2 — Running Cinematographer in parallel with World-Matched TTS & Alignment (ending=${resolvedEndingSpec.id}, tailHold=${resolvedEndingSpec.tailHoldSec}s)...`);
         const tOverlap0 = performance.now();
         let cineResult = null;
@@ -2200,6 +2209,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
       : [];
     if (plannedHeroSpecs.length > 0 && authoredHeroes.length === 0) {
       const tHero0 = performance.now();
+      emitProgress("heroes", "Drawing shared artwork", 48, `${plannedHeroSpecs.length} hero rig(s)`);
       console.log(
         `[Impulse:${slug}] Stage 2.5 — Authoring ${plannedHeroSpecs.length} Shared Hero SVG Rig(s) [${plannedHeroSpecs.map((h) => h.id).join(", ")}] (${heroSpec})...`
       );
@@ -2272,6 +2282,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     const openingHook = String(blueprint.scenes?.[0]?.beats?.[0]?.sentence || blueprint.scenes?.[0]?.narration || "").trim();
     const qaTasks = [];
     let authorEndMs = tStream0;
+    emitProgress("scenes", "Building animated scenes & running Chrome QA", 64, `${blueprint.scenes.length} scenes`);
 
     async function streamWorker() {
       while (!streamAbort && nextIdx < blueprint.scenes.length) {
@@ -2558,6 +2569,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     telemetryLine,
   };
 
+  emitProgress("compile", "Compiling player, slides & cover art", 92, effectiveTitle);
   const pharosEmbed = compilePharosEmbedBundle({ ...baseCompileOpts, audioSrc, assets: embedAssets });
   const standaloneHtml = compileStandalonePlayerHtml({
     ...baseCompileOpts,
@@ -2765,6 +2777,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     },
   };
   await fs.writeFile(path.join(stagesDir, "workflow.json"), JSON.stringify(workflowManifest, null, 2), "utf8");
+  emitProgress("done", "Video ready", 100, effectiveTitle);
   console.log(`[Impulse:${slug}] COMPLETE (${manifest.totalWallSec}s${perfSummary.overlapSavedSec > 0 ? ` | overlapSaved=${perfSummary.overlapSavedSec}s` : ""} | est=$${perfSummary.totalEstimatedCostUsd} | apiEquiv=$${perfSummary.apiEquivalentCostUsd}) -> passed=${manifest.verification.passed} | D/T/M=${totalDeskBad}/${totalTabBad}/${totalMobBad} | missingFacts=${totalMissingFacts} | intake=${intakeBudget} (maxW=${maxActiveWords}, over=${cognitiveOverloadScenes}) | critic=${avgCriticScore ?? "off"} | leaks=${totalLeaks}/${totalChecks} | repairs=${totalRepairs}`);
   return manifest;
 }

@@ -136,6 +136,8 @@ import {
 import {
   startImpulseStudio,
   loadStudioProject,
+  discoverStudioProjects,
+  buildTopicSpecFromPrompt,
   buildStudioCatalog,
 } from "../src/studio-server.mjs";
 import { pathToFileURL } from "node:url";
@@ -4077,6 +4079,456 @@ await test("v1.2 Head/Tail Preset Contract (Video vs Slides) & Local Impulse Stu
     }
   } finally {
     await fs.rm(studioDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 37. v1.3 Studio Projects Home, Workspace Discovery, Multi-Project Switcher & + New Video Creator
+await test("v1.3 Studio Projects Home: workspace discovery, symlink guard, multi-project isolation, + New Video (topic + doc) & live Chrome E2E", async () => {
+  // 1. Prompt -> TopicSpec normalization
+  assert.throws(() => buildTopicSpecFromPrompt({ title: "" }), /title is required/i);
+  const spec = buildTopicSpecFromPrompt({
+    title: "Why Suspension Bridges Survive Earthquakes",
+    notes: "- Cables flex up to 1.8 meters laterally\n- Tuned mass dampers cancel resonance\n- Base isolators absorb ground shear",
+    vibe: "punchy",
+    pace: "story",
+    themeId: "architectural_cutaway",
+  });
+  assert.equal(spec.id, "why_suspension_bridges_survive_earthquakes");
+  assert.equal(spec.facts.length, 3);
+  assert.equal(spec.preferredThemeId, "architectural_cutaway");
+  assert.equal(spec.vibe, "punchy");
+  assert.equal(spec.pace, "story");
+
+  const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-studio-ws-"));
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-studio-outside-"));
+  const sampleSceneA = `function mount_a_s1(root, api) {
+    const st = api.createStage(root, { fill: "#f5edd9", color: "#141413" });
+    const g = api.el("g", {});
+    g.appendChild(api.el("text", { x: 80, y: 120, fill: "#141413", "font-size": 28 }, "Project Alpha"));
+    st.svg.appendChild(g);
+    return { update(S) { st.update(S.viewport); api.reveal(g, S.beat(0)); } };
+  }`;
+  const writeFakeBuild = async (dir, { id, title, themeId = "illustrated_field_manual", durationSec = 42, audioOutOfDate = false } = {}) => {
+    await fs.mkdir(path.join(dir, "stages", "05_scenes"), { recursive: true });
+    await fs.writeFile(path.join(dir, "narration.mp3"), Buffer.alloc(2048, 0x41));
+    await fs.writeFile(path.join(dir, "thumbnail_16x9.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    await fs.writeFile(
+      path.join(dir, "manifest.json"),
+      JSON.stringify({
+        id,
+        title,
+        vibe: "editorial",
+        pace: "short",
+        themeId,
+        durationSec,
+        audioOutOfDate,
+        verification: { passed: true },
+        scenes: [{ id: "s1", shortLabel: "1 · Intro", layout: "editorial-poster", fnName: "mount_a_s1", durationSec, beatStarts: [0.2, 12, 24] }],
+      }, null, 2)
+    );
+    await fs.writeFile(
+      path.join(dir, "scenes.cache.json"),
+      JSON.stringify({
+        blueprint: {
+          title,
+          vibe: "editorial",
+          chosenThemeId: themeId,
+          scenes: [{ id: "s1", shortLabel: "1 · Intro", layout: "editorial-poster", narration: `${title} narration.`, mustShowExact: [] }],
+        },
+        scenesAudio: [{ durationSec, chunks: [], wordMap: {}, beatStarts: [0.2, 12, 24], alignerUsed: "parakeet" }],
+        heroAssets: [],
+        finalScenes: [{ id: "s1", shortLabel: "1 · Intro", layout: "editorial-poster", fnName: "mount_a_s1", code: sampleSceneA, durationSec, beatStarts: [0.2, 12, 24], wordMap: {}, narration: `${title} narration.`, mustShowExact: [], qa: { svgNodes: 40 } }],
+      }, null, 2)
+    );
+  };
+
+  try {
+    await writeFakeBuild(path.join(wsDir, "alpha_film"), { id: "alpha_film", title: "Alpha Optics Film", durationSec: 36 });
+    await writeFakeBuild(path.join(wsDir, "series", "beta_film"), { id: "beta_film", title: "Beta Sound Film", themeId: "architectural_cutaway", durationSec: 54, audioOutOfDate: true });
+    await writeFakeBuild(outsideDir, { id: "secret_outside", title: "Outside Escape Film" });
+    // Symlink inside wsDir pointing outside wsDir MUST be ignored by discovery!
+    try {
+      await fs.symlink(outsideDir, path.join(wsDir, "escape_link"));
+    } catch {}
+
+    // 2. Discovery & symlink escape guard
+    const disc = await discoverStudioProjects(wsDir);
+    assert.equal(disc.projects.length, 2, `Expected 2 in-workspace builds, got ${disc.projects.length}`);
+    assert.ok(!disc.projects.some((p) => p.id === "secret_outside"), "Symlink escaping workspaceDir must be ignored");
+    const alphaMeta = disc.projects.find((p) => p.id === "alpha_film");
+    const betaMeta = disc.projects.find((p) => p.id === "beta_film");
+    assert.ok(alphaMeta && betaMeta && alphaMeta.projectKey && betaMeta.projectKey);
+    assert.equal(betaMeta.audioOutOfDate, true);
+
+    // 3. Multi-project Studio server with injected deterministic mock buildRunner
+    let runnerCalls = 0;
+    const mockBuildRunner = async (topicSpec, opts = {}) => {
+      runnerCalls++;
+      if (String(topicSpec.title || "").includes("FAIL_BUILD")) {
+        throw new Error("Simulated build failure");
+      }
+      opts.onProgress?.({ stage: "story", label: "Planning story & script", pct: 20, detail: topicSpec.title });
+      opts.onProgress?.({ stage: "scenes", label: "Building scenes", pct: 70, detail: "3 scenes" });
+      await new Promise((r) => setTimeout(r, 80));
+      await writeFakeBuild(opts.outDir, {
+        id: topicSpec.id || "created_video",
+        title: topicSpec.title,
+        themeId: opts.theme || topicSpec.preferredThemeId || "illustrated_field_manual",
+        durationSec: 48,
+      });
+      opts.onProgress?.({ stage: "done", label: "Video ready", pct: 100, detail: topicSpec.title });
+      return {
+        id: topicSpec.id,
+        title: topicSpec.title,
+        durationSec: 48,
+        scenes: [{ id: "s1" }],
+        verification: { passed: true },
+      };
+    };
+
+    const studio = await startImpulseStudio({
+      workspaceDir: wsDir,
+      port: 0,
+      openBrowser: false,
+      buildRunner: mockBuildRunner,
+    });
+    const authHeaders = { "Content-Type": "application/json", "X-Impulse-Studio-Token": studio.token };
+
+    try {
+      assert.equal(studio.mode, "projects");
+      const health = await (await fetch(`${studio.url}/api/health`)).json();
+      assert.equal(health.ok, true);
+      assert.equal(health.mode, "projects");
+      assert.equal(health.projectCount, 2);
+
+      // Root HTML must stay 100% self-contained (zero http/https URLs) and include Projects Home markup
+      const homeHtml = await (await fetch(`${studio.url}/`)).text();
+      assert.ok(homeHtml.includes("projectsHome") && homeHtml.includes("newVideoModal"));
+      assert.ok(!/https?:\/\//.test(homeHtml), "Multi-project Studio UI must contain zero external http(s) URLs");
+
+      // List projects & verify thumbnail streaming + traversal rejection
+      const listData = await (await fetch(`${studio.url}/api/projects`)).json();
+      assert.equal(listData.ok, true);
+      assert.equal(listData.projects.length, 2);
+      assert.ok(Array.isArray(listData.catalog?.agents) && listData.catalog.agents.length >= 3);
+
+      const thumbRes = await fetch(`${studio.url}${alphaMeta.thumbUrl}`);
+      assert.equal(thumbRes.status, 200);
+      const badThumbRes = await fetch(`${studio.url}/api/projects/..%2F..%2Fetc/thumb`);
+      assert.equal(badThumbRes.status, 404, "Unknown/traversal project key must return 404");
+
+      // Select Alpha, then edit Beta explicitly via projectKey without mutating Alpha!
+      const selRes = await (await fetch(`${studio.url}/api/projects/select`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ projectKey: alphaMeta.projectKey }),
+      })).json();
+      assert.equal(selRes.ok, true);
+      assert.equal(selRes.project.title, "Alpha Optics Film");
+
+      const editBetaRes = await (await fetch(`${studio.url}/api/curate`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ projectKey: betaMeta.projectKey, title: "Beta Sound Renamed" }),
+      })).json();
+      assert.equal(editBetaRes.ok, true);
+      assert.equal(editBetaRes.project.title, "Beta Sound Renamed");
+
+      // Alpha must remain untouched!
+      const alphaCheck = await (await fetch(`${studio.url}/api/project?project=${encodeURIComponent(alphaMeta.projectKey)}`)).json();
+      assert.equal(alphaCheck.project.title, "Alpha Optics Film", "Project-scoped writes must stay strictly isolated");
+
+      // 1-click Scene Rebuild closes the Needs-rebuild dead end!
+      const makeStaleRes = await (await fetch(`${studio.url}/api/scene/s1`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ projectKey: alphaMeta.projectKey, layout: "hero-chart" }),
+      })).json();
+      assert.deepEqual(makeStaleRes.project.scenesStale, ["s1"]);
+      const blockedExp = await fetch(`${studio.url}/api/export`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ projectKey: alphaMeta.projectKey, format: "slides" }),
+      });
+      assert.equal(blockedExp.status, 409, "Export must block while scenesStale is non-empty");
+
+      const rebuildRes = await fetch(`${studio.url}/api/scene/stale/rebuild`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ projectKey: alphaMeta.projectKey }),
+      });
+      assert.equal(rebuildRes.status, 202);
+      const { job: rbJob } = await rebuildRes.json();
+      let doneRbJob = rbJob;
+      for (let i = 0; i < 40 && doneRbJob.status === "running"; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        doneRbJob = (await (await fetch(`${studio.url}/api/jobs/${rbJob.id}`)).json()).job;
+      }
+      assert.equal(doneRbJob.status, "done", `Scene rebuild job failed: ${doneRbJob.error}`);
+      const afterRbProj = await (await fetch(`${studio.url}/api/project?project=${encodeURIComponent(alphaMeta.projectKey)}`)).json();
+      assert.deepEqual(afterRbProj.project.scenesStale, [], "Scene rebuild must clear scenesStale cleanly");
+      const unblockedExp = await fetch(`${studio.url}/api/export`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ projectKey: alphaMeta.projectKey, format: "slides" }),
+      });
+      assert.equal(unblockedExp.status, 202, "Export must succeed cleanly after in-Studio scene rebuild");
+
+      // + New Video validation: missing title & unsupported file extension must fail fast
+      const noTitleRes = await fetch(`${studio.url}/api/projects/create`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ mode: "topic", title: "" }),
+      });
+      assert.equal(noTitleRes.status, 400);
+
+      const badExtRes = await fetch(`${studio.url}/api/projects/create`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ mode: "file", fileName: "malware.exe", sourceText: "hi" }),
+      });
+      assert.equal(badExtRes.status, 400);
+
+      const seriesSplitRes = await fetch(`${studio.url}/api/projects/create`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ mode: "topic", title: "Series Attempt", split: "series" }),
+      });
+      assert.equal(seriesSplitRes.status, 400, "Studio create endpoint must reject non-single split modes");
+
+      const emptySplitRes = await fetch(`${studio.url}/api/projects/create`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ mode: "topic", title: "Empty Split Attempt", split: "   " }),
+      });
+      assert.equal(emptySplitRes.status, 400, "Studio create endpoint must reject empty/whitespace split values");
+
+      // Standalone --dir mode discovery must persist newly created videos under <build>/studio_projects/ across restarts
+      const standaloneChildDir = path.join(wsDir, "alpha_film", "studio_projects", "child_after_restart");
+      await writeFakeBuild(standaloneChildDir, { id: "child_after_restart", title: "Child After Restart" });
+      const standaloneDisc = await discoverStudioProjects(path.join(wsDir, "alpha_film"));
+      assert.ok(
+        standaloneDisc.projects.some((p) => p.id === "alpha_film") &&
+          standaloneDisc.projects.some((p) => p.id === "child_after_restart"),
+        "Standalone --dir discovery must keep both root build and studio_projects/ children across restarts"
+      );
+      await fs.rm(path.join(wsDir, "alpha_film", "studio_projects"), { recursive: true, force: true });
+
+      // + New Video (Document .md upload mode)
+      const docCreateRes = await fetch(`${studio.url}/api/projects/create`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          mode: "file",
+          fileName: "bridge_notes.md",
+          sourceText: "# Suspension Bridges\n\n- Cables flex 1.8m laterally during quakes.\n- Base isolators cut peak shear by 62%.\n",
+          pace: "story",
+          vibe: "editorial",
+          ttsProvider: "kokoro",
+          voice: "af_heart",
+        }),
+      });
+      assert.equal(docCreateRes.status, 202);
+      const { job: docJob } = await docCreateRes.json();
+      let doneDocJob = docJob;
+      for (let i = 0; i < 40 && doneDocJob.status === "running"; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        doneDocJob = (await (await fetch(`${studio.url}/api/jobs/${docJob.id}`)).json()).job;
+      }
+      assert.equal(doneDocJob.status, "done", `Document create failed: ${doneDocJob.error}`);
+      assert.ok(doneDocJob.result?.projectKey, "Created document video must register a projectKey");
+      assert.equal(doneDocJob.result.title, "Suspension Bridges");
+
+      // Dismiss completed build banner
+      const disRes = await fetch(`${studio.url}/api/jobs/${docJob.id}/dismiss`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({}),
+      });
+      assert.equal(disRes.status, 200);
+
+      // Failed build must clean up empty directory and record error status
+      const failCreateRes = await fetch(`${studio.url}/api/projects/create`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ mode: "topic", title: "FAIL_BUILD Broken Video" }),
+      });
+      assert.equal(failCreateRes.status, 202);
+      const { job: failJob } = await failCreateRes.json();
+      let doneFailJob = failJob;
+      for (let i = 0; i < 40 && doneFailJob.status === "running"; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        doneFailJob = (await (await fetch(`${studio.url}/api/jobs/${failJob.id}`)).json()).job;
+      }
+      assert.equal(doneFailJob.status, "error");
+      assert.ok(/Simulated build failure/.test(doneFailJob.error || ""));
+      assert.equal(
+        await fs.access(path.join(wsDir, "fail_build_broken_video")).then(() => true, () => false),
+        false,
+        "Failed build without scenes.cache.json must remove partial directory"
+      );
+
+      // 4. Live Headless Chrome E2E: Projects Home -> Open Project -> Back to Projects Home -> + New Video -> Auto-Open!
+      const chromeBin = detectChromeBinary();
+      if (chromeBin) {
+        const chromeDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "imp-studio-home-e2e-"));
+        const chromeProc = spawn(chromeBin, [
+          "--headless=new", "--no-first-run", "--disable-gpu", "--remote-debugging-port=0",
+          `--user-data-dir=${chromeDataDir}`, ...getChromeSandboxArgs(), "about:blank",
+        ], { stdio: ["ignore", "pipe", "pipe"] });
+        let browserWs = null;
+        let pageWs = null;
+        try {
+          const wsUrl = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("Chrome launch timeout")), 10000);
+            chromeProc.stderr.on("data", (d) => {
+              const m = String(d).match(/DevTools listening on (ws:\/\/[^\s]+)/);
+              if (m) { clearTimeout(timer); resolve(m[1]); }
+            });
+          });
+          let cdpSeq = 0;
+          const openCdp = async (url) => {
+            const ws = new WebSocket(url);
+            await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+            const pending = new Map();
+            ws.addEventListener("message", (ev) => {
+              const msg = JSON.parse(String(ev.data));
+              if (msg.id && pending.has(msg.id)) {
+                const { resolve, reject } = pending.get(msg.id);
+                pending.delete(msg.id);
+                if (msg.error) reject(new Error(msg.error.message));
+                else resolve(msg.result);
+              }
+            });
+            return {
+              ws,
+              send: (method, params = {}) => new Promise((resolve, reject) => {
+                const id = ++cdpSeq;
+                pending.set(id, { resolve, reject });
+                ws.send(JSON.stringify({ id, method, params }));
+              }),
+            };
+          };
+          const bCdp = await openCdp(wsUrl);
+          browserWs = bCdp.ws;
+          // Clear activeProjectKey on server first so `/` opens directly in Projects Home
+          await fetch(`${studio.url}/api/projects/select`, {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify({ projectKey: null }),
+          });
+          const { targetId } = await bCdp.send("Target.createTarget", { url: studio.url });
+          const targets = await (await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "/json/list"))).json();
+          const pTarget = targets.find((t) => t.id === targetId);
+          const pCdp = await openCdp(pTarget.webSocketDebuggerUrl);
+          pageWs = pCdp.ws;
+          await pCdp.send("Runtime.enable");
+          await new Promise((r) => setTimeout(r, 800));
+
+          const e2eRes = await pCdp.send("Runtime.evaluate", {
+            awaitPromise: true,
+            returnByValue: true,
+            expression: `(async () => {
+              const initial = {
+                view: window.__impulseStudio.getState().view,
+                cardCount: document.querySelectorAll(".proj-card").length,
+                homeVisible: !document.getElementById("projectsHome").classList.contains("view-hidden"),
+              };
+              // Click first project card -> opens Editor
+              document.querySelector(".proj-card").click();
+              for (let i = 0; i < 20; i++) {
+                await new Promise((r) => setTimeout(r, 60));
+                if (window.__impulseStudio.getState().view === "editor") break;
+              }
+              const afterOpen = {
+                view: window.__impulseStudio.getState().view,
+                title: window.__impulseStudio.getState().title,
+                editorVisible: !document.getElementById("studioApp").classList.contains("view-hidden"),
+                railExportBtns: document.querySelectorAll('[data-stage="export"]').length,
+                storyDrawerW: Math.round(document.getElementById("drawer").getBoundingClientRect().width),
+                storyStageLeft: Math.round(document.querySelector(".stage-col").getBoundingClientRect().left),
+              };
+              // Switch to Code tab -> drawer width and canvas left edge MUST NOT shift!
+              window.__impulseStudio.setStage("code");
+              await new Promise((r) => setTimeout(r, 50));
+              const afterCodeStage = {
+                codeDrawerW: Math.round(document.getElementById("drawer").getBoundingClientRect().width),
+                codeStageLeft: Math.round(document.querySelector(".stage-col").getBoundingClientRect().left),
+              };
+              // Reselecting the ALREADY open project MUST NOT discard unsaved code drafts!
+              const curKey = window.__impulseStudio.getState().activeProjectKey;
+              const codeEd = document.getElementById("txtSceneCode");
+              codeEd.value = codeEd.value + "\\n// unsaved draft";
+              codeEd.dispatchEvent(new Event("input", { bubbles: true }));
+              await window.__impulseStudio.openProject(curKey);
+              const draftPreservedOnReselect = window.__impulseStudio.getDrafts().code.length === 1;
+              document.getElementById("btnDiscardCode").click();
+              // Top-bar Export button toggles Export open and closed cleanly
+              document.getElementById("btnJumpExport").click();
+              const stageAfterExpClick1 = window.__impulseStudio.getState().stage;
+              document.getElementById("btnJumpExport").click();
+              const stageAfterExpClick2 = window.__impulseStudio.getState().stage;
+              // Click Projects Home button -> returns to gallery and stops preview
+              document.getElementById("btnProjectsHome").click();
+              for (let i = 0; i < 20; i++) {
+                await new Promise((r) => setTimeout(r, 60));
+                if (window.__impulseStudio.getState().view === "projects") break;
+              }
+              const afterHome = {
+                view: window.__impulseStudio.getState().view,
+                frameCleared: document.getElementById("previewFrame").src === "about:blank",
+              };
+              // Click + New Video, fill Topic form, submit -> auto-opens created video in Editor!
+              document.getElementById("btnNewVideoHome").click();
+              document.getElementById("nvTitle").value = "Earthquake Bridges Live";
+              document.getElementById("nvNotes").value = "- Cables flex 1.8m\\n- Base isolators cut shear 62%";
+              document.getElementById("btnCreateVideoSubmit").click();
+              for (let i = 0; i < 40; i++) {
+                await new Promise((r) => setTimeout(r, 120));
+                if (window.__impulseStudio.getState().view === "editor" && window.__impulseStudio.getState().title === "Earthquake Bridges Live") break;
+              }
+              const afterCreate = {
+                view: window.__impulseStudio.getState().view,
+                title: window.__impulseStudio.getState().title,
+                projectCount: window.__impulseStudio.getState().projectCount,
+                modalClosed: !window.__impulseStudio.getState().newVideoOpen,
+              };
+              return { initial, afterOpen, afterCodeStage, draftPreservedOnReselect, stageAfterExpClick1, stageAfterExpClick2, afterHome, afterCreate };
+            })()`,
+          });
+          assert.ok(!e2eRes.exceptionDetails, `Chrome Home E2E exception: ${JSON.stringify(e2eRes.exceptionDetails)}`);
+          const e2e = e2eRes.result.value;
+          assert.equal(e2e.initial.view, "projects", "Workspace mode must open on Projects Home");
+          assert.equal(e2e.initial.homeVisible, true);
+          assert.equal(e2e.initial.cardCount, 3, "Gallery must render Alpha + Beta + Suspension Bridges");
+          assert.equal(e2e.afterOpen.view, "editor", "Clicking a project card must open the Studio Editor");
+          assert.equal(e2e.afterOpen.editorVisible, true);
+          assert.equal(e2e.afterOpen.railExportBtns, 0, "Left rail must not duplicate Export button");
+          assert.equal(e2e.afterCodeStage.codeDrawerW, e2e.afterOpen.storyDrawerW, "Code stage must keep uniform drawer width (zero layout shift)");
+          assert.equal(e2e.afterCodeStage.codeStageLeft, e2e.afterOpen.storyStageLeft, "Switching to Code stage must not relocate canvas");
+          assert.equal(e2e.draftPreservedOnReselect, true, "Reselecting the already-open project must preserve unsaved code drafts");
+          assert.equal(e2e.stageAfterExpClick1, "export", "Top-bar Export button must open Export drawer");
+          assert.equal(e2e.stageAfterExpClick2, "code", "Clicking active top-bar Export button must toggle back to previous stage");
+          assert.equal(e2e.afterHome.view, "projects", "Clicking Projects Home must return to gallery");
+          assert.equal(e2e.afterHome.frameCleared, true, "Returning to Projects Home must clear preview iframe so audio stops");
+          assert.equal(e2e.afterCreate.view, "editor", "Completed + New Video build must auto-open in Studio Editor");
+          assert.equal(e2e.afterCreate.title, "Earthquake Bridges Live");
+          assert.equal(e2e.afterCreate.projectCount, 4);
+          assert.equal(e2e.afterCreate.modalClosed, true);
+        } finally {
+          try { pageWs?.close(); } catch {}
+          try { browserWs?.close(); } catch {}
+          chromeProc.kill("SIGKILL");
+          await fs.rm(chromeDataDir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+      assert.ok(runnerCalls >= 3, `Expected mock buildRunner invocations, got ${runnerCalls}`);
+    } finally {
+      await studio.close();
+    }
+  } finally {
+    await fs.rm(wsDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(outsideDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 

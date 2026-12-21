@@ -39,10 +39,27 @@ import { compileStandalonePlayerHtml, compilePharosEmbedBundle } from "./player-
 import { exportImpulseVideo } from "./exporter-video.mjs";
 import { exportImpulsePptx, exportImpulsePdf } from "./exporter-deck.mjs";
 import { exportImpulseSlides, compileSlidesDeckBundle, compileStandaloneSlidesHtml } from "./exporter-slides.mjs";
+import { ingestReportToTopicSpec } from "./ingest.mjs";
+import { detectEnvironmentTools, normalizeAgentSpec } from "./adapters.mjs";
 import { renderStudioUiHtml } from "./studio-ui.mjs";
 
 const STUDIO_VERSION = "1.1.0";
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_CREATE_JSON_BODY_BYTES = 18 * 1024 * 1024;
+const MAX_UPLOAD_FILE_BYTES = 12 * 1024 * 1024;
+const ALLOWED_UPLOAD_EXTS = new Set([".md", ".markdown", ".html", ".htm", ".pdf", ".txt"]);
+const DISCOVERY_SKIP_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".tmp",
+  ".tmp_studio_audio",
+  "qa",
+  "exports",
+  "stages",
+  "assets",
+  "source",
+  ".wrangler",
+]);
 const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
 function assertLoopbackHost(rawHost) {
@@ -319,14 +336,17 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
-function readRequestJson(req) {
+function readRequestJson(req, maxBytes = MAX_JSON_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    const limitMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
     req.on("data", (chunk) => {
       total += chunk.length;
-      if (total > MAX_JSON_BODY_BYTES) {
-        reject(new Error("Request payload exceeds 2 MB limit"));
+      if (total > maxBytes) {
+        const err = new Error(`Request payload exceeds ${limitMb} MB limit`);
+        err.statusCode = 413;
+        reject(err);
         req.destroy();
         return;
       }
@@ -467,7 +487,7 @@ function buildTimelineFromCache(cache, manifest) {
   };
 }
 
-async function listLocalAssetsMap(absBuildDir, urlPrefix = "/assets") {
+async function listLocalAssetsMap(absBuildDir, urlPrefix = "/assets", querySuffix = "") {
   const map = {};
   const assetsDir = path.join(absBuildDir, "assets");
   try {
@@ -477,7 +497,7 @@ async function listLocalAssetsMap(absBuildDir, urlPrefix = "/assets") {
       const st = await fs.stat(full).catch(() => null);
       if (!st || !st.isFile()) continue;
       const stem = path.parse(fname).name;
-      const url = `${urlPrefix}/${encodeURIComponent(fname)}`;
+      const url = `${urlPrefix}/${encodeURIComponent(fname)}${querySuffix}`;
       map[stem] = url;
       map[fname] = url;
       map[`./assets/${fname}`] = url;
@@ -645,7 +665,7 @@ function describeExportFile(fileName, projectTitle) {
   };
 }
 
-async function listExportFiles(absBuildDir, projectTitle = "") {
+async function listExportFiles(absBuildDir, projectTitle = "", querySuffix = "") {
   const exportsDir = path.join(absBuildDir, "exports");
   try {
     const entries = await fs.readdir(exportsDir);
@@ -662,7 +682,7 @@ async function listExportFiles(absBuildDir, projectTitle = "") {
         ext: path.extname(name).slice(1).toLowerCase(),
         bytes: st.size,
         updatedAt: st.mtime.toISOString(),
-        url: `/exports/${encodeURIComponent(name)}`,
+        url: `/exports/${encodeURIComponent(name)}${querySuffix}`,
       });
     }
     return out;
@@ -671,12 +691,225 @@ async function listExportFiles(absBuildDir, projectTitle = "") {
   }
 }
 
+function slugifyProjectId(raw) {
+  return String(raw || "video")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 44) || "video";
+}
+
+function makeProjectKey(absWorkspaceDir, absDir) {
+  const rel = path.relative(absWorkspaceDir, absDir);
+  if (rel === "") return "root";
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+    const posixRel = rel.split(path.sep).join("/");
+    return Buffer.from(posixRel, "utf8").toString("base64url");
+  }
+  return `ext_${crypto.createHash("sha256").update(absDir).digest("hex").slice(0, 12)}`;
+}
+
+async function readProjectSummary(absDir, projectKey, absWorkspaceDir) {
+  const cachePath = path.join(absDir, "scenes.cache.json");
+  const manifestPath = path.join(absDir, "manifest.json");
+  const [cacheStat, manifest] = await Promise.all([
+    fs.stat(cachePath).catch(() => null),
+    readJsonSafe(manifestPath),
+  ]);
+  if (!cacheStat || !cacheStat.isFile()) return null;
+
+  let fallbackCache = null;
+  if (!manifest || !manifest.title || !Array.isArray(manifest.scenes)) {
+    fallbackCache = await readJsonSafe(cachePath);
+  }
+  const scenesCount = Array.isArray(manifest?.scenes)
+    ? manifest.scenes.length
+    : (Array.isArray(fallbackCache?.finalScenes) ? fallbackCache.finalScenes.length : 0);
+  if (scenesCount === 0) return null;
+
+  const title = String(manifest?.title || fallbackCache?.blueprint?.title || path.basename(absDir)).trim();
+  const themeId =
+    normalizeThemeId(manifest?.themeId || fallbackCache?.blueprint?.chosenThemeId || fallbackCache?.blueprint?.chosenTheme?.id) ||
+    "architectural_cutaway";
+  const themeSpec = getThemeSpec(themeId);
+  const vibe = normalizeVibe(manifest?.vibe || fallbackCache?.blueprint?.vibe || "editorial");
+  const pace = manifest?.pace || (scenesCount >= 5 ? "story" : "short");
+  const durationSec = Number(manifest?.durationSec) ||
+    (Array.isArray(fallbackCache?.finalScenes)
+      ? Number(fallbackCache.finalScenes.reduce((a, s) => a + (Number(s?.durationSec) || 0), 0).toFixed(1))
+      : 0);
+  const heroCount = Array.isArray(manifest?.heroAssets)
+    ? manifest.heroAssets.length
+    : (Array.isArray(fallbackCache?.heroAssets) ? fallbackCache.heroAssets.length : 0);
+  const hasThumb16 = fsSync.existsSync(path.join(absDir, "thumbnail_16x9.jpg"));
+  const manStat = await fs.stat(manifestPath).catch(() => null);
+  const mtimeMs = Math.max(cacheStat.mtimeMs, manStat?.mtimeMs || 0);
+
+  const rel = path.relative(absWorkspaceDir, absDir);
+  const relParts = !rel.startsWith("..") && !path.isAbsolute(rel) && rel
+    ? rel.split(path.sep)
+    : [];
+  const folder = relParts.length >= 2 ? relParts[0] : "Projects";
+
+  return {
+    projectKey,
+    id: manifest?.id || path.basename(absDir),
+    title,
+    folder,
+    themeId: themeSpec.id,
+    themeName: themeSpec.name,
+    themeBackdrop: themeSpec.backdrop || "#f5f4f0",
+    themeAccent: themeSpec.toneLock?.accentPrimary || "#0f766e",
+    vibe,
+    pace,
+    durationSec,
+    sceneCount: scenesCount,
+    heroCount,
+    hasThumb16,
+    thumbUrl: hasThumb16 ? `/api/projects/${encodeURIComponent(projectKey)}/thumb` : null,
+    qaPassed: manifest?.verification?.passed ?? null,
+    audioOutOfDate: Boolean(manifest?.audioOutOfDate),
+    scenesStaleCount: Array.isArray(manifest?.scenesStale) ? manifest.scenesStale.length : 0,
+    updatedAt: new Date(mtimeMs).toISOString(),
+    _mtimeMs: mtimeMs,
+  };
+}
+
+/**
+ * Safely discovers valid Impulse builds (`scenes.cache.json`) inside `workspaceDir` (bounded depth,
+ * symlink-escape guarded) plus optional explicit `extraDirs`. Returns lightweight gallery cards
+ * and an opaque `projectKey -> absDir` registry.
+ */
+export async function discoverStudioProjects(workspaceDir, { extraDirs = [], maxDepth = 3 } = {}) {
+  const absWorkspace = path.resolve(workspaceDir || ".");
+  const realWorkspace = await fs.realpath(absWorkspace).catch(() => absWorkspace);
+  const seenRealDirs = new Set();
+  const registry = new Map();
+  const foundDirs = [];
+
+  async function addCandidateDir(absDir, { allowOutside = false } = {}) {
+    const resolved = path.resolve(absDir);
+    const realDir = await fs.realpath(resolved).catch(() => null);
+    if (!realDir) return;
+    if (!allowOutside && realDir !== realWorkspace && !realDir.startsWith(realWorkspace + path.sep)) {
+      return;
+    }
+    if (seenRealDirs.has(realDir)) return;
+    if (!fsSync.existsSync(path.join(realDir, "scenes.cache.json"))) return;
+    seenRealDirs.add(realDir);
+    foundDirs.push({ absDir: realDir, allowOutside });
+  }
+
+  async function walk(curDir, depth) {
+    if (depth > maxDepth) return;
+    const realCur = await fs.realpath(curDir).catch(() => null);
+    if (!realCur || (realCur !== realWorkspace && !realCur.startsWith(realWorkspace + path.sep))) {
+      return;
+    }
+    if (fsSync.existsSync(path.join(realCur, "scenes.cache.json"))) {
+      await addCandidateDir(realCur);
+      // In standalone `--dir` mode, new videos created in Studio live under `<build>/studio_projects/`.
+      if (depth === 0) {
+        const subStudioDir = path.join(realCur, "studio_projects");
+        if (fsSync.existsSync(subStudioDir)) {
+          await walk(subStudioDir, depth + 1);
+        }
+      }
+      return;
+    }
+    if (depth === maxDepth) return;
+    let entries;
+    try {
+      entries = await fs.readdir(realCur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      if (ent.name.startsWith(".") || DISCOVERY_SKIP_DIRS.has(ent.name)) continue;
+      await walk(path.join(realCur, ent.name), depth + 1);
+    }
+  }
+
+  for (const extra of Array.isArray(extraDirs) ? extraDirs : []) {
+    if (extra) await addCandidateDir(extra, { allowOutside: true });
+  }
+  if (fsSync.existsSync(realWorkspace)) {
+    await walk(realWorkspace, 0);
+  }
+
+  const summaries = [];
+  for (const { absDir } of foundDirs) {
+    const key = makeProjectKey(realWorkspace, absDir);
+    const summary = await readProjectSummary(absDir, key, realWorkspace);
+    if (!summary) continue;
+    registry.set(key, absDir);
+    summaries.push(summary);
+  }
+
+  summaries.sort((a, b) => (b._mtimeMs || 0) - (a._mtimeMs || 0) || a.title.localeCompare(b.title));
+  const projects = summaries.map(({ _mtimeMs: _omit, ...rest }) => rest);
+  return { projects, registry };
+}
+
+/**
+ * Converts a browser "+ New Video" topic prompt into a clean, ready-to-build Impulse TopicSpec.
+ */
+export function buildTopicSpecFromPrompt({
+  title,
+  notes = "",
+  facts = null,
+  domain = "",
+  vibe = "editorial",
+  themeId = "",
+  pace = "story",
+  sceneCount = null,
+} = {}) {
+  const cleanTitle = String(title || "").trim();
+  if (!cleanTitle) throw new Error("Video title is required");
+  const rawNotes = String(notes || "").trim();
+  let parsedFacts = [];
+  if (Array.isArray(facts) && facts.length > 0) {
+    parsedFacts = facts.map((f) => String(f || "").trim()).filter(Boolean).slice(0, 8);
+  } else if (rawNotes) {
+    const lines = rawNotes
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-*•+]|\d+[.)])\s+/, "").trim())
+      .filter((l) => l.length >= 6);
+    if (lines.length >= 2) {
+      parsedFacts = lines.slice(0, 8);
+    } else {
+      parsedFacts = rawNotes
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 8)
+        .slice(0, 8);
+    }
+  }
+  const normTheme = themeId && themeId !== "auto" ? normalizeThemeId(themeId) : null;
+  const normVibe = normalizeVibe(vibe || "editorial");
+  const normPace = pace === "short" ? "short" : "story";
+  const spec = {
+    id: slugifyProjectId(cleanTitle),
+    title: cleanTitle,
+    domain: String(domain || "general").trim() || "general",
+    vibe: normVibe,
+    pace: normPace,
+    facts: parsedFacts,
+    context: rawNotes || `Create a clear, concrete visual explainer about: ${cleanTitle}`,
+  };
+  if (normTheme) spec.preferredThemeId = normTheme;
+  if (Number(sceneCount) >= 2 && Number(sceneCount) <= 6) spec.sceneCount = Number(sceneCount);
+  return spec;
+}
+
 /**
  * Loads a build directory into a clean, Studio-ready normalized project payload.
  * Works seamlessly on v1.2+ stage builds AND legacy v1.0/v1.1 build directories.
  */
-export async function loadStudioProject(buildDir) {
+export async function loadStudioProject(buildDir, { projectKey = "" } = {}) {
   const absBuildDir = path.resolve(buildDir);
+  const querySuffix = projectKey ? `?project=${encodeURIComponent(projectKey)}` : "";
   const cachePath = path.join(absBuildDir, "scenes.cache.json");
   if (!fsSync.existsSync(cachePath)) {
     throw new Error(`No Impulse build found (missing scenes.cache.json in ${absBuildDir})`);
@@ -760,11 +993,11 @@ export async function loadStudioProject(buildDir) {
       usedInScenes: Array.isArray(h.usedInScenes) ? h.usedInScenes : [],
       svgNodes: h.svgNodes || 0,
       code: String(h.code || ""),
-      previewUrl: fsSync.existsSync(previewFile) ? `/media/hero/${encodeURIComponent(h.id)}` : null,
+      previewUrl: fsSync.existsSync(previewFile) ? `/media/hero/${encodeURIComponent(h.id)}${querySuffix}` : null,
     };
   });
 
-  const exportsList = await listExportFiles(absBuildDir, title);
+  const exportsList = await listExportFiles(absBuildDir, title, querySuffix);
   const audioPeaks = await computeAudioPeaks(absBuildDir, timeline, 160);
   const hasStagesDir = fsSync.existsSync(path.join(absBuildDir, "stages"));
   const hasNarration = fsSync.existsSync(path.join(absBuildDir, "narration.mp3"));
@@ -774,6 +1007,7 @@ export async function loadStudioProject(buildDir) {
 
   return {
     version: STUDIO_VERSION,
+    ...(projectKey ? { projectKey } : {}),
     buildDir: absBuildDir,
     id: manifest?.id || path.basename(absBuildDir),
     title,
@@ -805,7 +1039,7 @@ export async function loadStudioProject(buildDir) {
     durationSec: timeline.durationSec,
     hasStagesDir,
     hasNarration,
-    thumb16Url: hasThumb16 ? "/media/thumb/16x9" : null,
+    thumb16Url: hasThumb16 ? `/media/thumb/16x9${querySuffix}` : null,
     headTail: {
       video: { head: resolvedHT.video.head, tail: resolvedHT.video.tail },
       slides: {
@@ -829,7 +1063,27 @@ export async function loadStudioProject(buildDir) {
   };
 }
 
+let cachedStudioEnvTools = null;
+function getStudioEnvTools() {
+  if (!cachedStudioEnvTools) {
+    try {
+      cachedStudioEnvTools = detectEnvironmentTools();
+    } catch {
+      cachedStudioEnvTools = { claudeCli: false, codexCli: false, geminiCli: false, ollamaCli: false };
+    }
+  }
+  return cachedStudioEnvTools;
+}
+
 export function buildStudioCatalog() {
+  const env = getStudioEnvTools();
+  const agents = [
+    { id: "claude:opus:low", name: "Claude Opus", detail: "Recommended · Local CLI", available: Boolean(env.claudeCli) },
+    { id: "codex", name: "Codex", detail: "Fast · Local CLI", available: Boolean(env.codexCli) },
+    { id: "gemini:gemini-2.5-pro:low", name: "Gemini Pro", detail: "Local CLI", available: Boolean(env.geminiCli) },
+    { id: "ollama:gemma4:12b", name: "Local Ollama", detail: "Free · Local model", available: Boolean(env.ollamaCli || process.env.IMPULSE_OLLAMA_URL) },
+  ];
+  const defaultAgent = (agents.find((a) => a.available) || agents[0]).id;
   return {
     themes: ALL_THEME_IDS.map((id) => {
       const t = IMPULSE_THEMES[id];
@@ -885,6 +1139,12 @@ export function buildStudioCatalog() {
       keyName: b.keyName,
       timbre: b.timbre,
     })),
+    agents,
+    defaultAgent,
+    pacePresets: [
+      { id: "story", name: "Story (~90–120s)", detail: "5–6 calm scenes with shared hero artwork" },
+      { id: "short", name: "Short (~60s)", detail: "3–4 brisk scenes" },
+    ],
   };
 }
 
@@ -959,14 +1219,15 @@ export async function recompileBuildPlayer(buildDir) {
 /**
  * Compiles live preview HTML for either `"video"` or `"slides"` surface using live Studio overrides.
  */
-export async function renderStudioPreviewHtml(buildDir, { surface = "video", viewport = "desktop", dark = false } = {}) {
+export async function renderStudioPreviewHtml(buildDir, { surface = "video", viewport = "desktop", dark = false, projectKey = "" } = {}) {
   const absBuildDir = path.resolve(buildDir);
+  const querySuffix = projectKey ? `?project=${encodeURIComponent(projectKey)}` : "";
   const cache = await readJsonSafe(path.join(absBuildDir, "scenes.cache.json"));
   const manifest = (await readJsonSafe(path.join(absBuildDir, "manifest.json"))) || {};
-  const project = await loadStudioProject(absBuildDir);
+  const project = await loadStudioProject(absBuildDir, { projectKey });
   const themeSpec = getThemeSpec(project.themeId);
   const timeline = buildTimelineFromCache(cache, manifest);
-  const assets = await listLocalAssetsMap(absBuildDir, "/assets");
+  const assets = await listLocalAssetsMap(absBuildDir, "/assets", querySuffix);
   const vp = ["desktop", "tablet", "mobile"].includes(viewport) ? viewport : "desktop";
 
   if (surface === "slides") {
@@ -990,7 +1251,7 @@ export async function renderStudioPreviewHtml(buildDir, { surface = "video", vie
       themeWin: themeSpec.toneLock?.winColor || "#2dd4bf",
       vibe: project.vibe,
       defaultViewport: vp,
-      audioSrc: project.hasNarration ? "/media/narration.mp3" : "",
+      audioSrc: project.hasNarration ? `/media/narration.mp3${querySuffix}` : "",
       coverDataUri,
       hookLine: manifest?.thumbnailHook?.subline || project.hookStrategy || "",
       keyMetric: manifest?.thumbnailHook?.heroMetric || "",
@@ -1027,7 +1288,7 @@ export async function renderStudioPreviewHtml(buildDir, { surface = "video", vie
     endingArchetype: project.headTail.video.tail,
     musicMode: project.musicMode,
     defaultViewport: vp,
-    audioSrc: project.hasNarration ? "/media/narration.mp3" : "",
+    audioSrc: project.hasNarration ? `/media/narration.mp3${querySuffix}` : "",
     posterDesktop: "",
     posterMobile: "",
     assets,
@@ -1047,27 +1308,78 @@ export async function renderStudioPreviewHtml(buildDir, { surface = "video", vie
 
 /**
  * Starts the zero-dependency local Impulse Studio HTTP server bound strictly to 127.0.0.1.
+ * Supports both:
+ *   - Multi-project Projects Home mode (`workspaceDir` -> opens Projects Home gallery + "+ New Video")
+ *   - Direct-project Editor mode (`buildDir` -> opens straight in the Editor while still allowing Projects Home)
  */
 export async function startImpulseStudio({
-  buildDir,
+  buildDir = null,
+  workspaceDir = null,
   host = "127.0.0.1",
   port = 4892,
   openBrowser = false,
+  buildRunner = null,
 } = {}) {
-  if (!buildDir) throw new Error("startImpulseStudio requires `buildDir`");
+  if (!buildDir && !workspaceDir) {
+    throw new Error("startImpulseStudio requires `workspaceDir` or `buildDir`");
+  }
   const safeHost = assertLoopbackHost(host);
-  const absBuildDir = path.resolve(buildDir);
-  // Validate buildDir upfront so bad paths fail fast
-  await loadStudioProject(absBuildDir);
+  const absBuildDirInitial = buildDir ? path.resolve(buildDir) : null;
+  if (absBuildDirInitial) {
+    // Validate explicit buildDir upfront so bad paths fail fast
+    await loadStudioProject(absBuildDirInitial);
+  }
+
+  let absWorkspaceDir;
+  if (workspaceDir) {
+    absWorkspaceDir = path.resolve(workspaceDir);
+  } else {
+    const cwdDist = path.resolve("dist");
+    const realInit = await fs.realpath(absBuildDirInitial).catch(() => absBuildDirInitial);
+    const realDist = fsSync.existsSync(cwdDist) ? await fs.realpath(cwdDist).catch(() => cwdDist) : null;
+    if (realDist && (realInit === realDist || realInit.startsWith(realDist + path.sep))) {
+      absWorkspaceDir = cwdDist;
+    } else {
+      absWorkspaceDir = absBuildDirInitial;
+    }
+  }
+  await fs.mkdir(absWorkspaceDir, { recursive: true });
+  const realWorkspaceDir = await fs.realpath(absWorkspaceDir).catch(() => absWorkspaceDir);
+
+  const initialMode = absBuildDirInitial ? "editor" : "projects";
+  const extraDirs = absBuildDirInitial ? [absBuildDirInitial] : [];
+  let projectRegistry = new Map();
+  let cachedProjects = [];
+  let activeProjectKey = null;
+
+  async function refreshProjects() {
+    const { projects, registry } = await discoverStudioProjects(realWorkspaceDir, { extraDirs });
+    projectRegistry = registry;
+    cachedProjects = projects;
+    return projects;
+  }
+
+  await refreshProjects();
+  if (absBuildDirInitial) {
+    const realInit = await fs.realpath(absBuildDirInitial).catch(() => absBuildDirInitial);
+    for (const [k, dir] of projectRegistry.entries()) {
+      if (dir === realInit) {
+        activeProjectKey = k;
+        break;
+      }
+    }
+  }
 
   const studioToken = crypto.randomBytes(24).toString("hex");
   let actualPort = Number(port) || 0;
   const jobs = new Map();
-  let mutateChain = Promise.resolve();
+  const mutateChains = new Map();
   let exportChain = Promise.resolve();
-  const serializeMutation = (fn) => {
-    const p = mutateChain.then(fn, fn);
-    mutateChain = p.catch(() => {});
+
+  const serializeMutationFor = (targetDir, fn) => {
+    const prev = mutateChains.get(targetDir) || Promise.resolve();
+    const p = prev.then(fn, fn);
+    mutateChains.set(targetDir, p.catch(() => {}));
     return p;
   };
   const serializeExport = (fn) => {
@@ -1113,11 +1425,58 @@ export async function startImpulseStudio({
       startedAt: new Date().toISOString(),
       finishedAt: null,
       meta,
+      progress: kind === "create"
+        ? { stage: "init", label: "Preparing project…", pct: 4, detail: meta.title || "", stagesDone: [] }
+        : null,
+      dismissed: false,
       result: null,
       error: null,
     };
     jobs.set(id, job);
     return job;
+  }
+
+  async function resolveProjectTarget(reqUrl, body = null) {
+    const requestedKey = String(reqUrl.searchParams.get("project") || body?.projectKey || "").trim();
+    const key = requestedKey || activeProjectKey || "";
+    if (!key) return null;
+    if (!projectRegistry.has(key)) {
+      await refreshProjects();
+    }
+    const dir = projectRegistry.get(key);
+    if (!dir) return null;
+    return { key, dir };
+  }
+
+  async function reserveNewProjectDir(baseSlug) {
+    const clean = slugifyProjectId(baseSlug);
+    const parentForNew =
+      absBuildDirInitial && realWorkspaceDir === (await fs.realpath(absBuildDirInitial).catch(() => absBuildDirInitial))
+        ? path.join(realWorkspaceDir, "studio_projects")
+        : realWorkspaceDir;
+    await fs.mkdir(parentForNew, { recursive: true });
+    for (let n = 1; n <= 99; n++) {
+      const folderName = n === 1 ? clean : `${clean}_${n}`;
+      const candidate = safeResolveChild(parentForNew, folderName);
+      if (!candidate) throw new Error("Invalid project folder name");
+      try {
+        await fs.mkdir(candidate, { recursive: false });
+        return { outDir: candidate, slug: folderName };
+      } catch (err) {
+        if (err && err.code === "EEXIST") continue;
+        throw err;
+      }
+    }
+    throw new Error("Could not allocate a unique project folder");
+  }
+
+  function listActiveBuildJobs() {
+    const out = [];
+    for (const j of jobs.values()) {
+      if (j.kind !== "create" || j.dismissed) continue;
+      out.push(j);
+    }
+    return out.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
   }
 
   const server = http.createServer(async (req, res) => {
@@ -1146,12 +1505,31 @@ export async function startImpulseStudio({
       }
 
       if (method === "GET" && pathname === "/api/health") {
-        return sendJson(res, 200, { ok: true, version: STUDIO_VERSION, buildDir: absBuildDir });
+        const activeDir = activeProjectKey ? (projectRegistry.get(activeProjectKey) || null) : null;
+        return sendJson(res, 200, {
+          ok: true,
+          version: STUDIO_VERSION,
+          mode: initialMode,
+          workspaceDir: realWorkspaceDir,
+          buildDir: activeDir,
+          activeProjectKey,
+          projectCount: cachedProjects.length,
+        });
       }
 
       if (method === "GET" && pathname === "/") {
-        const proj = await loadStudioProject(absBuildDir);
-        const html = renderStudioUiHtml({ title: proj.title, version: STUDIO_VERSION, studioToken });
+        let initialTitle = "Impulse Studio";
+        if (activeProjectKey && projectRegistry.has(activeProjectKey)) {
+          const proj = await loadStudioProject(projectRegistry.get(activeProjectKey), { projectKey: activeProjectKey }).catch(() => null);
+          if (proj?.title) initialTitle = proj.title;
+        }
+        const html = renderStudioUiHtml({
+          title: initialTitle,
+          version: STUDIO_VERSION,
+          studioToken,
+          initialView: initialMode,
+          initialProjectKey: activeProjectKey || "",
+        });
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
@@ -1161,17 +1539,258 @@ export async function startImpulseStudio({
         return;
       }
 
+      if (method === "GET" && pathname === "/api/projects") {
+        const projects = await refreshProjects();
+        const catalog = buildStudioCatalog();
+        return sendJson(res, 200, {
+          ok: true,
+          workspaceDir: realWorkspaceDir,
+          activeProjectKey,
+          projects,
+          activeBuilds: listActiveBuildJobs(),
+          catalog,
+        });
+      }
+
+      if (method === "GET" && pathname.startsWith("/api/projects/") && pathname.endsWith("/thumb")) {
+        const key = decodeURIComponent(pathname.slice("/api/projects/".length, -"/thumb".length));
+        if (!projectRegistry.has(key)) await refreshProjects();
+        const targetDir = projectRegistry.get(key);
+        if (!targetDir) { res.writeHead(404); res.end("Project not found"); return; }
+        return streamFileWithRange(req, res, path.join(targetDir, "thumbnail_16x9.jpg"));
+      }
+
+      if (method === "POST" && pathname === "/api/projects/select") {
+        const body = await readRequestJson(req);
+        if (body.projectKey === null || body.projectKey === "") {
+          activeProjectKey = null;
+          return sendJson(res, 200, { ok: true, activeProjectKey: null, project: null });
+        }
+        const key = String(body.projectKey || "").trim();
+        if (!projectRegistry.has(key)) await refreshProjects();
+        const targetDir = projectRegistry.get(key);
+        if (!targetDir) {
+          return sendJson(res, 404, { ok: false, error: "Project not found in workspace" });
+        }
+        const project = await loadStudioProject(targetDir, { projectKey: key });
+        activeProjectKey = key;
+        return sendJson(res, 200, { ok: true, activeProjectKey: key, project, catalog: buildStudioCatalog() });
+      }
+
+      if (method === "POST" && pathname === "/api/projects/create") {
+        const body = await readRequestJson(req, MAX_CREATE_JSON_BODY_BYTES);
+        const mode = body.mode === "file" ? "file" : "topic";
+        const pace = body.pace === "short" ? "short" : "story";
+        const vibe = normalizeVibe(body.vibe || "editorial");
+        const rawTheme = String(body.themeId || "").trim();
+        const theme = rawTheme && rawTheme !== "auto" ? normalizeThemeId(rawTheme) : undefined;
+        const ttsProvider = validateTtsProvider(body.ttsProvider || "kokoro");
+        const voice = resolveValidVoiceForProvider(ttsProvider, body.voice || "");
+        const voiceStyle = String(body.voiceStyle || "documentary").trim();
+        const rawAgent = String(body.agent || "").trim();
+        const agent = rawAgent ? normalizeAgentSpec(rawAgent) : "claude:opus:low";
+        const fast = body.fast !== false;
+        const critic = ["self", "auto", "off", "codex-cli", "claude-cli"].includes(String(body.critic || "self").toLowerCase())
+          ? String(body.critic || "self").toLowerCase()
+          : "self";
+        const rawSplit = body.split !== undefined ? String(body.split).trim().toLowerCase() : "single";
+        if (rawSplit !== "single") {
+          return sendJson(res, 400, {
+            ok: false,
+            error: `Studio project creation supports single videos only (split="single"); received "${rawSplit}".`,
+          });
+        }
+        const split = "single";
+
+        let rawTitle = String(body.title || "").trim();
+        let filePayload = null;
+        if (mode === "file") {
+          const rawFileName = path.basename(String(body.fileName || "").trim());
+          const ext = path.extname(rawFileName).toLowerCase();
+          if (!rawFileName || !ALLOWED_UPLOAD_EXTS.has(ext)) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: `Unsupported file type "${ext || "(none)"}". Upload .md, .html, .pdf, or .txt.`,
+            });
+          }
+          let buf;
+          if (typeof body.sourceBase64 === "string" && body.sourceBase64.length > 0) {
+            buf = Buffer.from(body.sourceBase64, "base64");
+          } else if (typeof body.sourceText === "string" && body.sourceText.length > 0) {
+            buf = Buffer.from(body.sourceText, "utf8");
+          } else {
+            return sendJson(res, 400, { ok: false, error: "Uploaded file content is empty" });
+          }
+          if (buf.length === 0) {
+            return sendJson(res, 400, { ok: false, error: "Uploaded file content is empty" });
+          }
+          if (buf.length > MAX_UPLOAD_FILE_BYTES) {
+            return sendJson(res, 413, { ok: false, error: "Uploaded file exceeds 12 MB limit" });
+          }
+          const safeFileName = rawFileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+          if (!rawTitle) {
+            rawTitle = path.parse(rawFileName).name.replace(/[_-]+/g, " ").trim() || "Untitled Video";
+          }
+          filePayload = { safeFileName, buf };
+        } else {
+          if (!rawTitle) {
+            return sendJson(res, 400, { ok: false, error: "Video title is required" });
+          }
+        }
+
+        const { outDir, slug } = await reserveNewProjectDir(rawTitle);
+        const job = createJob("create", {
+          mode,
+          title: rawTitle,
+          slug,
+          pace,
+          vibe,
+          ttsProvider,
+          voice,
+          agent,
+        });
+
+        // Launch asynchronous build cleanly isolated in its own reserved project directory
+        (async () => {
+          try {
+            let topicSpec;
+            let inputDir = outDir;
+            if (mode === "file" && filePayload) {
+              job.progress = {
+                stage: "ingest",
+                label: "Reading document & extracting facts",
+                pct: 8,
+                detail: filePayload.safeFileName,
+                stagesDone: [],
+              };
+              const srcDir = path.join(outDir, "source");
+              await fs.mkdir(srcDir, { recursive: true });
+              const savedSrc = path.join(srcDir, filePayload.safeFileName);
+              await fs.writeFile(savedSrc, filePayload.buf);
+              inputDir = srcDir;
+              topicSpec = await ingestReportToTopicSpec(savedSrc, {
+                assetsOutDir: path.join(outDir, "assets"),
+                title: String(body.title || "").trim() || null,
+                vibe,
+                theme: theme || null,
+                sceneCount: Number(body.sceneCount) >= 2 && Number(body.sceneCount) <= 6 ? Number(body.sceneCount) : null,
+              });
+              topicSpec.id = slug;
+              topicSpec.pace = pace;
+              await writeFileAtomic(path.join(outDir, "ingested_topic.json"), JSON.stringify(topicSpec, null, 2) + "\n");
+            } else {
+              topicSpec = buildTopicSpecFromPrompt({
+                title: rawTitle,
+                notes: body.notes || "",
+                facts: Array.isArray(body.facts) ? body.facts : null,
+                domain: body.domain || "",
+                vibe,
+                themeId: theme || "",
+                pace,
+                sceneCount: body.sceneCount ? Number(body.sceneCount) : null,
+              });
+              topicSpec.id = slug;
+              await writeFileAtomic(path.join(outDir, "topic.json"), JSON.stringify(topicSpec, null, 2) + "\n");
+            }
+
+            job.meta.title = topicSpec.title || rawTitle;
+            const runner = typeof buildRunner === "function"
+              ? buildRunner
+              : (await import("./engine.mjs")).buildImpulseVideo;
+
+            const manifest = await runner(topicSpec, {
+              outDir,
+              inputDir,
+              split,
+              agent,
+              pace,
+              vibe,
+              theme,
+              fast,
+              critic,
+              ttsProvider,
+              voice,
+              voiceStyle,
+              onProgress: ({ stage, label, pct, detail }) => {
+                const prevStage = job.progress?.stage;
+                const doneList = Array.isArray(job.progress?.stagesDone) ? [...job.progress.stagesDone] : [];
+                if (prevStage && prevStage !== stage && prevStage !== "init" && !doneList.includes(prevStage)) {
+                  doneList.push(prevStage);
+                }
+                job.progress = {
+                  stage: stage || "working",
+                  label: label || "Building video…",
+                  pct: Math.max(4, Math.min(100, Number(pct) || 10)),
+                  detail: String(detail || ""),
+                  stagesDone: doneList,
+                };
+              },
+            });
+
+            if (!fsSync.existsSync(path.join(outDir, "scenes.cache.json"))) {
+              throw new Error("Build finished without producing scenes.cache.json");
+            }
+            const realOutDir = await fs.realpath(outDir).catch(() => outDir);
+            if (!extraDirs.includes(realOutDir)) {
+              extraDirs.push(realOutDir);
+            }
+            await refreshProjects();
+            let createdKey = null;
+            for (const [k, dir] of projectRegistry.entries()) {
+              if (dir === realOutDir) {
+                createdKey = k;
+                break;
+              }
+            }
+            if (!activeProjectKey && createdKey) {
+              activeProjectKey = createdKey;
+            }
+            job.progress = {
+              stage: "done",
+              label: "Video ready",
+              pct: 100,
+              detail: manifest?.title || topicSpec.title || rawTitle,
+              stagesDone: ["story", "storyboard", "heroes", "scenes", "compile"],
+            };
+            job.status = "done";
+            job.finishedAt = new Date().toISOString();
+            job.result = {
+              projectKey: createdKey,
+              title: manifest?.title || topicSpec.title || rawTitle,
+              durationSec: Number(manifest?.durationSec || 0),
+              sceneCount: Array.isArray(manifest?.scenes) ? manifest.scenes.length : 0,
+              passed: manifest?.verification?.passed ?? true,
+            };
+          } catch (err) {
+            job.status = "error";
+            job.finishedAt = new Date().toISOString();
+            job.error = String(err?.message || err);
+            if (!fsSync.existsSync(path.join(outDir, "scenes.cache.json"))) {
+              await fs.rm(outDir, { recursive: true, force: true }).catch(() => {});
+            }
+          }
+        })();
+
+        return sendJson(res, 202, { ok: true, job });
+      }
+
       if (method === "GET" && pathname === "/api/project") {
-        const project = await loadStudioProject(absBuildDir);
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) {
+          return sendJson(res, 404, { ok: false, error: "No project selected" });
+        }
+        const project = await loadStudioProject(target.dir, { projectKey: target.key });
         const catalog = buildStudioCatalog();
         return sendJson(res, 200, { ok: true, project, catalog });
       }
 
       if (method === "GET" && (pathname === "/preview/video" || pathname === "/preview/slides")) {
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) { res.writeHead(404); res.end("No project selected"); return; }
         const surface = pathname === "/preview/slides" ? "slides" : "video";
         const vp = reqUrl.searchParams.get("viewport") || "desktop";
         const dark = reqUrl.searchParams.get("dark") === "1";
-        const html = await renderStudioPreviewHtml(absBuildDir, { surface, viewport: vp, dark });
+        const html = await renderStudioPreviewHtml(target.dir, { surface, viewport: vp, dark, projectKey: target.key });
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
@@ -1182,51 +1801,62 @@ export async function startImpulseStudio({
       }
 
       if (method === "GET" && pathname === "/media/narration.mp3") {
-        return streamFileWithRange(req, res, path.join(absBuildDir, "narration.mp3"));
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) { res.writeHead(404); res.end("No project selected"); return; }
+        return streamFileWithRange(req, res, path.join(target.dir, "narration.mp3"));
       }
 
       if (method === "GET" && pathname.startsWith("/media/hero/")) {
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) { res.writeHead(404); res.end("No project selected"); return; }
         const heroId = decodeURIComponent(pathname.slice("/media/hero/".length)).replace(/[^a-zA-Z0-9_-]/g, "");
-        const target = safeResolveChild(path.join(absBuildDir, "stages", "03_heroes"), `${heroId}_preview.jpg`);
-        if (!target) { res.writeHead(400); res.end("Invalid hero id"); return; }
-        return streamFileWithRange(req, res, target);
+        const fileTarget = safeResolveChild(path.join(target.dir, "stages", "03_heroes"), `${heroId}_preview.jpg`);
+        if (!fileTarget) { res.writeHead(400); res.end("Invalid hero id"); return; }
+        return streamFileWithRange(req, res, fileTarget);
       }
 
       if (method === "GET" && pathname.startsWith("/media/thumb/")) {
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) { res.writeHead(404); res.end("No project selected"); return; }
         const kind = pathname.slice("/media/thumb/".length);
         const fname = kind === "9x16" ? "thumbnail_9x16.jpg" : "thumbnail_16x9.jpg";
-        return streamFileWithRange(req, res, path.join(absBuildDir, fname));
+        return streamFileWithRange(req, res, path.join(target.dir, fname));
       }
 
       if (method === "GET" && pathname.startsWith("/assets/")) {
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) { res.writeHead(404); res.end("No project selected"); return; }
         const rel = decodeURIComponent(pathname.slice("/assets/".length));
-        const target = safeResolveChild(path.join(absBuildDir, "assets"), rel);
-        if (!target) { res.writeHead(400); res.end("Invalid asset path"); return; }
-        return streamFileWithRange(req, res, target);
+        const fileTarget = safeResolveChild(path.join(target.dir, "assets"), rel);
+        if (!fileTarget) { res.writeHead(400); res.end("Invalid asset path"); return; }
+        return streamFileWithRange(req, res, fileTarget);
       }
 
       if (method === "GET" && pathname.startsWith("/exports/")) {
+        const target = await resolveProjectTarget(reqUrl);
+        if (!target) { res.writeHead(404); res.end("No project selected"); return; }
         const rel = decodeURIComponent(pathname.slice("/exports/".length));
-        const target = safeResolveChild(path.join(absBuildDir, "exports"), rel);
-        if (!target) { res.writeHead(400); res.end("Invalid export path"); return; }
+        const fileTarget = safeResolveChild(path.join(target.dir, "exports"), rel);
+        if (!fileTarget) { res.writeHead(400); res.end("Invalid export path"); return; }
         let download = null;
         if (reqUrl.searchParams.get("download") === "1") {
-          const proj = await loadStudioProject(absBuildDir).catch(() => null);
-          download = describeExportFile(path.basename(target), proj?.title || "").downloadName;
+          const proj = await loadStudioProject(target.dir, { projectKey: target.key }).catch(() => null);
+          download = describeExportFile(path.basename(fileTarget), proj?.title || "").downloadName;
         }
-        return streamFileWithRange(req, res, target, { downloadName: download });
+        return streamFileWithRange(req, res, fileTarget, { downloadName: download });
       }
 
       if (method === "POST" && pathname === "/api/curate") {
         const body = await readRequestJson(req);
-        const updated = await serializeMutation(async () => {
+        const target = await resolveProjectTarget(reqUrl, body);
+        if (!target) return sendJson(res, 404, { ok: false, error: "No project selected" });
+        const absBuildDir = target.dir;
+        const updated = await serializeMutationFor(absBuildDir, async () => {
           const cachePath = path.join(absBuildDir, "scenes.cache.json");
           const manifestPath = path.join(absBuildDir, "manifest.json");
-          const workflowPath = path.join(absBuildDir, "stages", "workflow.json");
 
           const cache = await readJsonSafe(cachePath);
           const manifest = (await readJsonSafe(manifestPath)) || {};
-          const workflow = await readJsonSafe(workflowPath);
           if (!cache) throw new Error("Missing scenes.cache.json");
 
           if (body.title && typeof body.title === "string") {
@@ -1318,15 +1948,126 @@ export async function startImpulseStudio({
 
           await syncStageBlueprints(absBuildDir, { cache, manifest });
           await recompileBuildPlayer(absBuildDir);
-          return loadStudioProject(absBuildDir);
+          return loadStudioProject(absBuildDir, { projectKey: target.key });
         });
         return sendJson(res, 200, { ok: true, project: updated });
+      }
+
+      if (method === "POST" && pathname.startsWith("/api/scene/") && pathname.endsWith("/rebuild")) {
+        const rawTarget = decodeURIComponent(pathname.slice("/api/scene/".length, -"/rebuild".length)).replace(/[^a-zA-Z0-9_-]/g, "");
+        const body = await readRequestJson(req);
+        const target = await resolveProjectTarget(reqUrl, body);
+        if (!target) return sendJson(res, 404, { ok: false, error: "No project selected" });
+        const absBuildDir = target.dir;
+        const cacheCheck = await readJsonSafe(path.join(absBuildDir, "scenes.cache.json"));
+        const manifestCheck = (await readJsonSafe(path.join(absBuildDir, "manifest.json"))) || {};
+        if (!cacheCheck || !Array.isArray(cacheCheck.finalScenes)) {
+          return sendJson(res, 400, { ok: false, error: "Missing scenes.cache.json" });
+        }
+        const sceneIds = rawTarget === "stale"
+          ? (Array.isArray(manifestCheck.scenesStale) && manifestCheck.scenesStale.length
+              ? manifestCheck.scenesStale.filter((id) => cacheCheck.finalScenes.some((s) => s.id === id))
+              : [])
+          : cacheCheck.finalScenes.some((s) => s.id === rawTarget)
+            ? [rawTarget]
+            : [];
+        if (sceneIds.length === 0) {
+          return sendJson(res, 400, { ok: false, error: rawTarget === "stale" ? "No stale scenes need rebuilding" : `Scene "${rawTarget}" not found` });
+        }
+
+        const rawAgent = String(body.agent || manifestCheck.sceneAgent || manifestCheck.agentSpec || "").trim();
+        const agent = rawAgent ? normalizeAgentSpec(rawAgent) : "claude:opus:low";
+        const fast = body.fast !== false;
+        const critic = ["self", "auto", "off", "codex-cli", "claude-cli"].includes(String(body.critic || "self").toLowerCase())
+          ? String(body.critic || "self").toLowerCase()
+          : "self";
+        const job = createJob("rebuild", { projectKey: target.key, sceneIds, agent });
+
+        serializeExport(async () => {
+          try {
+            const runner = typeof buildRunner === "function"
+              ? buildRunner
+              : (await import("./engine.mjs")).buildImpulseVideo;
+            await serializeMutationFor(absBuildDir, async () => {
+              const savedTopic =
+                (await readJsonSafe(path.join(absBuildDir, "topic.json"))) ||
+                (await readJsonSafe(path.join(absBuildDir, "ingested_topic.json"))) ||
+                (await readJsonSafe(path.join(absBuildDir, "topicSpec.json"))) ||
+                (await readJsonSafe(path.join(absBuildDir, "topic_spec.json")));
+              const latestCache = await readJsonSafe(path.join(absBuildDir, "scenes.cache.json"));
+              const latestManifest = (await readJsonSafe(path.join(absBuildDir, "manifest.json"))) || {};
+              const fallbackTopic = {
+                id: latestManifest.id || path.basename(absBuildDir),
+                title: latestManifest.title || latestCache?.blueprint?.title || path.basename(absBuildDir),
+                vibe: latestManifest.vibe || latestCache?.blueprint?.vibe || "editorial",
+                pace: latestManifest.pace || "story",
+                preferredThemeId: latestManifest.themeId || latestCache?.blueprint?.chosenThemeId || undefined,
+                facts: (latestCache?.finalScenes || []).flatMap((s) => s.mustShowExact || []).slice(0, 8),
+                context: latestManifest.coreThesis || latestCache?.blueprint?.coreThesis || "",
+              };
+              const topicSpec = savedTopic || fallbackTopic;
+
+              for (let k = 0; k < sceneIds.length; k++) {
+                const sid = sceneIds[k];
+                job.progress = {
+                  stage: "scenes",
+                  label: `Rebuilding scene ${sid} (${k + 1}/${sceneIds.length})…`,
+                  pct: Math.round(((k + 0.25) / sceneIds.length) * 90),
+                  detail: sid,
+                  stagesDone: [],
+                };
+                await runner(topicSpec, {
+                  outDir: absBuildDir,
+                  inputDir: absBuildDir,
+                  onlyScene: sid,
+                  resume: true,
+                  split: "single",
+                  agent,
+                  fast,
+                  critic,
+                  onProgress: ({ stage, label, pct, detail }) => {
+                    job.progress = {
+                      stage: stage || "scenes",
+                      label: label || `Rebuilding ${sid}…`,
+                      pct: Math.min(99, Math.round(((k + (Number(pct) || 50) / 100) / sceneIds.length) * 100)),
+                      detail: String(detail || sid),
+                      stagesDone: [],
+                    };
+                  },
+                });
+              }
+
+              // Ensure rebuilt scene IDs are cleared from scenesStale cleanly
+              const afterCache = await readJsonSafe(path.join(absBuildDir, "scenes.cache.json"));
+              const afterMan = (await readJsonSafe(path.join(absBuildDir, "manifest.json"))) || {};
+              const rebuiltSet = new Set(sceneIds);
+              afterMan.scenesStale = (Array.isArray(afterMan.scenesStale) ? afterMan.scenesStale : []).filter((id) => !rebuiltSet.has(id));
+              if (afterCache) {
+                await syncStageBlueprints(absBuildDir, { cache: afterCache, manifest: afterMan });
+                await recompileBuildPlayer(absBuildDir);
+              }
+            });
+            await refreshProjects();
+            job.status = "done";
+            job.finishedAt = new Date().toISOString();
+            job.result = { projectKey: target.key, sceneIds };
+          } catch (err) {
+            job.status = "error";
+            job.finishedAt = new Date().toISOString();
+            job.error = String(err?.message || err);
+          }
+        });
+
+        return sendJson(res, 202, { ok: true, job });
       }
 
       if (method === "POST" && pathname.startsWith("/api/scene/")) {
         const sceneId = decodeURIComponent(pathname.slice("/api/scene/".length)).replace(/[^a-zA-Z0-9_-]/g, "");
         const body = await readRequestJson(req);
-        const updated = await serializeMutation(async () => {
+        const target = await resolveProjectTarget(reqUrl, body);
+        if (!target) return sendJson(res, 404, { ok: false, error: "No project selected" });
+        const absBuildDir = target.dir;
+        const updated = await serializeMutationFor(absBuildDir, async () => {
           const cachePath = path.join(absBuildDir, "scenes.cache.json");
           const manifestPath = path.join(absBuildDir, "manifest.json");
           const cache = await readJsonSafe(cachePath);
@@ -1396,7 +2137,7 @@ export async function startImpulseStudio({
           manifest.scenesStale = [...staleSet];
           await syncStageBlueprints(absBuildDir, { cache, manifest, invalidateQaSceneIds: invalidateQa });
           await recompileBuildPlayer(absBuildDir);
-          return loadStudioProject(absBuildDir);
+          return loadStudioProject(absBuildDir, { projectKey: target.key });
         });
         return sendJson(res, 200, { ok: true, project: updated });
       }
@@ -1404,7 +2145,10 @@ export async function startImpulseStudio({
       if (method === "POST" && pathname.startsWith("/api/hero/")) {
         const heroId = decodeURIComponent(pathname.slice("/api/hero/".length)).replace(/[^a-zA-Z0-9_-]/g, "");
         const body = await readRequestJson(req);
-        const updated = await serializeMutation(async () => {
+        const target = await resolveProjectTarget(reqUrl, body);
+        if (!target) return sendJson(res, 404, { ok: false, error: "No project selected" });
+        const absBuildDir = target.dir;
+        const updated = await serializeMutationFor(absBuildDir, async () => {
           const cachePath = path.join(absBuildDir, "scenes.cache.json");
           const manifestPath = path.join(absBuildDir, "manifest.json");
           const cache = await readJsonSafe(cachePath);
@@ -1423,24 +2167,27 @@ export async function startImpulseStudio({
             : (cache.finalScenes || []).map((s) => s.id);
           await syncStageBlueprints(absBuildDir, { cache, manifest, invalidateQaSceneIds: affectedScenes });
           await recompileBuildPlayer(absBuildDir);
-          return loadStudioProject(absBuildDir);
+          return loadStudioProject(absBuildDir, { projectKey: target.key });
         });
         return sendJson(res, 200, { ok: true, project: updated });
       }
 
       if (method === "POST" && pathname === "/api/audio/resynthesize") {
         const body = await readRequestJson(req);
+        const target = await resolveProjectTarget(reqUrl, body);
+        if (!target) return sendJson(res, 404, { ok: false, error: "No project selected" });
+        const absBuildDir = target.dir;
         const ttsProvider = validateTtsProvider(body.ttsProvider || "kokoro");
         const voice = String(body.voice || (ttsProvider === "openai" ? "cedar" : "af_heart")).trim();
         const voiceStyle = String(body.voiceStyle || "documentary").trim();
-        const job = createJob("resynthesize", { ttsProvider, voice, voiceStyle });
+        const job = createJob("resynthesize", { projectKey: target.key, ttsProvider, voice, voiceStyle });
 
         serializeExport(async () => {
           const tmpAudDir = path.join(absBuildDir, ".tmp_studio_audio");
           try {
             await fs.mkdir(tmpAudDir, { recursive: true });
-            const { project, synthScenes, narrationSnapshot } = await serializeMutation(async () => {
-              const p = await loadStudioProject(absBuildDir);
+            const { project, synthScenes, narrationSnapshot } = await serializeMutationFor(absBuildDir, async () => {
+              const p = await loadStudioProject(absBuildDir, { projectKey: target.key });
               const c = await readJsonSafe(path.join(absBuildDir, "scenes.cache.json"));
               const bpScenes = Array.isArray(c?.blueprint?.scenes) ? c.blueprint.scenes : [];
               const scenesForSynth = (c?.finalScenes || []).map((sc, idx) => ({
@@ -1479,7 +2226,7 @@ export async function startImpulseStudio({
             const stagedMp3 = path.join(tmpAudDir, "narration_staged.mp3");
             await stitchMasterNarration(newScenesAudio, stagedMp3);
 
-            await serializeMutation(async () => {
+            await serializeMutationFor(absBuildDir, async () => {
               const cachePath = path.join(absBuildDir, "scenes.cache.json");
               const manifestPath = path.join(absBuildDir, "manifest.json");
               const latestCache = await readJsonSafe(cachePath);
@@ -1534,7 +2281,7 @@ export async function startImpulseStudio({
 
             job.status = "done";
             job.finishedAt = new Date().toISOString();
-            job.result = { ttsProvider, voice, voiceStyle, scenes: newScenesAudio.length };
+            job.result = { projectKey: target.key, ttsProvider, voice, voiceStyle, scenes: newScenesAudio.length };
           } catch (err) {
             job.status = "error";
             job.finishedAt = new Date().toISOString();
@@ -1549,14 +2296,17 @@ export async function startImpulseStudio({
 
       if (method === "POST" && pathname === "/api/export") {
         const body = await readRequestJson(req);
+        const target = await resolveProjectTarget(reqUrl, body);
+        if (!target) return sendJson(res, 404, { ok: false, error: "No project selected" });
+        const absBuildDir = target.dir;
         const format = String(body.format || "slides").toLowerCase();
         const allowed = ["mp4", "webm", "gif", "slides", "pptx", "pdf"];
         if (!allowed.includes(format)) {
           return sendJson(res, 400, { ok: false, error: `Unsupported export format: ${format}` });
         }
         // Wait for any in-flight mutation & take an immutable revision snapshot before launching export!
-        const { project, snapDir, revisionError } = await serializeMutation(async () => {
-          const p = await loadStudioProject(absBuildDir);
+        const { project, snapDir, revisionError } = await serializeMutationFor(absBuildDir, async () => {
+          const p = await loadStudioProject(absBuildDir, { projectKey: target.key });
           if (p.audioOutOfDate && !body.allowStaleAudio && ["mp4", "webm", "slides"].includes(format)) {
             return {
               project: p,
@@ -1598,7 +2348,8 @@ export async function startImpulseStudio({
           body.includeMusic !== undefined
             ? Boolean(body.includeMusic)
             : project.musicMode !== "off" && effectiveAudioMix.bgmEnabled !== false;
-        const job = createJob("export", { format, viewport, resolution, mode, revision: project.revision });
+        const job = createJob("export", { projectKey: target.key, format, viewport, resolution, mode, revision: project.revision });
+        const exportQuerySuffix = `?project=${encodeURIComponent(target.key)}`;
 
         serializeExport(async () => {
           try {
@@ -1657,12 +2408,13 @@ export async function startImpulseStudio({
             job.status = "done";
             job.finishedAt = new Date().toISOString();
             job.result = {
+              projectKey: target.key,
               format,
               revision: project.revision,
               fileName: outBase,
               displayName: outMeta?.displayName || outBase,
               downloadName: outMeta?.downloadName || outBase,
-              url: outBase ? `/exports/${encodeURIComponent(outBase)}` : null,
+              url: outBase ? `/exports/${encodeURIComponent(outBase)}${exportQuerySuffix}` : null,
               bytes: result?.bytes || result?.outputs?.[0]?.bytes || null,
               renderSec: result?.renderSec || result?.totalSec || null,
             };
@@ -1678,6 +2430,17 @@ export async function startImpulseStudio({
         return sendJson(res, 202, { ok: true, job });
       }
 
+      if (method === "POST" && pathname.startsWith("/api/jobs/") && pathname.endsWith("/dismiss")) {
+        const jobId = pathname.slice("/api/jobs/".length, -"/dismiss".length);
+        const job = jobs.get(jobId);
+        if (!job) return sendJson(res, 404, { ok: false, error: "Job not found" });
+        if (job.status === "running") {
+          return sendJson(res, 409, { ok: false, error: "Cannot dismiss a running job" });
+        }
+        job.dismissed = true;
+        return sendJson(res, 200, { ok: true, job });
+      }
+
       if (method === "GET" && pathname.startsWith("/api/jobs/")) {
         const jobId = pathname.slice("/api/jobs/".length);
         const job = jobs.get(jobId);
@@ -1689,7 +2452,8 @@ export async function startImpulseStudio({
       res.end("Not found");
     } catch (err) {
       if (!res.headersSent) {
-        sendJson(res, 400, { ok: false, error: String(err?.message || err) });
+        const status = Number(err?.statusCode) >= 400 && Number(err?.statusCode) < 600 ? Number(err.statusCode) : 400;
+        sendJson(res, status, { ok: false, error: String(err?.message || err) });
       } else {
         try { res.end(); } catch {}
       }
@@ -1725,7 +2489,9 @@ export async function startImpulseStudio({
     port: actualPort,
     url,
     token: studioToken,
-    buildDir: absBuildDir,
+    mode: initialMode,
+    workspaceDir: realWorkspaceDir,
+    buildDir: absBuildDirInitial,
     close() {
       return new Promise((resolve) => {
         if (typeof server.closeAllConnections === "function") server.closeAllConnections();
