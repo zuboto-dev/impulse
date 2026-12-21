@@ -13,6 +13,7 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { IMPULSE_THEMES, ALL_THEME_IDS, normalizeThemeId, getThemeSpec, assertReferenceFree } from "./themes.mjs";
@@ -51,6 +52,26 @@ import {
   buildCinematographerPrompt,
 } from "./story-craft.mjs";
 import { critiqueSceneFrames, resolveCriticProviders } from "./film-critic.mjs";
+import {
+  CONSENSUS_GATE_IDS,
+  DEFAULT_CONSENSUS_PANEL,
+  hashConsensusArtifact,
+  isCachedConsensusValid,
+  inspectConsensusPanel,
+  resolveConsensusPanel,
+  inspectConsensusGates,
+  resolveConsensusGates,
+  parseConsensusVerdict,
+  mergePanelBlockers,
+  runCliSubprocess,
+  invokeCliReviewer,
+  buildStoryConsensusPrompt,
+  buildStoryRevisionPrompt,
+  buildHeroConsensusPrompt,
+  buildHeroRevisionPrompt,
+  buildSceneConsensusPrompt,
+  runConsensusLoop,
+} from "./consensus-review.mjs";
 import { synthesizeAndAlignScenes, stitchMasterNarration, validateTtsProvider, startLocalAudioDaemon } from "./audio-align.mjs";
 import { callImpulseModel, normalizeAgentSpec, resolveRepairAgentSpec } from "./adapters.mjs";
 import { createChromeAuditPool, countDomIssues } from "./chrome-gate.mjs";
@@ -124,6 +145,26 @@ export {
   recompileBuildPlayer,
   renderStudioPreviewHtml,
 } from "./studio-server.mjs";
+export {
+  CONSENSUS_GATE_IDS,
+  DEFAULT_CONSENSUS_PANEL,
+  hashConsensusArtifact,
+  isCachedConsensusValid,
+  inspectConsensusPanel,
+  resolveConsensusPanel,
+  inspectConsensusGates,
+  resolveConsensusGates,
+  parseConsensusVerdict,
+  mergePanelBlockers,
+  runCliSubprocess,
+  invokeCliReviewer,
+  buildStoryConsensusPrompt,
+  buildStoryRevisionPrompt,
+  buildHeroConsensusPrompt,
+  buildHeroRevisionPrompt,
+  buildSceneConsensusPrompt,
+  runConsensusLoop,
+} from "./consensus-review.mjs";
 
 export const IMPULSE_VERSION = "1.1.0";
 
@@ -350,12 +391,13 @@ async function prepareAssets(rawAssets, { inputDir, outDir, assetUrls = {} }) {
 }
 
 function stitchProofStrip(imgPaths, outPath, { tileW, tileH, pad = 2 }) {
-  const n = imgPaths.length;
+  const validPaths = (Array.isArray(imgPaths) ? imgPaths : []).filter((p) => isReadableNonEmptyFile(p));
+  const n = validPaths.length;
   if (n === 0) return;
   const fullW = tileW + pad * 2;
   const fullH = tileH + pad * 2;
   const args = ["-y", "-loglevel", "error"];
-  for (const p of imgPaths) args.push("-i", p);
+  for (const p of validPaths) args.push("-i", p);
 
   if (n === 1) {
     args.push("-vf", `scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b`, "-frames:v", "1", "-q:v", "3", outPath);
@@ -364,15 +406,15 @@ function stitchProofStrip(imgPaths, outPath, { tileW, tileH, pad = 2 }) {
   }
 
   if (n <= 4) {
-    const filters = imgPaths.map((_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`);
-    const inputs = imgPaths.map((_, i) => `[v${i}]`).join("");
+    const filters = validPaths.map((_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`);
+    const inputs = validPaths.map((_, i) => `[v${i}]`).join("");
     args.push("-filter_complex", `${filters.join(";")};${inputs}hstack=inputs=${n}`, "-frames:v", "1", "-q:v", "3", outPath);
     execFileSync("ffmpeg", args);
     return;
   }
 
   const cols = Math.ceil(n / 2);
-  const filters = imgPaths.map((_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`);
+  const filters = validPaths.map((_, i) => `[${i}:v]scale=${tileW}:${tileH},pad=${fullW}:${fullH}:${pad}:${pad}:#1e293b[v${i}]`);
   const row1 = Array.from({ length: cols }, (_, i) => `[v${i}]`).join("");
   const row2Parts = [];
   for (let i = cols; i < n; i++) row2Parts.push(`[v${i}]`);
@@ -465,37 +507,128 @@ Return STRICT JSON ONLY (no markdown fences).`;
   return { storyPlan, storyAudit, effectiveStoryTheme, storySec };
 }
 
-async function runCinematographerStage({
-  storyPlan,
-  storyAudit = null,
-  topicSpec,
-  directorSpec,
-  availableAssets,
-  mode,
-  vibe = "editorial",
-  themeId = null,
-  intakeBudget = "balanced",
-  endingArchetype = "systems_zoomout",
-  slug,
-  perf = null,
-}) {
-  // Pass 1B: Cinematographer (format mix, recurring visual motif, theme-matched gauge & 3-layer detail choreography)
-  const cinePrompt = buildCinematographerPrompt(storyPlan, topicSpec, { availableAssets, mode, vibe, themeId, intakeBudget, endingArchetype });
-  assertReferenceFree(cinePrompt, `impulse_cine_${slug}`);
-  console.log(`[Impulse:${slug}] Stage 1B/4 — Cinematographer & Visual Continuity [${vibe}${themeId ? ` · ${themeId}` : ""}] (${directorSpec})...`);
-  const { data: cinePlan, sec: cineSec } = await callJsonWithRepair(cinePrompt, directorSpec, `cine_${slug}`, perf, "stage1b_cine");
-  if (perf) perf.recordStage("stage1b_cine", cineSec);
+function isReadableNonEmptyFile(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) return false;
+  try {
+    fsSync.accessSync(filePath, fsSync.constants.R_OK);
+    const st = fsSync.statSync(filePath);
+    return st.isFile() && st.size > 0;
+  } catch {
+    return false;
+  }
+}
 
-  const normalizeHeroAssetId = (raw, fallback = "") =>
-    String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || fallback;
+function validateSceneEvidenceImages(qa) {
+  const slots = [
+    ["desktop-mid", qa?.deskImgs?.[2]],
+    ["desktop-hero", qa?.heroImg],
+    ["mobile-hero", qa?.mobileHeroImg],
+  ];
+  const missingLabels = [];
+  const imgPaths = [];
+  for (const [label, p] of slots) {
+    if (isReadableNonEmptyFile(p)) imgPaths.push(p);
+    else missingLabels.push(label);
+  }
+  return { ok: missingLabels.length === 0 && imgPaths.length === 3, imgPaths, missingLabels };
+}
 
-  const sceneDirNormHeroIds = Array.isArray(cinePlan.sceneDirection)
-    ? cinePlan.sceneDirection.map((sd) => normalizeHeroAssetId(sd?.heroAssetId))
+function buildEvidenceFailureResult({ gate, subjectId, panel, issue, fix, artifactHash = "" }) {
+  return {
+    skipped: false,
+    gate,
+    subjectId,
+    panel: [...panel],
+    converged: false,
+    rounds: 0,
+    blockersResolved: 0,
+    openBlockers: [
+      {
+        id: `${gate}_evidence_missing`,
+        area: "evidence",
+        issue,
+        fix,
+        reviewers: [...panel],
+      },
+    ],
+    history: [],
+    sec: 0,
+    ...(artifactHash ? { artifactHash } : {}),
+  };
+}
+
+function computeBlueprintConsensusHash(bp, { topicSpec = null, pace = "" } = {}) {
+  return hashConsensusArtifact({
+    topicTitle: String(topicSpec?.title || ""),
+    topicFacts: Array.isArray(topicSpec?.facts) ? topicSpec.facts.map(String) : [],
+    pace: String(pace || ""),
+    title: bp?.title || "",
+    vibe: bp?.vibe || "",
+    narrativeArcId: bp?.narrativeArcId || "",
+    coreThesis: bp?.coreThesis || "",
+    hookStrategy: bp?.hookStrategy || "",
+    closingPayoff: bp?.closingPayoff || "",
+    endingArchetype: bp?.endingArchetype || "",
+    chosenThemeId: bp?.chosenThemeId || bp?.chosenTheme?.id || "",
+    headerLock: bp?.headerLock || "",
+    heroAssets: (bp?.heroAssets || []).map((h) => ({
+      id: h.id,
+      name: h.name,
+      canonicalSpecs: h.canonicalSpecs || [],
+      layers: h.layers || [],
+      usedInScenes: h.usedInScenes || [],
+    })),
+    scenes: (bp?.scenes || []).map((s) => ({
+      id: s.id,
+      shortLabel: s.shortLabel,
+      narrativeRole: s.narrativeRole || "",
+      layout: s.layout,
+      heroAssetId: s.heroAssetId || null,
+      heroLayerDirectives: s.heroLayerDirectives || "",
+      narration: s.narration || "",
+      mustShowExact: s.mustShowExact || [],
+      visualDetails: s.visualDetails || [],
+      beats: (s.beats || []).map((b) => ({
+        sentence: b.sentence || "",
+        anchorWord: b.anchorWord || "",
+        slotIdx: b.slotIdx ?? 0,
+        motionVerb: b.motionVerb || "",
+      })),
+    })),
+  });
+}
+
+function computeHeroConsensusHash(hero) {
+  return hashConsensusArtifact({
+    id: hero?.id || "",
+    fnName: hero?.fnName || "",
+    code: hero?.code || "",
+    layers: hero?.verifiedLayers || hero?.layers || [],
+  });
+}
+
+function computeSceneConsensusHash(sc, code, beatStarts = []) {
+  return hashConsensusArtifact({
+    id: sc?.id || "",
+    layout: sc?.layout || "",
+    narration: sc?.narration || "",
+    mustShowExact: sc?.mustShowExact || [],
+    beatStarts: Array.isArray(beatStarts) ? beatStarts : [],
+    code: String(code || ""),
+  });
+}
+
+function normalizeHeroAssetId(raw, fallback = "") {
+  return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || fallback;
+}
+
+function normalizeBlueprintHeroAssets(rawHeroAssets, sceneRefs = []) {
+  const refHeroIds = Array.isArray(sceneRefs)
+    ? sceneRefs.map((sd) => normalizeHeroAssetId(sd?.heroAssetId))
     : [];
-
   const dedupedHeroMap = new Map();
-  for (let idx = 0; idx < (Array.isArray(cinePlan.heroAssets) ? cinePlan.heroAssets.length : 0); idx++) {
-    const ha = cinePlan.heroAssets[idx];
+  for (let idx = 0; idx < (Array.isArray(rawHeroAssets) ? rawHeroAssets.length : 0); idx++) {
+    const ha = rawHeroAssets[idx];
     const cleanId = normalizeHeroAssetId(ha?.id, `hero_${idx + 1}`);
     const layers = Array.isArray(ha?.layers)
       ? ha.layers.map((l) => String(l || "").replace(/[^a-zA-Z0-9_]/g, "")).filter(Boolean).slice(0, 12)
@@ -519,9 +652,33 @@ async function runCinematographerStage({
       usedInScenes,
     });
   }
-  const normalizedHeroAssets = [...dedupedHeroMap.values()].filter(
-    (ha) => ha.usedInScenes.length >= 2 || sceneDirNormHeroIds.filter((sid) => sid === ha.id).length >= 2
+  return [...dedupedHeroMap.values()].filter(
+    (ha) => ha.usedInScenes.length >= 2 || refHeroIds.filter((sid) => sid === ha.id).length >= 2
   );
+}
+
+async function runCinematographerStage({
+  storyPlan,
+  storyAudit = null,
+  topicSpec,
+  directorSpec,
+  availableAssets,
+  mode,
+  vibe = "editorial",
+  themeId = null,
+  intakeBudget = "balanced",
+  endingArchetype = "systems_zoomout",
+  slug,
+  perf = null,
+}) {
+  // Pass 1B: Cinematographer (format mix, recurring visual motif, theme-matched gauge & 3-layer detail choreography)
+  const cinePrompt = buildCinematographerPrompt(storyPlan, topicSpec, { availableAssets, mode, vibe, themeId, intakeBudget, endingArchetype });
+  assertReferenceFree(cinePrompt, `impulse_cine_${slug}`);
+  console.log(`[Impulse:${slug}] Stage 1B/4 — Cinematographer & Visual Continuity [${vibe}${themeId ? ` · ${themeId}` : ""}] (${directorSpec})...`);
+  const { data: cinePlan, sec: cineSec } = await callJsonWithRepair(cinePrompt, directorSpec, `cine_${slug}`, perf, "stage1b_cine");
+  if (perf) perf.recordStage("stage1b_cine", cineSec);
+
+  const normalizedHeroAssets = normalizeBlueprintHeroAssets(cinePlan.heroAssets, cinePlan.sceneDirection);
 
   const dirById = new Map((cinePlan.sceneDirection || []).map((d, idx) => [d.id || `s${idx + 1}`, d]));
   const mergedScenes = storyPlan.scenes.map((sc, i) => {
@@ -770,20 +927,27 @@ async function authorSingleHeroAsset({
       : `${prompt}\n\nPREVIOUS ATTEMPT FAILED (${lastErr.message}). Return ONLY raw valid JavaScript defining \`function ${fnName}(api, opts = {}) { ... }\` with >= 60 rich SVG nodes and zero runtime errors.`;
     const res = await callImpulseModel(attemptPrompt, heroSpec, `hero_${slug}_${assetSpec.id}_try${attempt}`);
     if (perf) perf.recordLlmCall({ stage: "stage2b_hero_rig", agentSpec: heroSpec, promptChars: attemptPrompt.length, responseChars: (res.text || "").length, sec: res.sec });
+    const tmpPreviewPath = heroesDir ? path.join(heroesDir, `${assetSpec.id}_preview_init_${randomUUID().slice(0, 8)}.jpg`) : null;
     try {
       const code = sanitizeImpulseSceneJs(extractFunctionJs(res.text, fnName));
       validateImpulseHeroJs(code, fnName);
       let chromeCheck = { err: null, svgNodes: 0, layerNames: assetSpec.layers || [], bounds: { w: 960, h: 540 } };
+      let freshPreviewRendered = false;
       if (chromePool && typeof chromePool.auditHeroAsset === "function") {
+        if (heroesDir) await fs.mkdir(heroesDir, { recursive: true });
         chromeCheck = await chromePool.auditHeroAsset({
           heroId: assetSpec.id,
           fnName,
           code,
           backdrop: chosenTheme?.backdrop || "#f5edd9",
-          outPath: previewPath,
+          outPath: tmpPreviewPath,
         });
         if (chromeCheck.err) throw new Error(`Hero runtime error: ${chromeCheck.err}`);
         if ((chromeCheck.svgNodes || 0) < 25) throw new Error(`Hero rig too sparse (${chromeCheck.svgNodes} SVG nodes)`);
+        if (tmpPreviewPath && previewPath && isReadableNonEmptyFile(tmpPreviewPath)) {
+          await fs.rename(tmpPreviewPath, previewPath);
+          freshPreviewRendered = true;
+        }
       }
       if (heroesDir) {
         await fs.mkdir(heroesDir, { recursive: true });
@@ -797,9 +961,11 @@ async function authorSingleHeroAsset({
         svgNodes: chromeCheck.svgNodes || 0,
         verifiedLayers: chromeCheck.layerNames?.length ? chromeCheck.layerNames : (assetSpec.layers || []),
         bounds: chromeCheck.bounds || { w: 960, h: 540 },
-        previewPath: previewPath && fsSync.existsSync(previewPath) ? `stages/03_heroes/${assetSpec.id}_preview.jpg` : null,
+        previewPath: freshPreviewRendered ? `stages/03_heroes/${assetSpec.id}_preview.jpg` : null,
+        _freshPreviewRendered: freshPreviewRendered,
       };
     } catch (err) {
+      if (tmpPreviewPath) await fs.rm(tmpPreviewPath, { force: true }).catch(() => {});
       lastErr = err;
       if (attempt === 1) throw err;
     }
@@ -1356,6 +1522,68 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const criticMode = opts.critic ?? (directorMode === "single-pass" ? "off" : (fastMode ? "self" : "auto"));
   const normalizedCriticMode = String(criticMode || "auto").toLowerCase();
   const isExplicitCritic = !["auto", "off", "none", "false", "self", "agy"].includes(normalizedCriticMode);
+  const consensusReviewFn = typeof opts.consensusReviewFn === "function" ? opts.consensusReviewFn : null;
+  const rawConsensusOpt = opts.consensus;
+  const explicitPanelProvided =
+    opts.reviewPanel !== undefined &&
+    opts.reviewPanel !== null &&
+    opts.reviewPanel !== false &&
+    !["", "off", "none", "false"].includes(String(opts.reviewPanel).trim().toLowerCase());
+  const consensusExplicitOff =
+    rawConsensusOpt === false ||
+    ["off", "none", "false"].includes(String(rawConsensusOpt ?? "").trim().toLowerCase());
+  const consensusRequested = !consensusExplicitOff && (Boolean(rawConsensusOpt) || explicitPanelProvided);
+  const rawReviewPanel =
+    opts.reviewPanel !== undefined && opts.reviewPanel !== null
+      ? opts.reviewPanel
+      : (typeof rawConsensusOpt === "string" && !["true", "on", "1", "yes"].includes(rawConsensusOpt.trim().toLowerCase())
+          ? rawConsensusOpt
+          : "auto");
+  const panelInspection = consensusRequested
+    ? inspectConsensusPanel(rawReviewPanel, consensusReviewFn ? { hasCmd: () => true } : undefined)
+    : { panel: [], requested: [], missing: [], unknown: [], isAuto: false, disabled: true };
+  if (consensusRequested) {
+    if (panelInspection.unknown.length > 0) {
+      throw new Error(
+        `Unsupported consensus reviewer(s): ${panelInspection.unknown.join(", ")}. Supported local CLIs: claude-cli, codex-cli (or "auto", "claude+codex").`
+      );
+    }
+    if (!panelInspection.isAuto && panelInspection.missing.length > 0 && !consensusReviewFn) {
+      throw new Error(
+        `Requested consensus reviewer(s) unavailable: ${panelInspection.missing.join(", ")}. Install & authenticate the CLI or select an available --review-panel.`
+      );
+    }
+    if (!panelInspection.disabled && panelInspection.panel.length === 0) {
+      throw new Error(
+        `Consensus review requested (--consensus) but no local reviewer CLIs (claude / codex) are installed.`
+      );
+    }
+  }
+  const consensusPanel = panelInspection.panel;
+  const consensusActive = consensusRequested && consensusPanel.length > 0;
+  const consensusMaxRoundsRaw = Number(opts.reviewRounds ?? 3);
+  if (consensusActive && (!Number.isInteger(consensusMaxRoundsRaw) || consensusMaxRoundsRaw < 1 || consensusMaxRoundsRaw > 5)) {
+    throw new Error(`Invalid --review-rounds "${opts.reviewRounds}". Expected an integer between 1 and 5.`);
+  }
+  const consensusMaxRounds = Math.max(1, Math.min(5, consensusMaxRoundsRaw || 3));
+  const gateInspection = consensusActive
+    ? inspectConsensusGates(opts.reviewGates ?? "all")
+    : { gates: [], unknown: [] };
+  if (consensusActive && (gateInspection.unknown.length > 0 || gateInspection.gates.length === 0)) {
+    throw new Error(
+      `Invalid --review-gates "${opts.reviewGates}"${gateInspection.unknown.length ? ` (unknown: ${gateInspection.unknown.join(", ")})` : ""}. Valid gates: ${CONSENSUS_GATE_IDS.join(", ")}, all.`
+    );
+  }
+  const consensusGates = gateInspection.gates;
+  const consensusAudit = {
+    enabled: consensusActive,
+    panel: consensusPanel,
+    maxRounds: consensusMaxRounds,
+    gates: consensusGates,
+    story: null,
+    heroes: [],
+    scenes: [],
+  };
   const audioSrc = opts.audioSrc || "./narration.mp3";
   const maxRepairRounds = opts.maxRepairRounds ?? 2;
   const voice = opts.voice || "cedar";
@@ -1424,12 +1652,19 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   const blueprintPath = path.join(outDir, "blueprint.json");
   let prevState = null;
   let prevManifestForPreserve = null;
+  let prevConsensusAudit = null;
   if ((onlyScene || resume) && fsSync.existsSync(cacheStatePath)) {
     prevState = JSON.parse(await fs.readFile(cacheStatePath, "utf8"));
   }
   if (onlyScene || resume) {
     try {
       prevManifestForPreserve = JSON.parse(await fs.readFile(path.join(outDir, "manifest.json"), "utf8"));
+    } catch {}
+    try {
+      const prevAuditPath = path.join(stagesDir, "consensus_audit.json");
+      if (fsSync.existsSync(prevAuditPath)) {
+        prevConsensusAudit = JSON.parse(await fs.readFile(prevAuditPath, "utf8"));
+      }
     } catch {}
   }
 
@@ -1438,6 +1673,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
   let scenesAudio;
   let authoredHeroes = Array.isArray(prevState?.heroAssets) ? prevState.heroAssets : [];
   let reusedCachedAudio = false;
+  let effectiveTopicSpecForGate1 = topicSpec;
 
   if ((onlyScene || resume) && prevState?.blueprint && prevState?.scenesAudio) {
     blueprint = prevState.blueprint;
@@ -1474,6 +1710,7 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
       const effectiveTopicSpec = useTopicPreferredLayouts
         ? topicSpec
         : { ...topicSpec, preferredLayouts: undefined, sceneCount: targetSceneCount };
+      effectiveTopicSpecForGate1 = effectiveTopicSpec;
 
       if (directorMode === "unified") {
         const { bpRaw, directorSec } = await runUnifiedFastDirector({
@@ -1581,15 +1818,11 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
           vibe,
         });
 
-        emitProgress("storyboard", "Storyboarding & recording narration", 28, `${storyPlan.scenes.length} scenes`);
-        console.log(`[Impulse:${slug}] Stage 1B || Stage 2 — Running Cinematographer in parallel with World-Matched TTS & Alignment (ending=${resolvedEndingSpec.id}, tailHold=${resolvedEndingSpec.tailHoldSec}s)...`);
-        const tOverlap0 = performance.now();
-        let cineResult = null;
-        let cineErr = null;
-        let audioResult = null;
-        let audioErr = null;
-        const [cineSettled, audioSettled] = await Promise.allSettled([
-          runCinematographerStage({
+        const storyGateActive = consensusActive && consensusGates.includes("story");
+        if (storyGateActive) {
+          emitProgress("storyboard", "Storyboarding before consensus review", 24, `${storyPlan.scenes.length} scenes`);
+          console.log(`[Impulse:${slug}] Stage 1B — Running Cinematographer before Gate 1 Story Consensus (Stage 2 Audio waits until consensus approves)...`);
+          const cineResult = await runCinematographerStage({
             storyPlan,
             storyAudit,
             topicSpec: effectiveTopicSpec,
@@ -1602,39 +1835,11 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
             endingArchetype: resolvedEndingSpec.id,
             slug,
             perf,
-          }),
-          (async () => {
-            const tAud0 = performance.now();
-            const audioList = await synthesizeAndAlignScenes({
-              scenes: storyPlan.scenes,
-              workDir: tmpDir,
-              voice,
-              voiceStyle,
-              vibe,
-              themeId: effectiveStoryTheme,
-              aligner,
-              ttsProvider,
-              ttsFn,
-              cacheDir: opts.cacheDir,
-              noCache,
-              tailHoldSec,
-              endingArchetype: resolvedEndingSpec.id,
-              audioDaemonUrl,
-              audioDaemonToken,
-            });
-            audSec = Number(((performance.now() - tAud0) / 1000).toFixed(2));
-            perf.recordStage("stage2_audio", audSec);
-            return audioList;
-          })(),
-        ]);
-        const overlapWallSec = Number(((performance.now() - tOverlap0) / 1000).toFixed(2));
-        if (cineSettled.status === "fulfilled") {
-          cineResult = cineSettled.value;
-          // Persist blueprint.json immediately so a Stage 2 TTS error never discards completed Stage 1A+1B director work
+          });
           const directorSec = Number((storySec + cineResult.cineSec).toFixed(2));
           ({ blueprint, chosenTheme } = finalizeBlueprint({
             bpRaw: cineResult.bpRaw,
-            topicSpec,
+            topicSpec: effectiveTopicSpec,
             requestedThemeId: requestedThemeId || effectiveStoryTheme,
             availableAssets,
             mode: opts.mode,
@@ -1660,24 +1865,106 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
             }, null, 2),
             "utf8"
           );
+          console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Ending="${resolvedEndingSpec.id}" (${resolvedEndingSpec.cadence}) | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${blueprint.directorSec}s)`);
         } else {
-          cineErr = cineSettled.reason;
-        }
-        if (audioSettled.status === "fulfilled") {
-          audioResult = audioSettled.value;
-        } else {
-          audioErr = audioSettled.reason;
-        }
-        if (cineErr) throw cineErr;
-        if (audioErr) throw audioErr;
+          emitProgress("storyboard", "Storyboarding & recording narration", 28, `${storyPlan.scenes.length} scenes`);
+          console.log(`[Impulse:${slug}] Stage 1B || Stage 2 — Running Cinematographer in parallel with World-Matched TTS & Alignment (ending=${resolvedEndingSpec.id}, tailHold=${resolvedEndingSpec.tailHoldSec}s)...`);
+          const tOverlap0 = performance.now();
+          let cineResult = null;
+          let cineErr = null;
+          let audioResult = null;
+          let audioErr = null;
+          const [cineSettled, audioSettled] = await Promise.allSettled([
+            runCinematographerStage({
+              storyPlan,
+              storyAudit,
+              topicSpec: effectiveTopicSpec,
+              directorSpec,
+              availableAssets,
+              mode: opts.mode,
+              vibe,
+              themeId: effectiveStoryTheme,
+              intakeBudget,
+              endingArchetype: resolvedEndingSpec.id,
+              slug,
+              perf,
+            }),
+            (async () => {
+              const tAud0 = performance.now();
+              const audioList = await synthesizeAndAlignScenes({
+                scenes: storyPlan.scenes,
+                workDir: tmpDir,
+                voice,
+                voiceStyle,
+                vibe,
+                themeId: effectiveStoryTheme,
+                aligner,
+                ttsProvider,
+                ttsFn,
+                cacheDir: opts.cacheDir,
+                noCache,
+                tailHoldSec,
+                endingArchetype: resolvedEndingSpec.id,
+                audioDaemonUrl,
+                audioDaemonToken,
+              });
+              audSec = Number(((performance.now() - tAud0) / 1000).toFixed(2));
+              perf.recordStage("stage2_audio", audSec);
+              return audioList;
+            })(),
+          ]);
+          const overlapWallSec = Number(((performance.now() - tOverlap0) / 1000).toFixed(2));
+          if (cineSettled.status === "fulfilled") {
+            cineResult = cineSettled.value;
+            // Persist blueprint.json immediately so a Stage 2 TTS error never discards completed Stage 1A+1B director work
+            const directorSec = Number((storySec + cineResult.cineSec).toFixed(2));
+            ({ blueprint, chosenTheme } = finalizeBlueprint({
+              bpRaw: cineResult.bpRaw,
+              topicSpec: effectiveTopicSpec,
+              requestedThemeId: requestedThemeId || effectiveStoryTheme,
+              availableAssets,
+              mode: opts.mode,
+              directorMode,
+              directorSec,
+              directorSpec,
+              intakeBudget,
+              endingArchetype: resolvedEndingSpec.id,
+              musicMode,
+            }));
+            await fs.writeFile(blueprintPath, JSON.stringify(blueprint, null, 2));
+            await fs.writeFile(
+              path.join(stagesDir, "02_storyboard.json"),
+              JSON.stringify({
+                schemaVersion: "1.2",
+                pace: activePace,
+                directorSpec,
+                chosenThemeId: chosenTheme.id,
+                headerLock: blueprint.headerLock || "",
+                visualIdentity: blueprint.visualIdentity,
+                heroAssets: blueprint.heroAssets || [],
+                scenes: blueprint.scenes,
+              }, null, 2),
+              "utf8"
+            );
+          } else {
+            cineErr = cineSettled.reason;
+          }
+          if (audioSettled.status === "fulfilled") {
+            audioResult = audioSettled.value;
+          } else {
+            audioErr = audioSettled.reason;
+          }
+          if (cineErr) throw cineErr;
+          if (audioErr) throw audioErr;
 
-        const cineSec = cineResult.cineSec;
-        const overlapSavedSec = Number(Math.max(0, (cineSec + audSec) - overlapWallSec).toFixed(2));
-        perf.recordOverlapSaved(overlapSavedSec);
-        console.log(`  Stage 1B || Stage 2 parallel overlap saved ${overlapSavedSec}s (cine=${cineSec}s, audio=${audSec}s, wall=${overlapWallSec}s)`);
+          const cineSec = cineResult.cineSec;
+          const overlapSavedSec = Number(Math.max(0, (cineSec + audSec) - overlapWallSec).toFixed(2));
+          perf.recordOverlapSaved(overlapSavedSec);
+          console.log(`  Stage 1B || Stage 2 parallel overlap saved ${overlapSavedSec}s (cine=${cineSec}s, audio=${audSec}s, wall=${overlapWallSec}s)`);
 
-        rawAudioList = audioResult;
-        console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Ending="${resolvedEndingSpec.id}" (${resolvedEndingSpec.cadence}) | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${blueprint.directorSec}s)`);
+          rawAudioList = audioResult;
+          console.log(`  Arc="${blueprint.narrativeArcId || "standard"}" | Ending="${resolvedEndingSpec.id}" (${resolvedEndingSpec.cadence}) | Theme="${chosenTheme.name}" (${chosenTheme.family}/${chosenTheme.toneLock?.gaugeStyle}) | Layouts=[${blueprint.scenes.map((s) => s.layout).join(", ")}] (${blueprint.directorSec}s)`);
+        }
       }
     }
 
@@ -1696,6 +1983,340 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
         "utf8"
       );
       await fs.writeFile(cacheStatePath, JSON.stringify({ blueprint, scenesAudio, heroAssets: authoredHeroes, finalScenes: prevState?.finalScenes || [] }, null, 2), "utf8");
+    }
+  }
+
+  // Gate 1: Multi-Agent Repeated Consensus Review on Story & Storyboard Blueprint (BEFORE Audio, Hero Rigs, or Scenes!)
+  // Validates cached consensus on --resume / --scene against current blueprint hash + requested panel; reruns & invalidates stale audio if revised; stops before downstream generation on non-convergence!
+  if (consensusActive && consensusGates.includes("story")) {
+    const initialBpHash = computeBlueprintConsensusHash(blueprint, { topicSpec, pace: activePace });
+    if ((resume || onlyScene) && isCachedConsensusValid(prevConsensusAudit?.story, { expectedHash: initialBpHash, requiredPanel: consensusPanel })) {
+      consensusAudit.story = prevConsensusAudit.story;
+      console.log(`[Impulse:${slug}] Gate 1 (Story & Storyboard Consensus) — reused valid cached consensus (hash=${initialBpHash})`);
+    } else {
+      emitProgress("story", "Consensus review on Story & Storyboard", 26, consensusPanel.join(" + "));
+      console.log(`[Impulse:${slug}] Gate 1 (Story & Storyboard Consensus) — Panel=[${consensusPanel.join("+")}], maxRounds=${consensusMaxRounds}...`);
+      const storyCons = await runConsensusLoop({
+        gate: "story",
+        subjectId: slug,
+        panel: consensusPanel,
+        maxRounds: consensusMaxRounds,
+        reviewFn: consensusReviewFn,
+        buildPrompt: ({ round, prevBlockers, revisionSummary }) => {
+          const p = buildStoryConsensusPrompt({
+            topicSpec,
+            blueprint,
+            pace: activePace,
+            vibe: blueprint.vibe || vibe,
+            round,
+            prevBlockers,
+            revisionSummary,
+          });
+          assertReferenceFree(p, `impulse_story_cons_${slug}_r${round}`);
+          return p;
+        },
+        onRound: (entry) => {
+          const vStr = entry.verdicts.map((v) => `${v.reviewer}=${v.verdict}(${v.blockerCount})`).join(" | ");
+          console.log(`  [Gate 1 story r${entry.round}] ${vStr} -> ${entry.converged ? "CONSENSUS APPROVE" : `${entry.blockers.length} blocker(s)`} (${entry.sec}s)`);
+        },
+        revise: async ({ round, blockers }) => {
+          const revPrompt = buildStoryRevisionPrompt({
+            topicSpec,
+            blueprint,
+            blockers,
+            pace: activePace,
+            vibe: blueprint.vibe || vibe,
+            mode: opts.mode,
+            allowedLayouts: NATIVE_FORMAT_IDS,
+          });
+          assertReferenceFree(revPrompt, `impulse_story_cons_rev_${slug}_r${round}`);
+          try {
+            const { data: revisedRaw } = await callJsonWithRepair(
+              revPrompt,
+              storySpec,
+              `story_cons_rev_${slug}_r${round}`,
+              perf,
+              "gate1_story_consensus_rev"
+            );
+            if (!Array.isArray(revisedRaw?.scenes) || revisedRaw.scenes.length !== blueprint.scenes.length) {
+              throw new Error(`Expected ${blueprint.scenes.length} scenes, got ${Array.isArray(revisedRaw?.scenes) ? revisedRaw.scenes.length : "invalid"}`);
+            }
+            const normScenes = revisedRaw.scenes.map((sc, idx) => {
+              const prevSc = blueprint.scenes[idx] || {};
+              const rawBeats = Array.isArray(sc?.beats) ? sc.beats : [];
+              let beats = rawBeats
+                .map((b, bi) => {
+                  const sentence = String(b?.sentence || "").trim();
+                  if (!sentence) return null;
+                  return {
+                    sentence,
+                    anchorWord: String(b?.anchorWord || "").trim(),
+                    storyBeat: String(b?.storyBeat || "").trim(),
+                    slotIdx: b?.slotIdx ?? bi,
+                    motionVerb: String(b?.motionVerb || "draw").trim(),
+                    action: String(b?.action || b?.storyBeat || "").trim(),
+                  };
+                })
+                .filter(Boolean);
+              let narration = beats.length > 0
+                ? beats.map((b) => b.sentence).join(" ")
+                : String(sc?.narration || "").trim();
+              if (!narration) {
+                throw new Error(`Scene s${idx + 1} missing narration/beats after story consensus revision`);
+              }
+              if (beats.length === 0) {
+                const sents = narration.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+                beats = (sents.length ? sents : [narration]).map((sentence, bi) => ({
+                  sentence,
+                  anchorWord: "",
+                  storyBeat: "",
+                  slotIdx: bi,
+                  motionVerb: "draw",
+                  action: "",
+                }));
+              }
+              return {
+                ...prevSc,
+                ...sc,
+                id: `s${idx + 1}`,
+                shortLabel: String(sc?.shortLabel || prevSc.shortLabel || `${idx + 1} · Scene`).trim(),
+                layout: String(sc?.layout || prevSc.layout || "chambers").trim(),
+                heroAssetId: sc?.heroAssetId ? normalizeHeroAssetId(sc.heroAssetId) : null,
+                heroLayerDirectives: String(sc?.heroLayerDirectives || "").trim(),
+                narration,
+                mustShowExact: Array.isArray(sc?.mustShowExact) ? sc.mustShowExact.map((x) => String(x || "").trim()).filter(Boolean) : (prevSc.mustShowExact || []),
+                visualDetails: Array.isArray(sc?.visualDetails) ? sc.visualDetails.map((x) => String(x || "").trim()).filter(Boolean) : (prevSc.visualDetails || []),
+                beats,
+              };
+            });
+            const normalizedHeroAssets = normalizeBlueprintHeroAssets(revisedRaw.heroAssets, normScenes);
+            const validHeroIds = new Set(normalizedHeroAssets.map((h) => h.id));
+            for (const sc of normScenes) {
+              if (sc.heroAssetId && !validHeroIds.has(sc.heroAssetId)) sc.heroAssetId = null;
+            }
+            const revVibe = normalizeVibe(revisedRaw.vibe || blueprint.vibe || vibe);
+            const revThemeCandidate = requestedThemeId || normalizeThemeId(revisedRaw.chosenThemeId) || blueprint.chosenThemeId;
+            const revEnding = selectEndingArchetype({
+              requestedEnding: hasExplicitEnding ? requestedEnding : normalizeEndingArchetype(revisedRaw.endingArchetype || blueprint.endingArchetype),
+              narrativeArcId: revisedRaw.narrativeArcId || blueprint.narrativeArcId,
+              domain: topicSpec.domain,
+              title: topicSpec.title,
+              vibe: revVibe,
+            });
+            const bpCandidate = {
+              ...blueprint,
+              ...revisedRaw,
+              vibe: revVibe,
+              chosenThemeId: revThemeCandidate,
+              heroAssets: normalizedHeroAssets,
+              scenes: normScenes,
+            };
+            delete bpCandidate.revisionSummary;
+            bpCandidate.storyAudit = auditScriptAntiSlop(bpCandidate, topicSpec, {
+              vibe: revVibe,
+              themeId: revThemeCandidate,
+              intakeBudget,
+              pace: activePace,
+            });
+            const { blueprint: nextBp, chosenTheme: nextTheme } = finalizeBlueprint({
+              bpRaw: bpCandidate,
+              topicSpec: effectiveTopicSpecForGate1,
+              requestedThemeId,
+              availableAssets,
+              mode: opts.mode,
+              directorMode,
+              directorSec: blueprint.directorSec,
+              directorSpec,
+              intakeBudget,
+              endingArchetype: revEnding.id,
+              musicMode,
+            });
+            blueprint = nextBp;
+            chosenTheme = nextTheme;
+            await fs.writeFile(blueprintPath, JSON.stringify(blueprint, null, 2));
+            await fs.writeFile(
+              path.join(stagesDir, "02_storyboard.json"),
+              JSON.stringify({
+                schemaVersion: "1.2",
+                pace: activePace,
+                directorSpec,
+                chosenThemeId: chosenTheme.id,
+                headerLock: blueprint.headerLock || "",
+                visualIdentity: blueprint.visualIdentity,
+                heroAssets: blueprint.heroAssets || [],
+                scenes: blueprint.scenes,
+              }, null, 2),
+              "utf8"
+            );
+            const storyFilePath = path.join(stagesDir, "01_story.json");
+            if (fsSync.existsSync(storyFilePath)) {
+              try {
+                const prevStoryJson = JSON.parse(await fs.readFile(storyFilePath, "utf8"));
+                prevStoryJson.storyAudit = blueprint.storyAudit;
+                prevStoryJson.storyPlan = {
+                  ...(prevStoryJson.storyPlan || {}),
+                  narrativeArcId: blueprint.narrativeArcId,
+                  coreThesis: blueprint.coreThesis,
+                  hookStrategy: blueprint.hookStrategy,
+                  closingPayoff: blueprint.closingPayoff,
+                  endingArchetype: blueprint.endingArchetype,
+                  recommendedThemeId: chosenTheme.id,
+                  scenes: blueprint.scenes,
+                };
+                await fs.writeFile(storyFilePath, JSON.stringify(prevStoryJson, null, 2), "utf8");
+              } catch {}
+            }
+            return {
+              accepted: true,
+              summary: String(revisedRaw.revisionSummary || `Revised story & storyboard blueprint for ${blockers.length} blocker(s)`).trim(),
+            };
+          } catch (revErr) {
+            return {
+              accepted: false,
+              summary: `Rejected invalid blueprint revision (${revErr?.message || revErr}); kept previous valid blueprint`,
+            };
+          }
+        },
+      });
+      storyCons.artifactHash = computeBlueprintConsensusHash(blueprint, { topicSpec, pace: activePace });
+      consensusAudit.story = storyCons;
+      perf.recordStage("gate1_story_consensus", storyCons.sec, {
+        rounds: storyCons.rounds,
+        converged: storyCons.converged,
+        blockersResolved: storyCons.blockersResolved,
+      });
+      console.log(
+        `  [Gate 1 story] ${storyCons.converged ? "CONVERGED" : `OPEN(${storyCons.openBlockers.length})`} in ${storyCons.rounds} round(s), resolved=${storyCons.blockersResolved} (${storyCons.sec}s)`
+      );
+
+      // If Gate 1 revised the blueprint during --resume / --scene, invalidate stale cached audio, heroes & scenes!
+      if (storyCons.history.some((h) => h.revisionApplied)) {
+        scenesAudio = null;
+        reusedCachedAudio = false;
+        authoredHeroes = [];
+        if (prevState) {
+          prevState = { ...prevState, blueprint, scenesAudio: null, heroAssets: [], finalScenes: [] };
+        }
+      }
+
+      // Fail-closed Gate 1 stop: NEVER spend TTS, Hero Rig, or Scene generation on an unapproved blueprint!
+      if (!storyCons.converged) {
+        const totalWallSec = Number(((performance.now() - t0) / 1000).toFixed(1));
+        const perfSummary = perf.finalize(totalWallSec);
+        const stoppedSummary = {
+          enabled: true,
+          panel: consensusPanel,
+          maxRounds: consensusMaxRounds,
+          gates: consensusGates,
+          gatesRun: 1,
+          allConverged: false,
+          failures: 1,
+          stoppedAtGate: "story",
+          totalRounds: storyCons.rounds,
+          totalBlockersResolved: storyCons.blockersResolved,
+          openBlockersCount: storyCons.openBlockers.length,
+          totalSec: storyCons.sec,
+          auditPath: "stages/consensus_audit.json",
+          story: storyCons,
+          heroes: [],
+          scenes: [],
+        };
+        const auditAbsPath = path.join(stagesDir, "consensus_audit.json");
+        await fs.writeFile(auditAbsPath, JSON.stringify(stoppedSummary, null, 2), "utf8");
+        const stoppedManifest = {
+          engine: "impulse-video",
+          version: IMPULSE_VERSION,
+          license: "Apache-2.0",
+          id: slug,
+          outDir: path.resolve(outDir),
+          title: blueprint.title || topicSpec.title,
+          stoppedAtGate: "story",
+          agentSpec,
+          directorSpec,
+          storySpec,
+          heroAgent: heroSpec,
+          sceneAgent: sceneAgentSpec,
+          repairAgent: repairSpec,
+          authorMode,
+          fastMode,
+          directorMode,
+          vibe: blueprint.vibe || vibe,
+          pace: activePace,
+          intakeBudget,
+          theme: chosenTheme.name,
+          themeId: chosenTheme.id,
+          durationSec: 0,
+          totalWallSec,
+          performance: perfSummary,
+          verification: {
+            desktopIssues: 0,
+            tabletIssues: 0,
+            mobileIssues: 0,
+            missingFacts: 0,
+            brokenImages: 0,
+            runtimeErrors: 0,
+            pacingIssues: 0,
+            lowVisualScore: 0,
+            cognitiveOverloadScenes: 0,
+            finalFrameGhosted: false,
+            avgFrameMs: 0,
+            maxFrameMs: 0,
+            criticFailures: 0,
+            consensusFailures: 1,
+            consensusConverged: false,
+            pauseLeaks: 0,
+            pauseChecks: 0,
+            repairs: 0,
+            avgCriticScore: null,
+            passed: false,
+          },
+          scenes: [],
+          consensus: stoppedSummary,
+          outputs: {
+            blueprintPath,
+            consensusAuditPath: auditAbsPath,
+            manifestPath: path.join(outDir, "manifest.json"),
+          },
+        };
+        await fs.writeFile(path.join(outDir, "manifest.json"), JSON.stringify(stoppedManifest, null, 2), "utf8");
+        await fs.writeFile(
+          path.join(stagesDir, "workflow.json"),
+          JSON.stringify({
+            schemaVersion: "1.2",
+            engineVersion: IMPULSE_VERSION,
+            id: slug,
+            title: stoppedManifest.title,
+            stoppedAtGate: "story",
+            verificationPassed: false,
+            stages: {
+              story: fsSync.existsSync(path.join(stagesDir, "01_story.json")) ? "stages/01_story.json" : null,
+              storyboard: fsSync.existsSync(path.join(stagesDir, "02_storyboard.json")) ? "stages/02_storyboard.json" : null,
+              consensusAudit: "stages/consensus_audit.json",
+              heroes: [],
+              audio: null,
+              scenes: [],
+            },
+            consensus: {
+              enabled: true,
+              panel: stoppedSummary.panel,
+              maxRounds: stoppedSummary.maxRounds,
+              gates: stoppedSummary.gates,
+              allConverged: false,
+              stoppedAtGate: "story",
+              totalRounds: stoppedSummary.totalRounds,
+              totalBlockersResolved: stoppedSummary.totalBlockersResolved,
+              openBlockersCount: stoppedSummary.openBlockersCount,
+              auditPath: stoppedSummary.auditPath,
+            },
+          }, null, 2),
+          "utf8"
+        );
+        if (!keepTmp) {
+          await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        }
+        console.log(`[Impulse:${slug}] STOPPED AT GATE 1 (story) — consensus did not converge (${storyCons.openBlockers.length} open blocker(s)); skipped audio, artwork & scenes.`);
+        return stoppedManifest;
+      }
     }
   }
 
@@ -1731,10 +2352,41 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
     const sc = blueprint.scenes[i];
     const aud = scenesAudio[i];
     const { fnName, prefix, layoutId, reused } = authored[i];
+    const sceneConsensusActive = consensusActive && consensusGates.includes("scene");
 
     if (reused && canReuseCachedSceneQa(prevState?.finalScenes?.[i])) {
-      console.log(`  [${sc.id} ${layoutId}] reused verified scene`);
-      return prevState.finalScenes[i];
+      const prevSc = prevState.finalScenes[i];
+      if (!sceneConsensusActive) {
+        console.log(`  [${sc.id} ${layoutId}] reused verified scene`);
+        return prevSc;
+      }
+      const expectedSceneHash = computeSceneConsensusHash(sc, prevSc.code, aud?.beatStarts || prevSc.beatStarts);
+      const cachedSceneCons =
+        prevSc.critic?.consensus ||
+        (prevConsensusAudit?.scenes || []).find((entry) => entry?.subjectId === sc.id);
+      if (
+        isCachedConsensusValid(cachedSceneCons, { expectedHash: expectedSceneHash, requiredPanel: consensusPanel }) &&
+        validateSceneEvidenceImages(prevSc.qa).ok
+      ) {
+        console.log(`  [${sc.id} ${layoutId}] reused verified scene + valid cached consensus`);
+        return {
+          ...prevSc,
+          critic: {
+            ...(prevSc.critic || {}),
+            skipped: false,
+            mode: "consensus",
+            provider: cachedSceneCons.panel.join("+"),
+            pass: true,
+            avgScore: null,
+            minScore: null,
+            scores: null,
+            aiSlopFlags: [],
+            detailGaps: [],
+            consensus: cachedSceneCons,
+          },
+        };
+      }
+      console.log(`  [${sc.id} ${layoutId}] cached scene consensus missing or incompatible with panel [${consensusPanel.join("+")}]; re-auditing for Gate 3...`);
     }
 
     let code = authored[i].code;
@@ -1910,13 +2562,203 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
       qa = bestCandidate.qa;
     }
 
-    // Stage 4B: Multimodal Vision Film Critic (Dailies Anti-Slop & Detail Polish with Zero-Regression Latch)
+    // Stage 4B: Multimodal Vision Film Critic OR Gate 3 Multi-Agent Repeated Consensus Review (Zero-Regression Latch)
     let critic = { skipped: true, pass: true };
     let criticPass1TransportError = false;
     let criticPass2TransportError = false;
     let polishTransportError = false;
     const preCriticState = isQaClean(qa, intakeBudget);
-    if (!preCriticState.failing && criticMode !== "off") {
+    if (sceneConsensusActive && preCriticState.failing) {
+      const qaFailCons = buildEvidenceFailureResult({
+        gate: "scene",
+        subjectId: sc.id,
+        panel: consensusPanel,
+        issue: `Scene ${sc.id} failed Stage 4A Chrome QA before Gate 3 consensus review (D/T/M=${preCriticState.dBad}/${preCriticState.tBad}/${preCriticState.mBad}, missingFacts=${preCriticState.fBad})`,
+        fix: "Resolve Stage 4A Chrome QA defects so clean frames can be consensus-reviewed",
+        artifactHash: computeSceneConsensusHash(sc, code, aud.beatStarts),
+      });
+      critic = {
+        skipped: false,
+        mode: "consensus",
+        provider: consensusPanel.join("+"),
+        pass: false,
+        avgScore: null,
+        minScore: null,
+        scores: null,
+        polished: false,
+        aiSlopFlags: qaFailCons.openBlockers.map((b) => `[${b.area}] ${b.issue}`),
+        detailGaps: [],
+        revisionNotes: qaFailCons.openBlockers.map((b) => b.fix).join(" | "),
+        consensus: qaFailCons,
+        criticPass1TransportError: false,
+        criticPass2TransportError: false,
+        polishTransportError: false,
+      };
+    } else if (!preCriticState.failing && sceneConsensusActive) {
+      const initialEvidence = validateSceneEvidenceImages(qa);
+      let consRes;
+      if (!initialEvidence.ok) {
+        consRes = buildEvidenceFailureResult({
+          gate: "scene",
+          subjectId: sc.id,
+          panel: consensusPanel,
+          issue: `Missing or unreadable scene evidence screenshot(s): ${initialEvidence.missingLabels.join(", ")}`,
+          fix: "Ensure Chrome QA produces readable non-empty desktop-mid, desktop-hero, and mobile-hero screenshots",
+          artifactHash: computeSceneConsensusHash(sc, code, aud.beatStarts),
+        });
+        console.warn(`  [Gate 3 scene:${sc.id}] FAILED — missing evidence screenshot(s): ${initialEvidence.missingLabels.join(", ")}`);
+      } else {
+        consRes = await runConsensusLoop({
+          gate: "scene",
+          subjectId: sc.id,
+          panel: consensusPanel,
+          maxRounds: consensusMaxRounds,
+          reviewFn: consensusReviewFn,
+          getImages: () => validateSceneEvidenceImages(qa).imgPaths,
+          buildPrompt: ({ round, prevBlockers, revisionSummary, imgPaths, readFilesInstruction }) => {
+            const p = buildSceneConsensusPrompt({
+              scene: sc,
+              layoutId,
+              visualIdentity: blueprint.visualIdentity,
+              imgPaths,
+              readFilesInstruction,
+              round,
+              prevBlockers,
+              revisionSummary,
+            });
+            assertReferenceFree(p, `impulse_scene_cons_${slug}_${sc.id}_r${round}`);
+            return p;
+          },
+          onRound: (entry) => {
+            const vStr = entry.verdicts.map((v) => `${v.reviewer}=${v.verdict}(${v.blockerCount})`).join(" | ");
+            console.log(`  [Gate 3 scene:${sc.id} r${entry.round}] ${vStr} -> ${entry.converged ? "CONSENSUS APPROVE" : `${entry.blockers.length} blocker(s)`} (${entry.sec}s)`);
+          },
+          revise: async ({ round, blockers }) => {
+            const artNotes = blockers
+              .map((b, idx) => `${idx + 1}. [${b.area}] (${(b.reviewers || []).join("+")}): ${b.issue} -> FIX: ${b.fix}`)
+              .join("\n");
+            const polishPrompt = isDecl
+              ? buildDeclarativeRepairPrompt({ spec: sceneSpec, issuesSummary: `Gate 3 Consensus Visual Blockers:\n${artNotes}`, mustShowExact: sc.mustShowExact || [], layoutId })
+              : `You are doing a surgical Gate 3 Visual Craft & Clarity Polish on \`${fnName}(root, api)\` (layout="${layoutId}").
+Your scene ALREADY passed Headless Chrome geometric QA (0 overlaps, 0 clips, 0 missing facts).
+A multi-agent reviewer panel inspected the rendered Desktop 16:9 and Mobile 9:16 stills and flagged these EXACT blockers:
+${artNotes}
+
+CRITICAL CONSTRAINT: Fix EVERY listed blocker cleanly WITHOUT introducing ANY text overlaps, border crossings, edge clips, cognitive overload, or subtitle-zone intrusions across Desktop (960x540), Tablet (768x576), and Mobile (540x960)!
+
+PREVIOUS VERIFIED CODE:
+${code}
+
+${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, blueprint.vibe || vibe, chosenTheme, { intakeBudget, isFinalScene: i === totalScenes - 1, endingArchetype: activeEndingId })}`;
+            const polAgent = isDecl ? sceneAgentSpec : agentSpec;
+            let pol;
+            try {
+              pol = await callImpulseModel(polishPrompt, polAgent, `cons_polish_${slug}_${sc.id}_r${round}`);
+            } catch (polCallErr) {
+              if (polCallErr?.isProviderTransportError === true) polishTransportError = true;
+              return { accepted: false, summary: `Polish call failed (${polCallErr?.message || polCallErr}); kept clean pre-polish frame` };
+            }
+            perf.recordLlmCall({ stage: "gate3_scene_consensus_polish", agentSpec: polAgent, promptChars: polishPrompt.length, responseChars: (pol.text || "").length, sec: pol.sec });
+            let candidate;
+            let candidateSpec = sceneSpec;
+            try {
+              if (isDecl) {
+                const patchedRaw = parseJsonResilient(pol.text);
+                candidateSpec = normalizeSceneSpec(patchedRaw, {
+                  layout: layoutId,
+                  sc,
+                  themeSpec: chosenTheme,
+                  visualIdentity: blueprint.visualIdentity,
+                  availableAssets,
+                  vibe: blueprint.vibe || vibe,
+                  intakeBudget,
+                  isFinalScene: i === totalScenes - 1,
+                });
+                candidate = compileSceneSpecToJs({
+                  spec: candidateSpec,
+                  fnName,
+                  prefix,
+                  themeSpec: chosenTheme,
+                  visualIdentity: blueprint.visualIdentity,
+                  vibe: blueprint.vibe || vibe,
+                  isFinalScene: i === totalScenes - 1,
+                  endingArchetype: activeEndingId,
+                });
+              } else {
+                candidate = sanitizeImpulseSceneJs(stripFences(pol.text));
+                const f0 = candidate.indexOf(`function ${fnName}`);
+                if (f0 > 0) candidate = candidate.slice(f0);
+              }
+              validateImpulseSceneJs(candidate, fnName);
+            } catch (valErr) {
+              repairLog.push({ round: `consensus-r${round}`, kind: "consensus-polish", accepted: false, notes: artNotes, error: valErr?.message || String(valErr), sec: pol.sec });
+              return { accepted: false, summary: `Polish validation failed (${valErr?.message || valErr}); kept clean pre-polish frame` };
+            }
+            const polQa = await poolRef.auditScene({
+              fnName,
+              sceneCode: candidate,
+              durationSec: aud.durationSec,
+              chunks: aud.chunks,
+              wordMap: aud.wordMap,
+              beatStarts: aud.beatStarts,
+              layoutId,
+              mustShowExact: sc.mustShowExact || [],
+              intakeBudget,
+              isFinalScene: i === totalScenes - 1,
+              endingArchetype: activeEndingId,
+              autoUnDim: activeEndingSpec.autoUnDim !== false,
+              assets: qaAssets,
+              heroAssets: authoredHeroes,
+              qaDir,
+              tag: `${sc.id}_cons_r${round}`,
+            });
+            const polState = isQaClean(polQa, intakeBudget);
+            const polEvidence = validateSceneEvidenceImages(polQa);
+            if (!polState.failing && polEvidence.ok) {
+              code = candidate;
+              sceneSpec = candidateSpec;
+              qa = polQa;
+              repairLog.push({ round: `consensus-r${round}`, kind: "consensus-polish", accepted: true, notes: artNotes, sec: pol.sec });
+              console.log(`  [${sc.id} ${layoutId} consensus-polish r${round}] ACCEPTED (Chrome QA 0/0/0 preserved, ${pol.sec}s)`);
+              return { accepted: true, summary: `Polished ${sc.id} for ${blockers.length} blocker(s) (Chrome QA 0/0/0 preserved)` };
+            }
+            repairLog.push({ round: `consensus-r${round}`, kind: "consensus-polish", accepted: false, notes: artNotes, sec: pol.sec });
+            const rejectDetail = !polEvidence.ok
+              ? `missing evidence screenshot(s): ${polEvidence.missingLabels.join(", ")}`
+              : `regressed Chrome D/T/M=${polState.dBad}/${polState.tBad}/${polState.mBad}, missing=${polState.fBad}, cog=${polState.cogBad}`;
+            console.log(
+              `  [${sc.id} ${layoutId} consensus-polish r${round}] REJECTED (${rejectDetail}); keeping clean pre-polish version.`
+            );
+            return {
+              accepted: false,
+              summary: `Rejected polish (${rejectDetail}); kept clean pre-polish frame`,
+            };
+          },
+        });
+        consRes.artifactHash = computeSceneConsensusHash(sc, code, aud.beatStarts);
+      }
+      const anyTransportErr = consRes.history.some((h) =>
+        h.verdicts.some((v) => v.isTransportError === true || v.isProviderTransportError === true)
+      );
+      if (anyTransportErr) criticPass1TransportError = true;
+      critic = {
+        skipped: false,
+        mode: "consensus",
+        provider: consRes.panel.join("+"),
+        pass: consRes.converged,
+        avgScore: null,
+        minScore: null,
+        scores: null,
+        polished: consRes.history.some((h) => h.revisionApplied),
+        aiSlopFlags: consRes.openBlockers.map((b) => `[${b.area}] ${b.issue}`),
+        detailGaps: [],
+        revisionNotes: consRes.openBlockers.map((b) => b.fix).join(" | "),
+        consensus: consRes,
+        criticPass1TransportError,
+        criticPass2TransportError,
+        polishTransportError,
+      };
+    } else if (!preCriticState.failing && criticMode !== "off") {
       try {
         critic = await critiqueSceneFrames({
           scene: sc,
@@ -2011,6 +2853,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
               endingArchetype: activeEndingId,
               autoUnDim: activeEndingSpec.autoUnDim !== false,
               assets: qaAssets,
+              heroAssets: authoredHeroes,
               qaDir,
               tag: `${sc.id}_polished`,
             });
@@ -2207,6 +3050,183 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     const plannedHeroSpecs = !noHeroRig && authorMode !== "declarative" && Array.isArray(blueprint.heroAssets)
       ? blueprint.heroAssets
       : [];
+    const heroGateActive = consensusActive && consensusGates.includes("hero");
+
+    async function runHeroGateForBuilt(built, assetSpec, poolForHeroes, { fromCache = false } = {}) {
+      const expectedHeroHash = computeHeroConsensusHash(built);
+      const cachedHeroCons = (resume || onlyScene)
+        ? (prevConsensusAudit?.heroes || []).find((entry) => entry?.subjectId === built.id)
+        : null;
+      if (isCachedConsensusValid(cachedHeroCons, { expectedHash: expectedHeroHash, requiredPanel: consensusPanel })) {
+        console.log(`  [Gate 2 hero:${built.id}] reused valid cached consensus (hash=${expectedHeroHash})`);
+        return cachedHeroCons;
+      }
+
+      const requiredLayers = (Array.isArray(assetSpec?.layers) && assetSpec.layers.length > 0
+        ? assetSpec.layers
+        : (Array.isArray(built.layers) ? built.layers : [])).filter(Boolean);
+      const absPreviewPath = path.join(heroesDir, `${built.id}_preview.jpg`);
+
+      // When reviewing a cached/hash-mismatched hero OR if no fresh preview was rendered in this run,
+      // ALWAYS render into a unique temp file and verify audit + required layers + bounds before promoting!
+      // Never review a stale leftover JPEG on disk!
+      if (fromCache || !built._freshPreviewRendered || !isReadableNonEmptyFile(absPreviewPath)) {
+        const freshTmpPath = path.join(heroesDir, `${built.id}_preview_fresh_${randomUUID().slice(0, 8)}.jpg`);
+        try {
+          if (!poolForHeroes || typeof poolForHeroes.auditHeroAsset !== "function") {
+            throw new Error("Chrome hero audit unavailable to render fresh preview");
+          }
+          if (!built.code) {
+            throw new Error("Hero rig source code missing");
+          }
+          await fs.mkdir(heroesDir, { recursive: true });
+          const rerender = await poolForHeroes.auditHeroAsset({
+            heroId: built.id,
+            fnName: built.fnName,
+            code: built.code,
+            backdrop: chosenTheme?.backdrop || "#f5edd9",
+            outPath: freshTmpPath,
+          });
+          if (!rerender || rerender.err) {
+            throw new Error(`Hero preview audit error: ${rerender?.err || "empty audit result"}`);
+          }
+          if ((rerender.svgNodes || 0) < 25) {
+            throw new Error(`Hero rig too sparse (${rerender.svgNodes} SVG nodes)`);
+          }
+          const rw = Number(rerender.bounds?.w);
+          const rh = Number(rerender.bounds?.h);
+          if (!Number.isFinite(rw) || rw <= 0 || !Number.isFinite(rh) || rh <= 0) {
+            throw new Error(`Hero rig returned invalid bounds (${JSON.stringify(rerender.bounds)})`);
+          }
+          const rLayers = Array.isArray(rerender.layerNames) ? rerender.layerNames : [];
+          const rMissing = requiredLayers.filter((l) => !rLayers.includes(l));
+          if (rMissing.length > 0) {
+            throw new Error(`Hero rig missing required layer(s): ${rMissing.join(", ")}`);
+          }
+          if (!isReadableNonEmptyFile(freshTmpPath)) {
+            throw new Error("Fresh hero preview screenshot was not generated or is empty");
+          }
+          await fs.rename(freshTmpPath, absPreviewPath);
+          built.svgNodes = rerender.svgNodes;
+          built.verifiedLayers = rLayers;
+          built.bounds = { w: rw, h: rh };
+          built.previewPath = `stages/03_heroes/${built.id}_preview.jpg`;
+          built._freshPreviewRendered = true;
+        } catch (freshErr) {
+          await fs.rm(freshTmpPath, { force: true }).catch(() => {});
+          const missingRes = buildEvidenceFailureResult({
+            gate: "hero",
+            subjectId: built.id,
+            panel: consensusPanel,
+            issue: `Hero rig "${built.id}" fresh preview verification failed: ${freshErr?.message || freshErr}`,
+            fix: "Ensure Chrome hero audit renders a fresh verified non-empty preview JPEG before Gate 2 consensus review",
+            artifactHash: expectedHeroHash,
+          });
+          console.warn(`  [Gate 2 hero:${built.id}] FAILED — ${freshErr?.message || freshErr}`);
+          return missingRes;
+        }
+      }
+
+      console.log(`[Impulse:${slug}] Gate 2 (Hero Rig Consensus: ${built.id}) — Panel=[${consensusPanel.join("+")}], maxRounds=${consensusMaxRounds}...`);
+      const heroCons = await runConsensusLoop({
+        gate: "hero",
+        subjectId: built.id,
+        panel: consensusPanel,
+        maxRounds: consensusMaxRounds,
+        reviewFn: consensusReviewFn,
+        getImages: () => (isReadableNonEmptyFile(absPreviewPath) ? [absPreviewPath] : []),
+        buildPrompt: ({ round, prevBlockers, revisionSummary, readFilesInstruction }) => {
+          const p = buildHeroConsensusPrompt({
+            assetSpec: built,
+            topicSpec,
+            themeName: chosenTheme.name,
+            visualIdentity: blueprint.visualIdentity,
+            previewImgPath: absPreviewPath,
+            readFilesInstruction,
+            round,
+            prevBlockers,
+            revisionSummary,
+          });
+          assertReferenceFree(p, `impulse_hero_cons_${slug}_${built.id}_r${round}`);
+          return p;
+        },
+        onRound: (entry) => {
+          const vStr = entry.verdicts.map((v) => `${v.reviewer}=${v.verdict}(${v.blockerCount})`).join(" | ");
+          console.log(`  [Gate 2 hero:${built.id} r${entry.round}] ${vStr} -> ${entry.converged ? "CONSENSUS APPROVE" : `${entry.blockers.length} blocker(s)`} (${entry.sec}s)`);
+        },
+        revise: async ({ round, blockers }) => {
+          const revPrompt = buildHeroRevisionPrompt({
+            assetSpec: built,
+            topicSpec,
+            chosenTheme,
+            visualIdentity: blueprint.visualIdentity,
+            code: built.code,
+            blockers,
+          });
+          assertReferenceFree(revPrompt, `impulse_hero_cons_rev_${slug}_${built.id}_r${round}`);
+          const tmpPreviewPath = path.join(heroesDir, `${built.id}_preview_cons_r${round}_${randomUUID().slice(0, 8)}.jpg`);
+          try {
+            if (!poolForHeroes || typeof poolForHeroes.auditHeroAsset !== "function") {
+              throw new Error("Chrome hero audit unavailable");
+            }
+            const revRes = await callImpulseModel(revPrompt, heroSpec, `hero_cons_rev_${slug}_${built.id}_r${round}`);
+            perf.recordLlmCall({ stage: "gate2_hero_consensus_rev", agentSpec: heroSpec, promptChars: revPrompt.length, responseChars: (revRes.text || "").length, sec: revRes.sec });
+            const nextCode = sanitizeImpulseSceneJs(extractFunctionJs(revRes.text, built.fnName));
+            validateImpulseHeroJs(nextCode, built.fnName);
+            await fs.mkdir(heroesDir, { recursive: true });
+            const chromeCheck = await poolForHeroes.auditHeroAsset({
+              heroId: built.id,
+              fnName: built.fnName,
+              code: nextCode,
+              backdrop: chosenTheme?.backdrop || "#f5edd9",
+              outPath: tmpPreviewPath,
+            });
+            if (!chromeCheck || chromeCheck.err) {
+              throw new Error(`Hero runtime error: ${chromeCheck?.err || "empty audit result"}`);
+            }
+            if ((chromeCheck.svgNodes || 0) < 25) {
+              throw new Error(`Hero rig too sparse (${chromeCheck.svgNodes} SVG nodes)`);
+            }
+            const boundsW = Number(chromeCheck.bounds?.w);
+            const boundsH = Number(chromeCheck.bounds?.h);
+            if (!Number.isFinite(boundsW) || boundsW <= 0 || !Number.isFinite(boundsH) || boundsH <= 0) {
+              throw new Error(`Hero rig returned invalid bounds (${JSON.stringify(chromeCheck.bounds)})`);
+            }
+            const verifiedLayers = Array.isArray(chromeCheck.layerNames) ? chromeCheck.layerNames : [];
+            const missingLayers = requiredLayers.filter((l) => !verifiedLayers.includes(l));
+            if (missingLayers.length > 0) {
+              throw new Error(`Hero rig missing required layer(s): ${missingLayers.join(", ")}`);
+            }
+            if (!isReadableNonEmptyFile(tmpPreviewPath)) {
+              throw new Error("Fresh hero preview screenshot was not generated or is empty");
+            }
+            await fs.rename(tmpPreviewPath, absPreviewPath);
+            await fs.writeFile(path.join(heroesDir, `${built.id}.js`), nextCode, "utf8");
+            built.code = nextCode;
+            built.svgNodes = chromeCheck.svgNodes;
+            built.verifiedLayers = verifiedLayers;
+            built.bounds = { w: boundsW, h: boundsH };
+            built.previewPath = `stages/03_heroes/${built.id}_preview.jpg`;
+            return {
+              accepted: true,
+              summary: `Upgraded hero plate "${built.id}" (${built.svgNodes} SVG nodes) for ${blockers.length} blocker(s)`,
+            };
+          } catch (heroRevErr) {
+            await fs.rm(tmpPreviewPath, { force: true }).catch(() => {});
+            return {
+              accepted: false,
+              summary: `Rejected hero revision (${heroRevErr?.message || heroRevErr}); kept previous verified plate`,
+            };
+          }
+        },
+      });
+      heroCons.artifactHash = computeHeroConsensusHash(built);
+      console.log(
+        `  [Gate 2 hero:${built.id}] ${heroCons.converged ? "CONVERGED" : `OPEN(${heroCons.openBlockers.length})`} in ${heroCons.rounds} round(s), resolved=${heroCons.blockersResolved} (${heroCons.sec}s)`
+      );
+      return heroCons;
+    }
+
     if (plannedHeroSpecs.length > 0 && authoredHeroes.length === 0) {
       const tHero0 = performance.now();
       emitProgress("heroes", "Drawing shared artwork", 48, `${plannedHeroSpecs.length} hero rig(s)`);
@@ -2214,6 +3234,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
         `[Impulse:${slug}] Stage 2.5 — Authoring ${plannedHeroSpecs.length} Shared Hero SVG Rig(s) [${plannedHeroSpecs.map((h) => h.id).join(", ")}] (${heroSpec})...`
       );
       const poolForHeroes = await poolPromise;
+      const failedHeroConsensus = [];
       const heroResults = await Promise.all(
         plannedHeroSpecs.map(async (assetSpec) => {
           try {
@@ -2229,14 +3250,74 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
               perf,
             });
             console.log(`  Hero rig "${built.id}" verified (${built.svgNodes} SVG nodes, layers=[${(built.verifiedLayers || []).join(", ")}], ${built.sec}s)`);
+            if (heroGateActive) {
+              try {
+                const heroCons = await runHeroGateForBuilt(built, assetSpec, poolForHeroes);
+                built._fullConsensus = heroCons;
+                built.consensus = {
+                  converged: heroCons.converged,
+                  rounds: heroCons.rounds,
+                  blockersResolved: heroCons.blockersResolved,
+                  openBlockersCount: heroCons.openBlockers.length,
+                  panel: heroCons.panel,
+                };
+              } catch (gateErr) {
+                const failCons = buildEvidenceFailureResult({
+                  gate: "hero",
+                  subjectId: built.id,
+                  panel: consensusPanel,
+                  issue: `Hero consensus review failed unexpectedly: ${gateErr?.message || gateErr}`,
+                  fix: "Inspect hero consensus reviewer execution and retry",
+                  artifactHash: computeHeroConsensusHash(built),
+                });
+                built._fullConsensus = failCons;
+                built.consensus = {
+                  converged: false,
+                  rounds: 0,
+                  blockersResolved: 0,
+                  openBlockersCount: failCons.openBlockers.length,
+                  panel: consensusPanel,
+                };
+              }
+            }
             return built;
           } catch (heroErr) {
             console.warn(`  [Stage 2.5] Hero rig "${assetSpec.id}" skipped (${heroErr.message}); scenes will draw inline.`);
+            if (heroGateActive) {
+              failedHeroConsensus.push(
+                buildEvidenceFailureResult({
+                  gate: "hero",
+                  subjectId: assetSpec.id,
+                  panel: consensusPanel,
+                  issue: `Hero rig "${assetSpec.id}" authoring/verification failed before Gate 2 consensus (${heroErr.message})`,
+                  fix: "Fix Hero Rig authoring or Chrome verification so Gate 2 can review the rendered master plate",
+                })
+              );
+            }
             return null;
           }
         })
       );
       authoredHeroes = heroResults.filter(Boolean);
+      consensusAudit.heroes = [
+        ...authoredHeroes.map((h) => h._fullConsensus).filter(Boolean),
+        ...failedHeroConsensus,
+      ];
+      for (const h of authoredHeroes) {
+        delete h._fullConsensus;
+        delete h._freshPreviewRendered;
+      }
+      if (consensusAudit.heroes.length > 0) {
+        perf.recordStage(
+          "gate2_hero_consensus",
+          Number(consensusAudit.heroes.reduce((a, r) => a + (r.sec || 0), 0).toFixed(2)),
+          {
+            count: consensusAudit.heroes.length,
+            converged: consensusAudit.heroes.every((r) => r.converged),
+            rounds: consensusAudit.heroes.reduce((a, r) => a + (r.rounds || 0), 0),
+          }
+        );
+      }
       const heroWallSec = Number(((performance.now() - tHero0) / 1000).toFixed(2));
       perf.recordStage("stage2b_hero_rig", heroWallSec, { count: authoredHeroes.length });
       if (authoredHeroes.length > 0) {
@@ -2254,6 +3335,44 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
           "utf8"
         );
         // Checkpoint verified heroes atomically (never pair stale prevState.scenesAudio when fresh audio is still rendering)
+        await writeCacheAtomic({
+          blueprint,
+          scenesAudio: scenesAudio || (needAudio ? null : (prevState?.scenesAudio || null)),
+          heroAssets: authoredHeroes,
+          finalScenes: prevState?.finalScenes || [],
+        });
+      }
+    } else if (heroGateActive && authoredHeroes.length > 0) {
+      // Cached heroes on --resume / --scene: validate cached Gate 2 verdicts against current hero code & panel, re-running if missing/stale!
+      const poolForHeroes = await poolPromise;
+      const specById = new Map(plannedHeroSpecs.map((s) => [s.id, s]));
+      let anyHeroRevised = false;
+      const heroConsList = await Promise.all(
+        authoredHeroes.map(async (built) => {
+          const prevCode = built.code;
+          const heroCons = await runHeroGateForBuilt(built, specById.get(built.id) || built, poolForHeroes, { fromCache: true });
+          delete built._freshPreviewRendered;
+          if (built.code !== prevCode) anyHeroRevised = true;
+          built.consensus = {
+            converged: heroCons.converged,
+            rounds: heroCons.rounds,
+            blockersResolved: heroCons.blockersResolved,
+            openBlockersCount: heroCons.openBlockers.length,
+            panel: heroCons.panel,
+          };
+          return heroCons;
+        })
+      );
+      consensusAudit.heroes = heroConsList;
+      if (anyHeroRevised) {
+        if (prevState && Array.isArray(prevState.finalScenes)) {
+          prevState = {
+            ...prevState,
+            finalScenes: prevState.finalScenes.map((fsItem) =>
+              fsItem ? { ...fsItem, qaInvalidated: true } : fsItem
+            ),
+          };
+        }
         await writeCacheAtomic({
           blueprint,
           scenesAudio: scenesAudio || (needAudio ? null : (prevState?.scenesAudio || null)),
@@ -2389,7 +3508,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     }
     perf.recordStage("stage3_author", authorElapsedSec);
     const streamRepairRounds = finalScenes.reduce(
-      (sum, s) => sum + (Array.isArray(s?.repairLog) ? s.repairLog : []).filter((r) => r.kind !== "vision-polish").length,
+      (sum, s) => sum + (Array.isArray(s?.repairLog) ? s.repairLog : []).filter((r) => r.kind !== "vision-polish" && r.kind !== "consensus-polish").length,
       0
     );
     perf.recordStage("stage4a_chrome_qa", qaElapsedSec, { parallelWorkers: stage4aParallelWorkers, repairRounds: streamRepairRounds, streamWallSec });
@@ -2403,7 +3522,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     }
   }
   const stage4aRepairRounds = finalScenes.reduce(
-    (a, s) => a + (Array.isArray(s?.repairLog) ? s.repairLog : []).filter((r) => r.kind !== "vision-polish").length,
+    (a, s) => a + (Array.isArray(s?.repairLog) ? s.repairLog : []).filter((r) => r.kind !== "vision-polish" && r.kind !== "consensus-polish").length,
     0
   );
 
@@ -2505,6 +3624,85 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     .filter((s) => !s.critic?.skipped && typeof s.critic?.avgScore === "number" && Number.isFinite(s.critic.avgScore))
     .map((s) => s.critic.avgScore);
   const avgCriticScore = criticScores.length ? Number((criticScores.reduce((a, b) => a + b, 0) / criticScores.length).toFixed(1)) : null;
+
+  consensusAudit.scenes = finalScenes.map((s) => s.critic?.consensus).filter(Boolean);
+  if (consensusActive) {
+    // Fail closed if ANY required gate or subject produced no recorded consensus result!
+    if (consensusGates.includes("story") && !consensusAudit.story) {
+      consensusAudit.story = buildEvidenceFailureResult({
+        gate: "story",
+        subjectId: slug,
+        panel: consensusPanel,
+        issue: "Story & Storyboard consensus result missing for requested story gate",
+        fix: "Ensure Gate 1 runs or has valid cached approval",
+      });
+    }
+    const expectedHeroes = !noHeroRig && authorMode !== "declarative" && Array.isArray(blueprint.heroAssets)
+      ? blueprint.heroAssets
+      : [];
+    if (consensusGates.includes("hero") && expectedHeroes.length > 0) {
+      const seenHeroIds = new Set(consensusAudit.heroes.map((h) => h?.subjectId));
+      for (const spec of expectedHeroes) {
+        if (!seenHeroIds.has(spec.id)) {
+          consensusAudit.heroes.push(
+            buildEvidenceFailureResult({
+              gate: "hero",
+              subjectId: spec.id,
+              panel: consensusPanel,
+              issue: `Missing Gate 2 consensus result for planned hero rig "${spec.id}"`,
+              fix: "Ensure every planned hero rig is verified and reviewed by Gate 2",
+            })
+          );
+        }
+      }
+    }
+    if (consensusGates.includes("scene")) {
+      const seenSceneIds = new Set(consensusAudit.scenes.map((s) => s?.subjectId));
+      for (const sc of blueprint.scenes) {
+        if (!seenSceneIds.has(sc.id)) {
+          consensusAudit.scenes.push(
+            buildEvidenceFailureResult({
+              gate: "scene",
+              subjectId: sc.id,
+              panel: consensusPanel,
+              issue: `Missing Gate 3 consensus result for scene "${sc.id}"`,
+              fix: "Ensure every scene completes Gate 3 consensus review",
+            })
+          );
+        }
+      }
+    }
+  }
+  const allConsensusResults = [
+    ...(consensusAudit.story && !consensusAudit.story.skipped ? [consensusAudit.story] : []),
+    ...consensusAudit.heroes.filter((h) => h && !h.skipped),
+    ...consensusAudit.scenes.filter((s) => s && !s.skipped),
+  ];
+  const consensusFailures = consensusActive
+    ? allConsensusResults.filter((r) => !r.converged).length
+    : 0;
+  const consensusSummary = consensusActive
+    ? {
+        enabled: true,
+        panel: consensusPanel,
+        maxRounds: consensusMaxRounds,
+        gates: consensusGates,
+        gatesRun: allConsensusResults.length,
+        allConverged: consensusFailures === 0,
+        failures: consensusFailures,
+        totalRounds: allConsensusResults.reduce((a, r) => a + (r.rounds || 0), 0),
+        totalBlockersResolved: allConsensusResults.reduce((a, r) => a + (r.blockersResolved || 0), 0),
+        openBlockersCount: allConsensusResults.reduce((a, r) => a + (r.openBlockers?.length || 0), 0),
+        totalSec: Number(allConsensusResults.reduce((a, r) => a + (r.sec || 0), 0).toFixed(2)),
+        auditPath: "stages/consensus_audit.json",
+        story: consensusAudit.story,
+        heroes: consensusAudit.heroes,
+        scenes: consensusAudit.scenes,
+      }
+    : null;
+  if (consensusSummary) {
+    await fs.writeFile(path.join(stagesDir, "consensus_audit.json"), JSON.stringify(consensusSummary, null, 2), "utf8");
+  }
 
   const rebuiltSceneIds = targetIndices.map((idx) => blueprint.scenes[idx]?.id).filter(Boolean);
   const resumeState = (onlyScene || resume)
@@ -2658,6 +3856,8 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
       avgFrameMs,
       maxFrameMs,
       criticFailures: totalCriticFailures,
+      consensusFailures,
+      consensusConverged: consensusActive ? consensusFailures === 0 : null,
       criticPass1TransportError: finalScenes.some((s) => Boolean(s.critic?.criticPass1TransportError)),
       criticPass2TransportError: finalScenes.some((s) => Boolean(s.critic?.criticPass2TransportError)),
       polishTransportError: finalScenes.some((s) => Boolean(s.critic?.polishTransportError)),
@@ -2677,6 +3877,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
         cognitiveOverloadScenes === 0 &&
         !finalFrameGhosted &&
         totalCriticFailures === 0 &&
+        consensusFailures === 0 &&
         totalLeaks === 0,
     },
     scenes: finalScenes.map((s) => ({
@@ -2701,9 +3902,22 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
             criticPass1TransportError: Boolean(s.critic.criticPass1TransportError),
             criticPass2TransportError: Boolean(s.critic.criticPass2TransportError),
             polishTransportError: Boolean(s.critic.polishTransportError),
+            ...(s.critic.mode ? { mode: s.critic.mode } : {}),
+            ...(s.critic.consensus
+              ? {
+                  consensus: {
+                    converged: s.critic.consensus.converged,
+                    rounds: s.critic.consensus.rounds,
+                    blockersResolved: s.critic.consensus.blockersResolved,
+                    openBlockersCount: s.critic.consensus.openBlockers?.length || 0,
+                    panel: s.critic.consensus.panel,
+                  },
+                }
+              : {}),
             ...(s.critic.error ? { error: s.critic.error } : {}),
           },
     })),
+    ...(consensusSummary ? { consensus: consensusSummary } : {}),
     outputs: {
       masterMp3,
       playerHtml: path.join(outDir, "player.html"),
@@ -2754,6 +3968,7 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
         previewPath: h.previewPath ? `stages/03_heroes/${h.id}_preview.jpg` : null,
       })),
       audio: fsSync.existsSync(path.join(stagesDir, "04_audio.json")) ? "stages/04_audio.json" : null,
+      ...(consensusSummary ? { consensusAudit: "stages/consensus_audit.json" } : {}),
       scenes: finalScenes.map((s) => ({
         id: s.id,
         layout: s.layout,
@@ -2768,6 +3983,21 @@ ${buildImpulseSceneContract(fnName, prefix, layoutId, blueprint.visualIdentity, 
     durationSec,
     totalWallSec,
     verificationPassed: manifest.verification.passed,
+    ...(consensusSummary
+      ? {
+          consensus: {
+            enabled: true,
+            panel: consensusSummary.panel,
+            maxRounds: consensusSummary.maxRounds,
+            gates: consensusSummary.gates,
+            allConverged: consensusSummary.allConverged,
+            totalRounds: consensusSummary.totalRounds,
+            totalBlockersResolved: consensusSummary.totalBlockersResolved,
+            openBlockersCount: consensusSummary.openBlockersCount,
+            auditPath: consensusSummary.auditPath,
+          },
+        }
+      : {}),
     outputs: {
       playerHtml: "player.html",
       pharosEmbedJson: "pharos_embed.json",

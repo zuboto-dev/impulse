@@ -77,6 +77,10 @@
       "types": "./types/film-critic.d.ts",
       "default": "./src/film-critic.mjs"
     },
+    "./consensus-review": {
+      "types": "./types/consensus-review.d.ts",
+      "default": "./src/consensus-review.mjs"
+    },
     "./adapters": {
       "types": "./types/adapters.d.ts",
       "default": "./src/adapters.mjs"

@@ -116,6 +116,23 @@ import {
   compileSceneSpecToJs,
   buildDeclarativeScenePrompt,
   buildDeclarativeRepairPrompt,
+  CONSENSUS_GATE_IDS,
+  DEFAULT_CONSENSUS_PANEL,
+  hashConsensusArtifact,
+  isCachedConsensusValid,
+  inspectConsensusPanel,
+  resolveConsensusPanel,
+  inspectConsensusGates,
+  resolveConsensusGates,
+  parseConsensusVerdict,
+  mergePanelBlockers,
+  runCliSubprocess,
+  buildStoryConsensusPrompt,
+  buildStoryRevisionPrompt,
+  buildHeroConsensusPrompt,
+  buildHeroRevisionPrompt,
+  buildSceneConsensusPrompt,
+  runConsensusLoop,
 } from "../src/engine.mjs";
 import { createPerfTracker, resolveModelPricing } from "../src/perf-telemetry.mjs";
 import { buildImpulseBatch } from "../src/batch-runner.mjs";
@@ -4529,6 +4546,739 @@ await test("v1.3 Studio Projects Home: workspace discovery, symlink guard, multi
   } finally {
     await fs.rm(wsDir, { recursive: true, force: true }).catch(() => {});
     await fs.rm(outsideDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// 38. Multi-Agent Repeated Consensus Review Engine (Gate 1 Story, Gate 2 Hero Rig, Gate 3 Scene)
+await test("Multi-Agent Repeated Consensus Review: strict fail-closed parsing, subprocess safety, full 3-gate E2E, rollback & resume validation", async () => {
+  assert.deepEqual([...CONSENSUS_GATE_IDS], ["story", "hero", "scene"]);
+  assert.deepEqual([...DEFAULT_CONSENSUS_PANEL], ["claude-cli", "codex-cli"]);
+
+  // 1. Panel & gate inspection: reject mixed/unknown specs instead of silently weakening
+  const bothAvail = inspectConsensusPanel("auto", { hasCmd: () => true });
+  assert.deepEqual(bothAvail.panel, ["claude-cli", "codex-cli"]);
+  assert.equal(bothAvail.isAuto, true);
+  assert.deepEqual(bothAvail.missing, []);
+  assert.deepEqual(bothAvail.unknown, []);
+
+  const oneAvail = inspectConsensusPanel("claude+codex", { hasCmd: (bin) => bin === "claude" });
+  assert.deepEqual(oneAvail.panel, ["claude-cli"]);
+  assert.deepEqual(oneAvail.missing, ["codex-cli"]);
+  assert.equal(oneAvail.isAuto, false);
+
+  const mixedAutoBad = inspectConsensusPanel("auto+unknown", { hasCmd: () => true });
+  assert.deepEqual(mixedAutoBad.unknown, ["unknown"]);
+  assert.equal(mixedAutoBad.isAuto, false);
+  assert.deepEqual(resolveConsensusPanel("auto+unknown", { hasCmd: () => true }), []);
+
+  const mixedOff = inspectConsensusPanel("claude+off", { hasCmd: () => true });
+  assert.equal(mixedOff.disabled, false);
+  assert.deepEqual(mixedOff.unknown, ["off"]);
+
+  assert.deepEqual(resolveConsensusPanel("off", { hasCmd: () => true }), []);
+  assert.deepEqual(resolveConsensusPanel(false, { hasCmd: () => true }), []);
+  assert.deepEqual(resolveConsensusPanel(["claude", "codex"], { hasCmd: () => true }), ["claude-cli", "codex-cli"]);
+
+  assert.deepEqual(inspectConsensusGates("all"), { gates: ["story", "hero", "scene"], unknown: [] });
+  assert.deepEqual(inspectConsensusGates("storyboard,rig,frames"), { gates: ["story", "hero", "scene"], unknown: [] });
+  assert.deepEqual(inspectConsensusGates("story,scnee"), { gates: ["story"], unknown: ["scnee"] });
+  assert.deepEqual(inspectConsensusGates("all,bogus"), { gates: ["story", "hero", "scene"], unknown: ["bogus"] });
+  assert.deepEqual(resolveConsensusGates("story+scene"), ["story", "scene"]);
+
+  // 2. Fail-closed verdict parsing (malformed approvals, ambiguous tokens, missing blockers section)
+  const vOk = parseConsensusVerdict(JSON.stringify({ verdict: "APPROVE", blockers: [], notes: "Crisp hierarchy." }), "claude-cli");
+  assert.equal(vOk.approved, true);
+  assert.equal(vOk.verdict, "APPROVE");
+  assert.equal(vOk.blockers.length, 0);
+
+  // Malformed approval {"verdict":"APPROVE","blockers":[{}]} MUST fail closed!
+  const vMalformedObj = parseConsensusVerdict(JSON.stringify({ verdict: "APPROVE", blockers: [{}] }), "codex-cli");
+  assert.equal(vMalformedObj.approved, false);
+  assert.equal(vMalformedObj.verdict, "REQUEST_CHANGES");
+  assert.equal(vMalformedObj.blockers.length, 1);
+
+  // Missing explicit blockers array alongside APPROVE MUST fail closed!
+  const vMissingArr = parseConsensusVerdict(JSON.stringify({ verdict: "APPROVE" }), "claude-cli");
+  assert.equal(vMissingArr.approved, false);
+  assert.equal(vMissingArr.verdict, "REQUEST_CHANGES");
+
+  // Non-string verdict, pass-only without verdict, contradictory pass:false, and outer VERDICT conflict MUST fail closed!
+  const vArrVerdict = parseConsensusVerdict(JSON.stringify({ verdict: ["APPROVE"], blockers: [] }), "codex-cli");
+  assert.equal(vArrVerdict.approved, false, "Array verdict must never coerce to APPROVE");
+  const vPassOnly = parseConsensusVerdict(JSON.stringify({ pass: true, blockers: [] }), "codex-cli");
+  assert.equal(vPassOnly.approved, false, "Missing explicit string verdict must never approve via pass:true fallback");
+  const vContraPass = parseConsensusVerdict(JSON.stringify({ verdict: "APPROVE", pass: false, blockers: [] }), "codex-cli");
+  assert.equal(vContraPass.approved, false, "Contradictory pass:false must fail closed");
+  const vOuterConflict = parseConsensusVerdict('VERDICT: REQUEST_CHANGES\n{"verdict":"APPROVE","blockers":[]}', "claude-cli");
+  assert.equal(vOuterConflict.approved, false, "Conflicting outer VERDICT line must fail closed");
+
+  const vMismatch = parseConsensusVerdict(
+    JSON.stringify({ verdict: "APPROVE", blockers: [{ id: "b1", area: "hook", issue: "Weak opening", fix: "Lead with paradox" }] }),
+    "codex-cli"
+  );
+  assert.equal(vMismatch.approved, false);
+  assert.equal(vMismatch.verdict, "REQUEST_CHANGES");
+
+  const vEmpty = parseConsensusVerdict("{}", "claude-cli");
+  assert.equal(vEmpty.approved, false);
+
+  // Plain-text strictness: VERDICT: APPROVE_PENDING throws; APPROVE without BLOCKERS fails closed!
+  assert.throws(() => parseConsensusVerdict("VERDICT: APPROVE_PENDING\nBLOCKERS: None", "codex-cli"), /Ambiguous plain-text verdict/i);
+  const vTextNoBlockers = parseConsensusVerdict("VERDICT: APPROVE", "claude-cli");
+  assert.equal(vTextNoBlockers.approved, false);
+
+  const vTextFail = parseConsensusVerdict("VERDICT: REQUEST_CHANGES\nBLOCKERS:\n1. Scene 2 lacks contrast on mobile\n2. Missing 1831 date", "codex-cli");
+  assert.equal(vTextFail.approved, false);
+  assert.equal(vTextFail.parseFallback, true);
+  assert.equal(vTextFail.blockers.length, 2);
+
+  const vTextPass = parseConsensusVerdict("VERDICT: APPROVE\nBLOCKERS: None", "claude-cli");
+  assert.equal(vTextPass.approved, true);
+  assert.equal(vTextPass.blockers.length, 0);
+
+  assert.throws(() => parseConsensusVerdict("totally unstructured prose with no verdict", "claude-cli"), /Unparseable consensus verdict/i);
+
+  // 3. Blocker merging: full Unicode NFKC key without 80-char truncation collisions
+  const longPrefix = "Desktop hero frame has a severe overlapping typography collision inside the primary caption block ";
+  const merged = mergePanelBlockers([
+    {
+      reviewer: "claude-cli",
+      approved: false,
+      blockers: [
+        { id: "b1", area: "ending", issue: "Final scene ends abruptly!", fix: "Add closing payoff callback" },
+        { id: "b2", area: "clarity", issue: `${longPrefix}on panel A`, fix: "Fix panel A" },
+        { id: "b3", area: "clarity", issue: "한국어 자막 대비가 낮음", fix: "Boost contrast" },
+      ],
+    },
+    {
+      reviewer: "codex-cli",
+      approved: false,
+      blockers: [
+        { id: "b1", area: "ending", issue: "Final scene ends abruptly", fix: "Resolve hook cleanly" },
+        { id: "b2", area: "clarity", issue: `${longPrefix}on panel B`, fix: "Fix panel B" },
+        { id: "b3", area: "clarity", issue: "한국어 자막 대비가 낮음!", fix: "Darken pill" },
+      ],
+    },
+  ]);
+  assert.equal(merged.length, 4, "Long >80-char distinct blockers must NOT collide; Unicode duplicates MUST merge");
+  assert.deepEqual(merged[0].reviewers, ["claude-cli", "codex-cli"]);
+  assert.deepEqual(merged[2].reviewers, ["claude-cli", "codex-cli"]);
+
+  // 4. runConsensusLoop: early stop, delta convergence, reviewer area="transport" NOT misclassified, mixed transport+rejected revision stops immediately
+  let revCountEarly = 0;
+  const earlyRes = await runConsensusLoop({
+    gate: "story",
+    subjectId: "early_demo",
+    panel: ["claude-cli", "codex-cli"],
+    maxRounds: 3,
+    buildPrompt: ({ round }) => `Round ${round} prompt`,
+    revise: async () => { revCountEarly++; return { accepted: true }; },
+    reviewFn: async () => ({ verdict: "APPROVE", blockers: [], notes: "Ready" }),
+  });
+  assert.equal(earlyRes.converged, true);
+  assert.equal(earlyRes.rounds, 1);
+  assert.equal(revCountEarly, 0);
+
+  // Reviewer-controlled area="transport" MUST still trigger revise (never treated as internal transport error!)
+  let domainTransportRevised = 0;
+  const domainTransRes = await runConsensusLoop({
+    gate: "scene",
+    subjectId: "s_net",
+    panel: ["claude-cli"],
+    maxRounds: 2,
+    buildPrompt: () => "Scene prompt",
+    revise: async ({ blockers }) => {
+      domainTransportRevised++;
+      assert.equal(blockers[0].area, "transport");
+      return { accepted: true, summary: "Fixed TCP transport arrows" };
+    },
+    reviewFn: async ({ round }) =>
+      round === 1
+        ? { verdict: "REQUEST_CHANGES", blockers: [{ id: "b1", area: "transport", issue: "TCP transport arrow reversed", fix: "Flip arrow" }] }
+        : { verdict: "APPROVE", blockers: [] },
+  });
+  assert.equal(domainTransportRevised, 1, 'Reviewer-controlled area="transport" must trigger revision');
+  assert.equal(domainTransRes.converged, true);
+
+  // Mixed transport failure + rejected substantive revision MUST stop immediately (NEVER re-review unchanged artifact!)
+  let mixedRounds = 0;
+  const mixedRejRes = await runConsensusLoop({
+    gate: "scene",
+    subjectId: "s_mixed",
+    panel: ["claude-cli", "codex-cli"],
+    maxRounds: 3,
+    buildPrompt: ({ round }) => { mixedRounds = Math.max(mixedRounds, round); return `Round ${round}`; },
+    revise: async () => ({ accepted: false, summary: "Chrome QA regression; kept clean candidate" }),
+    reviewFn: async ({ reviewer, round }) => {
+      if (round === 1 && reviewer === "claude-cli") {
+        return { verdict: "REQUEST_CHANGES", blockers: [{ id: "b1", area: "craft", issue: "Cluttered corner", fix: "Trim labels" }] };
+      }
+      if (round === 1 && reviewer === "codex-cli") {
+        throw new Error("Transient CLI timeout");
+      }
+      // If round 2 mistakenly ran on unchanged artifact, approving here would be a bug!
+      return { verdict: "APPROVE", blockers: [] };
+    },
+  });
+  assert.equal(mixedRejRes.converged, false);
+  assert.equal(mixedRejRes.rounds, 1, "Rejected substantive revision must stop loop even when another reviewer had a transport error");
+  assert.equal(mixedRounds, 1);
+
+  // 5. Real subprocess safety regression tests via runCliSubprocess (EPIPE, SIGTERM-ignoring timeout -> SIGKILL, large stdout ignored)
+  const epipeRes = await runCliSubprocess({
+    cmd: process.execPath,
+    args: ["-e", "process.exit(1)"],
+    stdinText: "x".repeat(512 * 1024),
+    ignoreStdout: false,
+    timeoutMs: 5000,
+    label: "epipe-test",
+  });
+  assert.equal(epipeRes.code, 1, "Early-exit child EPIPE must not crash parent");
+
+  const tKill0 = performance.now();
+  await assert.rejects(
+    () =>
+      runCliSubprocess({
+        cmd: process.execPath,
+        args: ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+        stdinText: "hi",
+        timeoutMs: 120,
+        killGraceMs: 120,
+        label: "sigkill-test",
+      }),
+    /timed out/i
+  );
+  assert.ok(performance.now() - tKill0 < 3000, "SIGTERM-resistant child must be escalated to SIGKILL promptly");
+
+  const bigOutRes = await runCliSubprocess({
+    cmd: process.execPath,
+    args: ["-e", "process.stdout.write('A'.repeat(2 * 1024 * 1024));"],
+    stdinText: "",
+    ignoreStdout: true,
+    timeoutMs: 5000,
+    label: "ignore-stdout-test",
+  });
+  assert.equal(bigOutRes.code, 0, "Ignoring large stdout must complete cleanly without pipe deadlock");
+
+  // 6. Clean-room prompt checks + Engine fail-fast CLI/option validation
+  const sampleTopic = { id: "demo_bridge", title: "How Suspension Bridges Absorb Wind", facts: ["Deck tuned to 0.2 Hz", "Cables flex 1.8 m"] };
+  const sampleBp = {
+    title: sampleTopic.title,
+    narrativeArcId: "paradox_reveal",
+    coreThesis: "Aerodynamic decks shed vortices safely.",
+    hookStrategy: "Start with wind resonance.",
+    closingPayoff: "Bridges breathe with the wind.",
+    endingArchetype: "systems_zoomout",
+    chosenThemeId: "architectural_cutaway",
+    heroAssets: [{ id: "bridge_plate", name: "Suspension Deck", layers: ["cables", "deck"], usedInScenes: ["s1", "s2"] }],
+    scenes: [
+      { id: "s1", shortLabel: "1 · Resonance", layout: "editorial-poster", heroAssetId: "bridge_plate", narration: "Wind hits the deck at 0.2 Hz.", mustShowExact: ["0.2 Hz"], beats: [{ sentence: "Wind hits the deck at 0.2 Hz.", anchorWord: "Wind" }] },
+      { id: "s2", shortLabel: "2 · Damping", layout: "before-after", heroAssetId: "bridge_plate", narration: "Cables flex 1.8 m to shed energy.", mustShowExact: ["1.8 m"], beats: [{ sentence: "Cables flex 1.8 m to shed energy.", anchorWord: "flex" }] },
+    ],
+  };
+  assertReferenceFree(buildStoryConsensusPrompt({ topicSpec: sampleTopic, blueprint: sampleBp, pace: "short", vibe: "editorial", round: 1 }), "test_story_cons");
+  assertReferenceFree(buildStoryRevisionPrompt({ topicSpec: sampleTopic, blueprint: sampleBp, blockers: merged, pace: "short", vibe: "editorial", allowedLayouts: NATIVE_FORMAT_IDS }), "test_story_rev");
+  assertReferenceFree(buildHeroConsensusPrompt({ assetSpec: sampleBp.heroAssets[0], topicSpec: sampleTopic, themeName: "Architectural Cutaway", previewImgPath: "/tmp/h.jpg", readFilesInstruction: true }), "test_hero_cons");
+  assertReferenceFree(buildHeroRevisionPrompt({ assetSpec: sampleBp.heroAssets[0], topicSpec: sampleTopic, code: "function hero_bridge_plate(api){}", blockers: merged }), "test_hero_rev");
+  assertReferenceFree(buildSceneConsensusPrompt({ scene: sampleBp.scenes[0], layoutId: "editorial-poster", imgPaths: ["/tmp/1.jpg"], readFilesInstruction: true }), "test_scene_cons");
+
+  await assert.rejects(
+    () => buildImpulseVideo(sampleTopic, { outDir: path.join(os.tmpdir(), "imp-cons-guard-1"), consensus: true, reviewPanel: "auto+unknown" }),
+    /Unsupported consensus reviewer/i
+  );
+  await assert.rejects(
+    () => buildImpulseVideo(sampleTopic, { outDir: path.join(os.tmpdir(), "imp-cons-guard-2"), consensus: true, reviewPanel: "claude+codex", reviewGates: "story,scnee", consensusReviewFn: async () => ({ verdict: "APPROVE", blockers: [] }) }),
+    /Invalid --review-gates/i
+  );
+  await assert.rejects(
+    () => buildImpulseVideo(sampleTopic, { outDir: path.join(os.tmpdir(), "imp-cons-guard-3"), consensus: true, reviewPanel: "claude+codex", reviewRounds: 9, consensusReviewFn: async () => ({ verdict: "APPROVE", blockers: [] }) }),
+    /Invalid --review-rounds/i
+  );
+  const helpOut = execFileSync(process.execPath, [new URL("../bin/impulse.mjs", import.meta.url).pathname, "--help"], { encoding: "utf8" });
+  assert.ok(helpOut.includes("--consensus") && helpOut.includes("--review-panel") && helpOut.includes("--review-rounds") && helpOut.includes("--review-gates"));
+
+  // 7. Deterministic Full-Pipeline E2E Integration Tests via buildImpulseVideo (mock loopback LLM + valid MP3/JPEG + mock Chrome pool)
+  const validMp3Buf = execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=1.2",
+    "-af", "volume=-18dB", "-c:a", "libmp3lame", "-q:a", "9", "-f", "mp3", "pipe:1",
+  ]);
+  const validJpgBuf = execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "color=c=0x1e3a5f:s=64x36:d=0.04",
+    "-frames:v", "1", "-f", "mjpeg", "pipe:1",
+  ]);
+
+  const makeHeroJs = (tag = "v1", includeDeck = true) => `function hero_bridge_plate(api, opts = {}) {
+    const p = (opts && opts.prefix) ? String(opts.prefix) : "bp_";
+    const root = api.el("g", { "data-ver": "${tag}" });
+    const cables = api.el("g", {});
+    cables.appendChild(api.el("path", { id: p + "c1", d: "M 40 200 Q 480 40 920 200", fill: "none", stroke: "#0f4c81", "stroke-width": 4 }));
+    root.appendChild(cables);
+    ${includeDeck ? `const deck = api.el("g", {}); deck.appendChild(api.el("rect", { id: p + "d1", x: 40, y: 260, width: 880, height: 28, fill: "#1e293b" })); root.appendChild(deck);` : ""}
+    return { root, layers: { cables${includeDeck ? ", deck" : ""} }, bounds: { w: 960, h: 540 }, setState() {} };
+  }`;
+  const makeSceneJs = (fnName, factTxt, marker = "v1") => `function ${fnName}(root, api) {
+    /* ${marker} */
+    const st = api.createStage(root, { fill: "#f5edd9", color: "#141413" });
+    const rig = api.hero("bridge_plate", { prefix: "${fnName}_" });
+    st.svg.appendChild(rig.root);
+    const lbl = api.el("text", { x: 100, y: 120, fill: "#141413", "font-size": 24 }, "${factTxt}");
+    st.svg.appendChild(lbl);
+    return { update(S) { const vp = st.update(S.viewport); rig.fitToBox(20, 40, vp.w - 40, vp.h - 100, "contain"); api.reveal(lbl, S.beat(0)); } };
+  }`;
+
+  let llmMode = { heroRevDropLayer: false, scenePolishBreakQa: false };
+  let llmCounters = { story: 0, cine: 0, storyRev: 0, hero: 0, heroRev: 0, scene: 0, scenePolish: 0 };
+  const mockLlmServer = http.createServer(async (req, res) => {
+    let rawBody = "";
+    for await (const chunk of req) rawBody += chunk;
+    const body = JSON.parse(rawBody || "{}");
+    const prompt = String(body.messages?.[0]?.content || "");
+    let reply = "";
+    if (prompt.includes("applying surgical peer-review revisions")) {
+      llmCounters.storyRev++;
+      reply = JSON.stringify({
+        ...sampleBp,
+        hookStrategy: "Cold-open wind shear resonance hook.",
+        closingPayoff: "Aerodynamic decks turn wind force into harmless vortex shedding.",
+        revisionSummary: "Sharpened hook and closing payoff per dual consensus",
+        scenes: [
+          { ...sampleBp.scenes[0], narration: "Crosswinds strike suspension decks at 0.2 Hz.", beats: [{ sentence: "Crosswinds strike suspension decks at 0.2 Hz.", anchorWord: "0.2", slotIdx: 0, motionVerb: "draw", action: "Show deck resonance" }] },
+          { ...sampleBp.scenes[1], narration: "Steel cables flex 1.8 m to shed wind energy.", beats: [{ sentence: "Steel cables flex 1.8 m to shed wind energy.", anchorWord: "1.8", slotIdx: 0, motionVerb: "settle", action: "Show damped deck" }] },
+        ],
+      });
+    } else if (prompt.includes("Cinematographer") || prompt.includes("sceneDirection")) {
+      llmCounters.cine++;
+      reply = JSON.stringify({
+        chosenThemeId: "architectural_cutaway",
+        themeRationale: "Technical schematic clarity.",
+        headerLock: "NUM · UPPERCASE",
+        visualIdentity: { headerStyle: "Bold", chromeStyle: "1px hairline", accentPrimary: "#0f4c81", accentSecondary: "#c98a2b", alertColor: "#c8402f", recurringMotif: "suspension cable" },
+        heroAssets: sampleBp.heroAssets,
+        sceneDirection: [
+          { id: "s1", layout: "editorial-poster", heroAssetId: "bridge_plate", beatChoreography: [{ slotIdx: 0, motionVerb: "draw", action: "Draw bridge" }] },
+          { id: "s2", layout: "before-after", heroAssetId: "bridge_plate", beatChoreography: [{ slotIdx: 0, motionVerb: "settle", action: "Damp bridge" }] },
+        ],
+      });
+    } else if (prompt.includes("upgrading a Shared Hero SVG Rig")) {
+      llmCounters.heroRev++;
+      reply = makeHeroJs("v2_upgraded", !llmMode.heroRevDropLayer);
+    } else if (prompt.includes("reusable layered SVG Hero Rig")) {
+      llmCounters.hero++;
+      reply = makeHeroJs("v1_initial", true);
+    } else if (prompt.includes("surgical Gate 3 Visual Craft")) {
+      llmCounters.scenePolish++;
+      const fnM = prompt.match(/function\s+(mount_[a-zA-Z0-9_]+)/);
+      const fnName = fnM ? fnM[1] : "mount_demo_s1";
+      const factTxt = fnName.endsWith("s2") ? "1.8 m" : "0.2 Hz";
+      reply = makeSceneJs(fnName, factTxt, llmMode.scenePolishBreakQa ? "BREAK_QA" : "polished_v2");
+    } else if (prompt.includes("Principal Motion-Graphics Director")) {
+      llmCounters.scene++;
+      const fnM = prompt.match(/function\s+(mount_[a-zA-Z0-9_]+)/);
+      const fnName = fnM ? fnM[1] : "mount_demo_s1";
+      const factTxt = fnName.endsWith("s2") ? "1.8 m" : "0.2 Hz";
+      reply = makeSceneJs(fnName, factTxt, "initial_v1");
+    } else {
+      llmCounters.story++;
+      reply = JSON.stringify({
+        narrativeArcId: "paradox_reveal",
+        coreThesis: sampleBp.coreThesis,
+        hookStrategy: sampleBp.hookStrategy,
+        closingPayoff: sampleBp.closingPayoff,
+        endingArchetype: "systems_zoomout",
+        recommendedThemeId: "architectural_cutaway",
+        scenes: sampleBp.scenes,
+      });
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: reply } }] }));
+  });
+
+  await new Promise((resolve) => mockLlmServer.listen(0, "127.0.0.1", resolve));
+  const mockAddr = mockLlmServer.address();
+  const prevLocalBase = process.env.IMPULSE_LOCAL_BASE_URL;
+  process.env.IMPULSE_LOCAL_BASE_URL = `http://127.0.0.1:${mockAddr.port}/v1`;
+  const e2eRoot = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-cons-e2e-"));
+
+  const makeMockPool = (poolOpts = {}) => ({
+    async auditHeroAsset({ code, outPath }) {
+      const hasDeck = code.includes("deck");
+      if (!poolOpts.omitHeroPreview && outPath) {
+        await fs.mkdir(path.dirname(outPath), { recursive: true });
+        await fs.writeFile(outPath, validJpgBuf);
+      }
+      return {
+        err: null,
+        svgNodes: 90,
+        layerNames: hasDeck ? ["cables", "deck"] : ["cables"],
+        bounds: poolOpts.badHeroBounds ? { w: 0, h: 0 } : { w: 960, h: 540 },
+      };
+    },
+    async auditScene({ sceneCode, qaDir, tag }) {
+      await fs.mkdir(qaDir, { recursive: true });
+      const midPath = path.join(qaDir, `${tag}_d2.jpg`);
+      const heroPath = path.join(qaDir, `${tag}_hero.jpg`);
+      const mobPath = path.join(qaDir, `${tag}_mob.jpg`);
+      await fs.writeFile(midPath, validJpgBuf);
+      await fs.writeFile(heroPath, validJpgBuf);
+      if (!poolOpts.omitSceneMobile) await fs.writeFile(mobPath, validJpgBuf);
+      const isBroken = sceneCode.includes("BREAK_QA");
+      const emptyDom = { collisions: [], textShapeCollisions: [], borderCrossings: [], subZoneHits: [], outOfBounds: [] };
+      return {
+        err: null,
+        exceptions: [],
+        svgNodes: 80,
+        visualScore: 80,
+        brokenImages: 0,
+        missingFacts: [],
+        pacing: { earlyPct: 25, midPct: 45, latePct: 30 },
+        pauseLeaks: 0,
+        pauseChecks: 2,
+        maxActiveWords: 12,
+        maxActiveLabels: 4,
+        avgActiveWords: 8,
+        cognitiveOverload: false,
+        finalFrameGhosted: false,
+        avgFrameMs: 1.2,
+        maxFrameMs: 2.1,
+        domDesktop: isBroken ? { ...emptyDom, collisions: ["overlap"] } : emptyDom,
+        domTablet: emptyDom,
+        domMobile: emptyDom,
+        deskImgs: [midPath, midPath, midPath],
+        heroImg: heroPath,
+        mobileHeroImg: poolOpts.omitSceneMobile ? "" : mobPath,
+      };
+    },
+    async close() {},
+  });
+
+  try {
+    // Scenario A: Full 3-Gate Convergence (Gate 1 2 rounds -> Gate 2 2 rounds -> Gate 3 2 rounds on s1, 1 round on s2)
+    let ttsCallsA = 0;
+    const outA = path.join(e2eRoot, "scenario_a");
+    const manA = await buildImpulseVideo(sampleTopic, {
+      outDir: outA,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      scenes: 2,
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { ttsCallsA++; await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool(),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewRounds: 3,
+      reviewGates: "all",
+      consensusReviewFn: async ({ gate, subjectId, round, reviewer, imgPaths }) => {
+        if (gate === "story" && round === 1 && reviewer === "claude-cli") {
+          return { verdict: "REQUEST_CHANGES", blockers: [{ id: "b1", area: "hook", issue: "Opening needs sharper tension", fix: "Lead with crosswind resonance" }] };
+        }
+        if (gate === "hero" && round === 1 && reviewer === "codex-cli") {
+          assert.equal(imgPaths.length, 1, "Gate 2 hero review must receive readable preview JPEG");
+          return { verdict: "REQUEST_CHANGES", blockers: [{ id: "b1", area: "craft", issue: "Strengthen cable curve contrast", fix: "Bold suspension contour" }] };
+        }
+        if (gate === "scene" && subjectId === "s1" && round === 1 && reviewer === "claude-cli") {
+          assert.equal(imgPaths.length, 3, "Gate 3 scene review must receive all 3 rendered stills");
+          return { verdict: "REQUEST_CHANGES", blockers: [{ id: "b1", area: "clarity", issue: "Boost 0.2 Hz callout hierarchy", fix: "Enlarge focal badge" }] };
+        }
+        return { verdict: "APPROVE", blockers: [], notes: "Clean" };
+      },
+    });
+    assert.equal(manA.verification.passed, true, "Full 3-gate converged build must pass verification");
+    assert.equal(manA.verification.consensusConverged, true);
+    assert.equal(manA.verification.consensusFailures, 0);
+    assert.equal(manA.consensus.allConverged, true);
+    assert.equal(manA.consensus.story.rounds, 2);
+    assert.equal(manA.consensus.heroes[0].rounds, 2);
+    assert.equal(manA.consensus.scenes.find((s) => s.subjectId === "s1").rounds, 2);
+    assert.equal(manA.consensus.scenes.find((s) => s.subjectId === "s2").rounds, 1);
+    assert.ok(ttsCallsA >= 2, "Audio must synthesize after Gate 1 converges");
+    const auditDiskA = JSON.parse(await fs.readFile(path.join(outA, "stages", "consensus_audit.json"), "utf8"));
+    assert.equal(auditDiskA.allConverged, true);
+    assert.ok(auditDiskA.story.artifactHash && auditDiskA.heroes[0].artifactHash && auditDiskA.scenes[0].artifactHash);
+    const s1CodeDisk = await fs.readFile(path.join(outA, "stages", "05_scenes", "s1.js"), "utf8");
+    assert.ok(s1CodeDisk.includes("polished_v2"), "Accepted Gate 3 polish must be persisted to stages/05_scenes/s1.js");
+    const heroCodeDisk = await fs.readFile(path.join(outA, "stages", "03_heroes", "bridge_plate.js"), "utf8");
+    assert.ok(heroCodeDisk.includes("v2_upgraded"), "Accepted Gate 2 hero upgrade must be persisted");
+
+    // Scenario B: --resume cache validation (same panel reuses Gate 1 & Gate 2 + audio; altered blueprint reruns Gate 1 & invalidates cached audio!)
+    let resumeReviewGatesCalled = [];
+    let ttsCallsResumeSame = 0;
+    const manResumeSame = await buildImpulseVideo(sampleTopic, {
+      outDir: outA,
+      resume: true,
+      onlyScene: "s2",
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { ttsCallsResumeSame++; await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool(),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewGates: "all",
+      consensusReviewFn: async ({ gate, subjectId }) => {
+        resumeReviewGatesCalled.push(`${gate}:${subjectId}`);
+        return { verdict: "APPROVE", blockers: [] };
+      },
+    });
+    assert.equal(manResumeSame.verification.passed, true);
+    assert.equal(ttsCallsResumeSame, 0, "Resuming with valid cached Gate 1 consensus must reuse audio");
+    assert.ok(!resumeReviewGatesCalled.includes("story:demo_bridge"), "Valid cached Gate 1 consensus must be reused");
+    assert.ok(!resumeReviewGatesCalled.includes("hero:bridge_plate"), "Valid cached Gate 2 consensus must be reused");
+    assert.ok(!resumeReviewGatesCalled.includes("scene:s1"), "Unmodified cached s1 with valid consensus must be reused");
+    assert.ok(resumeReviewGatesCalled.includes("scene:s2"), "Target --scene s2 must run Gate 3");
+
+    // Changing topicSpec.facts on --resume MUST invalidate cached Gate 1 consensus hash even if blueprint JSON didn't change!
+    let gate1CalledOnFactChange = 0;
+    const manFactChange = await buildImpulseVideo(
+      { ...sampleTopic, facts: ["Deck tuned to 0.2 Hz", "Cables flex 2.4 m (updated fact)"] },
+      {
+        outDir: outA,
+        resume: true,
+        onlyScene: "s2",
+        agent: "openai-compat:mock-llm",
+        split: "single",
+        thumbnails: false,
+        aligner: "proportional",
+        ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+        sharedChromePool: makeMockPool(),
+        consensus: true,
+        reviewPanel: "claude+codex",
+        reviewGates: "all",
+        consensusReviewFn: async ({ gate }) => {
+          if (gate === "story") gate1CalledOnFactChange++;
+          return { verdict: "APPROVE", blockers: [] };
+        },
+      }
+    );
+    assert.equal(manFactChange.verification.passed, true);
+    assert.ok(gate1CalledOnFactChange >= 2, "Changing topicSpec.facts on --resume must invalidate Gate 1 cached approval");
+
+    // Removing mobile-hero still from cached scene s1 MUST block cached Gate 3 reuse and force fresh QA!
+    const cacheForMob = JSON.parse(await fs.readFile(path.join(outA, "scenes.cache.json"), "utf8"));
+    const s1MobPath = cacheForMob.finalScenes[0]?.qa?.mobileHeroImg;
+    if (s1MobPath) await fs.rm(s1MobPath, { force: true });
+    let s1RereviewedAfterMissingMob = 0;
+    const manMissingCachedMob = await buildImpulseVideo(
+      { ...sampleTopic, facts: ["Deck tuned to 0.2 Hz", "Cables flex 2.4 m (updated fact)"] },
+      {
+        outDir: outA,
+        resume: true,
+        onlyScene: "s2",
+        agent: "openai-compat:mock-llm",
+        split: "single",
+        thumbnails: false,
+        aligner: "proportional",
+        ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+        sharedChromePool: makeMockPool(),
+        consensus: true,
+        reviewPanel: "claude+codex",
+        reviewGates: "all",
+        consensusReviewFn: async ({ gate, subjectId }) => {
+          if (gate === "scene" && subjectId === "s1") s1RereviewedAfterMissingMob++;
+          return { verdict: "APPROVE", blockers: [] };
+        },
+      }
+    );
+    assert.equal(manMissingCachedMob.verification.passed, true);
+    assert.ok(s1RereviewedAfterMissingMob >= 2, "Cached scene missing mobile-hero still must rerun QA & Gate 3");
+
+    // Mutate cached hero code (hash mismatch) while stale bridge_plate_preview.jpg exists on disk:
+    // Gate 2 MUST re-render fresh preview (and fail closed if auditHeroAsset writes nothing — NEVER review stale JPEG!)
+    const cacheForHero = JSON.parse(await fs.readFile(path.join(outA, "scenes.cache.json"), "utf8"));
+    cacheForHero.heroAssets[0].code = cacheForHero.heroAssets[0].code.replace("v2_upgraded", "v3_mutated");
+    await fs.writeFile(path.join(outA, "scenes.cache.json"), JSON.stringify(cacheForHero, null, 2));
+    let heroReviewerCalledOnStale = 0;
+    const manStaleHeroPreview = await buildImpulseVideo(
+      { ...sampleTopic, facts: ["Deck tuned to 0.2 Hz", "Cables flex 2.4 m (updated fact)"] },
+      {
+        outDir: outA,
+        resume: true,
+        onlyScene: "s2",
+        agent: "openai-compat:mock-llm",
+        split: "single",
+        thumbnails: false,
+        aligner: "proportional",
+        ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+        sharedChromePool: makeMockPool({ omitHeroPreview: true }),
+        consensus: true,
+        reviewPanel: "claude+codex",
+        reviewGates: "hero",
+        consensusReviewFn: async ({ gate }) => {
+          if (gate === "hero") heroReviewerCalledOnStale++;
+          return { verdict: "APPROVE", blockers: [] };
+        },
+      }
+    );
+    assert.equal(heroReviewerCalledOnStale, 0, "Hash-mismatched cached hero must NEVER be reviewed using a stale leftover preview JPEG");
+    assert.equal(manStaleHeroPreview.verification.passed, false);
+
+    // Mutate cached blueprint narration so hash no longer matches -> --resume MUST rerun Gate 1 and invalidate audio when revised!
+    const cacheObj = JSON.parse(await fs.readFile(path.join(outA, "scenes.cache.json"), "utf8"));
+    cacheObj.blueprint.scenes[0].narration = "Stale edited narration requiring fresh Gate 1 review.";
+    await fs.writeFile(path.join(outA, "scenes.cache.json"), JSON.stringify(cacheObj, null, 2));
+    let ttsCallsResumeInvalidated = 0;
+    let gate1ReranOnResume = 0;
+    const manResumeInv = await buildImpulseVideo(sampleTopic, {
+      outDir: outA,
+      resume: true,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { ttsCallsResumeInvalidated++; await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool(),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewGates: "all",
+      consensusReviewFn: async ({ gate, round }) => {
+        if (gate === "story") {
+          gate1ReranOnResume++;
+          if (round === 1) {
+            return { verdict: "REQUEST_CHANGES", blockers: [{ id: "b1", area: "facts", issue: "Restore 0.2 Hz metric", fix: "Put 0.2 Hz in s1" }] };
+          }
+        }
+        return { verdict: "APPROVE", blockers: [] };
+      },
+    });
+    assert.equal(manResumeInv.verification.passed, true);
+    assert.ok(gate1ReranOnResume >= 2, "Stale blueprint hash must force Gate 1 rerun on --resume");
+    assert.ok(ttsCallsResumeInvalidated >= 2, "Gate 1 story revision on --resume MUST invalidate cached audio and re-synthesize");
+
+    // Scenario C: Gate 1 non-convergence MUST stop BEFORE TTS, Hero Rigs, or Scenes!
+    const outC = path.join(e2eRoot, "scenario_c");
+    const preHeroCount = llmCounters.hero;
+    const preSceneCount = llmCounters.scene;
+    let ttsCallsC = 0;
+    const manC = await buildImpulseVideo(sampleTopic, {
+      outDir: outC,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      scenes: 2,
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { ttsCallsC++; await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool(),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewRounds: 2,
+      reviewGates: "all",
+      consensusReviewFn: async () => ({
+        verdict: "REQUEST_CHANGES",
+        blockers: [{ id: "b1", area: "pacing", issue: "Core thesis unresolved", fix: "Rewrite arc" }],
+      }),
+    });
+    assert.equal(manC.stoppedAtGate, "story");
+    assert.equal(manC.verification.passed, false);
+    assert.equal(manC.verification.consensusFailures, 1);
+    assert.equal(ttsCallsC, 0, "Gate 1 non-convergence must NOT launch TTS");
+    assert.equal(llmCounters.hero, preHeroCount, "Gate 1 non-convergence must NOT launch Hero Rig authoring");
+    assert.equal(llmCounters.scene, preSceneCount, "Gate 1 non-convergence must NOT launch Scene authoring");
+    const auditDiskC = JSON.parse(await fs.readFile(path.join(outC, "stages", "consensus_audit.json"), "utf8"));
+    assert.equal(auditDiskC.stoppedAtGate, "story");
+    assert.equal(auditDiskC.allConverged, false);
+
+    // Scenario D1: Gate 2 missing hero preview MUST record fail-closed failure (never silently skip!)
+    const outD1 = path.join(e2eRoot, "scenario_d1");
+    const manD1 = await buildImpulseVideo(sampleTopic, {
+      outDir: outD1,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      scenes: 2,
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool({ omitHeroPreview: true }),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewGates: "hero",
+      consensusReviewFn: async () => ({ verdict: "APPROVE", blockers: [] }),
+    });
+    assert.equal(manD1.verification.passed, false, "Missing hero preview must fail closed");
+    assert.ok(manD1.verification.consensusFailures >= 1);
+    assert.equal(manD1.consensus.heroes[0].converged, false);
+
+    // Scenario D2: Gate 2 hero revision missing required layer MUST be rejected & preserve original verified plate!
+    llmMode.heroRevDropLayer = true;
+    const outD2 = path.join(e2eRoot, "scenario_d2");
+    const manD2 = await buildImpulseVideo(sampleTopic, {
+      outDir: outD2,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      scenes: 2,
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool(),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewRounds: 3,
+      reviewGates: "hero",
+      consensusReviewFn: async () => ({
+        verdict: "REQUEST_CHANGES",
+        blockers: [{ id: "b1", area: "craft", issue: "Refine deck truss", fix: "Add bracing" }],
+      }),
+    });
+    llmMode.heroRevDropLayer = false;
+    assert.equal(manD2.verification.passed, false);
+    assert.equal(manD2.consensus.heroes[0].converged, false);
+    assert.equal(manD2.consensus.heroes[0].rounds, 1);
+    assert.equal(manD2.consensus.heroes[0].history[0].revisionApplied, false);
+    const heroKept = await fs.readFile(path.join(outD2, "stages", "03_heroes", "bridge_plate.js"), "utf8");
+    assert.ok(heroKept.includes("v1_initial"), "Rejected hero revision missing required layer must keep original verified plate");
+
+    // Scenario E1: Gate 3 missing mobile-hero still MUST fail closed without calling reviewers
+    let gate3MissingReviewerCalls = 0;
+    const outE1 = path.join(e2eRoot, "scenario_e1");
+    const manE1 = await buildImpulseVideo(sampleTopic, {
+      outDir: outE1,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      scenes: 2,
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool({ omitSceneMobile: true }),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewGates: "scene",
+      consensusReviewFn: async () => { gate3MissingReviewerCalls++; return { verdict: "APPROVE", blockers: [] }; },
+    });
+    assert.equal(gate3MissingReviewerCalls, 0, "Gate 3 must refuse to invoke reviewers on incomplete image sets");
+    assert.equal(manE1.verification.passed, false);
+    assert.ok(manE1.verification.consensusFailures >= 2);
+
+    // Scenario E2: Gate 3 Chrome QA regression during polish MUST roll back and preserve clean initial_v1 code
+    llmMode.scenePolishBreakQa = true;
+    const outE2 = path.join(e2eRoot, "scenario_e2");
+    const manE2 = await buildImpulseVideo(sampleTopic, {
+      outDir: outE2,
+      agent: "openai-compat:mock-llm",
+      split: "single",
+      scenes: 2,
+      thumbnails: false,
+      aligner: "proportional",
+      ttsFn: async (_txt, outPath) => { await fs.writeFile(outPath, validMp3Buf); },
+      sharedChromePool: makeMockPool(),
+      consensus: true,
+      reviewPanel: "claude+codex",
+      reviewRounds: 3,
+      reviewGates: "scene",
+      consensusReviewFn: async () => ({
+        verdict: "REQUEST_CHANGES",
+        blockers: [{ id: "b1", area: "clarity", issue: "Improve badge alignment", fix: "Nudge badge" }],
+      }),
+    });
+    llmMode.scenePolishBreakQa = false;
+    assert.equal(manE2.verification.passed, false);
+    assert.equal(manE2.verification.desktopIssues, 0, "Zero-regression latch must keep 0 Chrome overlaps");
+    const s1Kept = await fs.readFile(path.join(outE2, "stages", "05_scenes", "s1.js"), "utf8");
+    assert.ok(s1Kept.includes("initial_v1") && !s1Kept.includes("BREAK_QA"), "Rejected polish must preserve clean pre-polish code");
+  } finally {
+    if (prevLocalBase === undefined) delete process.env.IMPULSE_LOCAL_BASE_URL;
+    else process.env.IMPULSE_LOCAL_BASE_URL = prevLocalBase;
+    await new Promise((resolve) => mockLlmServer.close(resolve));
+    await fs.rm(e2eRoot, { recursive: true, force: true }).catch(() => {});
   }
 });
 

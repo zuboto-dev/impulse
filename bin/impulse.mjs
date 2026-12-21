@@ -194,6 +194,10 @@ Build Options:
   --theme <id>            Lock a cohesive visual world (9 themes: 5 precision + 4 casual: pop_zine_brutalist | arcade_hud | sketch_doodle | editorial_collage; aliases: pop-zine, arcade, doodle, collage)
   --viewport <vp>         Initial player viewport: auto (default) | desktop | tablet | mobile
   --critic <mode>         Stage 4B Vision Critic: auto (local codex-cli/claude-cli, zero API keys) | self | off | codex-cli | claude-cli | openai-api | gemini-api
+  --consensus             Enable Multi-Agent Repeated Consensus Review (Claude CLI + Codex CLI) across Story, Hero Rig, and Scene gates
+  --review-panel <spec>   Consensus reviewer panel (local CLIs only): auto (default when --consensus set) | claude+codex | claude-cli | codex-cli
+  --review-rounds <n>     Max repeated consensus review rounds per gate (1..5, default: 3)
+  --review-gates <list>   Consensus checkpoints: all (default: story,hero,scene) or subset (e.g. story,scene)
   --mode <mode>           Layout mode: auto (default, 11 native formats) | open-world (opt-in)
   --scene <id>            Incremental rebuild for a single scene (e.g. s2) reusing cached audio
   --resume                Reuse existing blueprint.json & cached audio in --out directory
@@ -317,6 +321,10 @@ async function main() {
       music: hasFlag("--no-music") ? "off" : argVal("--music", undefined),
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
       critic: argVal("--critic", "self"),
+      consensus: hasFlag("--consensus") || undefined,
+      reviewPanel: argVal("--review-panel", undefined),
+      reviewRounds: argVal("--review-rounds") ? Number(argVal("--review-rounds")) : undefined,
+      reviewGates: argVal("--review-gates", undefined),
       ttsProvider: validateTtsProvider(argVal("--tts", "openai")),
       voice: argVal("--voice", "cedar"),
       defaultViewport: argVal("--viewport", "auto"),
@@ -646,6 +654,10 @@ async function main() {
       theme: argVal("--theme") ? (normalizeThemeId(argVal("--theme")) || argVal("--theme")) : undefined,
       defaultViewport: argVal("--viewport", "auto"),
       critic: argVal("--critic", undefined),
+      consensus: hasFlag("--consensus") || undefined,
+      reviewPanel: argVal("--review-panel", undefined),
+      reviewRounds: argVal("--review-rounds") ? Number(argVal("--review-rounds")) : undefined,
+      reviewGates: argVal("--review-gates", undefined),
       mode: argVal("--mode", "auto"),
       resume: hasFlag("--resume"),
       onlyScene: argVal("--scene"),

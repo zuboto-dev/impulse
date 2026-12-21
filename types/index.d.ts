@@ -127,7 +127,9 @@ export interface ThumbnailHookSpec {
   subline: string;
 }
 
-export interface SceneCriticReport {
+export interface SceneVisionCriticReport {
+  mode?: "vision";
+  provider?: string;
   avgScore: number;
   scores: {
     hookAndHierarchy: number;
@@ -135,13 +137,41 @@ export interface SceneCriticReport {
     antiSlopCraft: number;
     showDontTell: number;
     mobileNativeCraft: number;
+    intakeClarity?: number;
   };
   polished: boolean;
   pass?: boolean;
   aiSlopFlags: string[];
   detailGaps: string[];
+  criticPass1TransportError?: boolean;
+  criticPass2TransportError?: boolean;
+  polishTransportError?: boolean;
   error?: string;
 }
+
+export interface SceneConsensusCriticReport {
+  mode: "consensus";
+  provider?: string;
+  avgScore: null;
+  scores: null;
+  polished: boolean;
+  pass: boolean;
+  aiSlopFlags: string[];
+  detailGaps: string[];
+  criticPass1TransportError?: boolean;
+  criticPass2TransportError?: boolean;
+  polishTransportError?: boolean;
+  consensus: {
+    converged: boolean;
+    rounds: number;
+    blockersResolved: number;
+    openBlockersCount: number;
+    panel: string[];
+  };
+  error?: string;
+}
+
+export type SceneCriticReport = SceneVisionCriticReport | SceneConsensusCriticReport;
 
 export interface TopicSpec {
   id: string;
@@ -193,6 +223,18 @@ export interface BuildImpulseOptions {
   theme?: ImpulseThemeId;
   defaultViewport?: "auto" | ImpulseViewportId;
   critic?: ImpulseCriticMode;
+  consensus?: boolean | string;
+  reviewPanel?: string | string[] | boolean | null;
+  reviewRounds?: number;
+  reviewGates?: string | string[] | boolean | null;
+  consensusReviewFn?: (ctx: {
+    reviewer: string;
+    prompt: string;
+    imgPaths: string[];
+    round: number;
+    gate: string;
+    subjectId: string;
+  }) => Promise<unknown>;
   mode?: "auto" | "open-world";
   resume?: boolean;
   onlyScene?: string | null;
@@ -248,6 +290,7 @@ export interface ImpulseManifest {
   id: string;
   outDir: string;
   title: string;
+  stoppedAtGate?: "story" | "hero" | "scene";
   agentSpec: string;
   directorSpec: string;
   storySpec?: string;
@@ -294,6 +337,8 @@ export interface ImpulseManifest {
     avgFrameMs?: number;
     maxFrameMs?: number;
     criticFailures?: number;
+    consensusFailures?: number;
+    consensusConverged?: boolean | null;
     pauseLeaks: number;
     pauseChecks: number;
     repairs: number;
@@ -301,6 +346,7 @@ export interface ImpulseManifest {
     passed: boolean;
   };
   scenes: ImpulseManifestScene[];
+  consensus?: Record<string, unknown> | null;
   outputs: {
     masterMp3: string;
     playerHtml: string;
@@ -342,6 +388,11 @@ export interface BatchTopicItem {
   ending?: ImpulseEndingArchetypeId | "auto";
   music?: ImpulseMusicMode | boolean;
   critic?: ImpulseCriticMode;
+  consensus?: boolean | string;
+  reviewPanel?: string | string[] | boolean | null;
+  reviewRounds?: number;
+  reviewGates?: string | string[] | boolean | null;
+  consensusReviewFn?: BuildImpulseOptions["consensusReviewFn"];
   ttsProvider?: ImpulseTtsProvider;
   ttsFn?: BuildImpulseOptions["ttsFn"];
   voice?: string;
@@ -711,3 +762,23 @@ export {
   recompileBuildPlayer,
   renderStudioPreviewHtml,
 } from "./studio-server.js";
+export {
+  CONSENSUS_GATE_IDS,
+  DEFAULT_CONSENSUS_PANEL,
+  hashConsensusArtifact,
+  isCachedConsensusValid,
+  inspectConsensusPanel,
+  resolveConsensusPanel,
+  inspectConsensusGates,
+  resolveConsensusGates,
+  parseConsensusVerdict,
+  mergePanelBlockers,
+  runCliSubprocess,
+  invokeCliReviewer,
+  buildStoryConsensusPrompt,
+  buildStoryRevisionPrompt,
+  buildHeroConsensusPrompt,
+  buildHeroRevisionPrompt,
+  buildSceneConsensusPrompt,
+  runConsensusLoop,
+} from "./consensus-review.js";
