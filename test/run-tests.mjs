@@ -4761,7 +4761,7 @@ await test("Multi-Agent Repeated Consensus Review: strict fail-closed parsing, s
   assert.equal(bigOutRes.code, 0, "Ignoring large stdout must complete cleanly without pipe deadlock");
 
   // 6. Clean-room prompt checks + Engine fail-fast CLI/option validation
-  const sampleTopic = { id: "demo_bridge", title: "How Suspension Bridges Absorb Wind", facts: ["Deck tuned to 0.2 Hz", "Cables flex 1.8 m"] };
+  const sampleTopic = { id: "demo_bridge", title: "How Suspension Bridges Absorb Wind", preferredLayouts: ["editorial-poster", "before-after"], facts: ["Deck tuned to 0.2 Hz", "Cables flex 1.8 m"] };
   const sampleBp = {
     title: sampleTopic.title,
     narrativeArcId: "paradox_reveal",
@@ -4842,8 +4842,8 @@ await test("Multi-Agent Repeated Consensus Review: strict fail-closed parsing, s
         closingPayoff: "Aerodynamic decks turn wind force into harmless vortex shedding.",
         revisionSummary: "Sharpened hook and closing payoff per dual consensus",
         scenes: [
-          { ...sampleBp.scenes[0], narration: "Crosswinds strike suspension decks at 0.2 Hz.", beats: [{ sentence: "Crosswinds strike suspension decks at 0.2 Hz.", anchorWord: "0.2", slotIdx: 0, motionVerb: "draw", action: "Show deck resonance" }] },
-          { ...sampleBp.scenes[1], narration: "Steel cables flex 1.8 m to shed wind energy.", beats: [{ sentence: "Steel cables flex 1.8 m to shed wind energy.", anchorWord: "1.8", slotIdx: 0, motionVerb: "settle", action: "Show damped deck" }] },
+          { ...sampleBp.scenes[0], layout: "before-after", narration: "Crosswinds strike suspension decks at 0.2 Hz.", beats: [{ sentence: "Crosswinds strike suspension decks at 0.2 Hz.", anchorWord: "0.2", slotIdx: 0, motionVerb: "draw", action: "Show deck resonance" }] },
+          { ...sampleBp.scenes[1], layout: "editorial-poster", narration: "Steel cables flex 1.8 m to shed wind energy.", beats: [{ sentence: "Steel cables flex 1.8 m to shed wind energy.", anchorWord: "1.8", slotIdx: 0, motionVerb: "settle", action: "Show damped deck" }] },
         ],
       });
     } else if (prompt.includes("Cinematographer") || prompt.includes("sceneDirection")) {
@@ -4988,6 +4988,8 @@ await test("Multi-Agent Repeated Consensus Review: strict fail-closed parsing, s
     assert.equal(manA.verification.consensusFailures, 0);
     assert.equal(manA.consensus.allConverged, true);
     assert.equal(manA.consensus.story.rounds, 2);
+    assert.equal(manA.scenes[0].layout, "before-after", "Gate 1 consensus layout swap must not be overwritten back to preferredLayouts");
+    assert.equal(manA.scenes[1].layout, "editorial-poster", "Gate 1 consensus layout swap must persist into final manifest");
     assert.equal(manA.consensus.heroes[0].rounds, 2);
     assert.equal(manA.consensus.scenes.find((s) => s.subjectId === "s1").rounds, 2);
     assert.equal(manA.consensus.scenes.find((s) => s.subjectId === "s2").rounds, 1);

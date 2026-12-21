@@ -2120,7 +2120,8 @@ export async function buildImpulseVideo(topicSpec, opts = {}) {
             });
             const { blueprint: nextBp, chosenTheme: nextTheme } = finalizeBlueprint({
               bpRaw: bpCandidate,
-              topicSpec: effectiveTopicSpecForGate1,
+              // Honor consensus-revised valid scene layouts instead of clobbering them back to initial preferredLayouts
+              topicSpec: { ...effectiveTopicSpecForGate1, preferredLayouts: undefined },
               requestedThemeId,
               availableAssets,
               mode: opts.mode,
