@@ -288,6 +288,7 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
       generationConfig: { temperature: 0.25 },
     };
     let res;
+    let rawBody;
     try {
       res = await fetch(`${base}/models/${encodeURIComponent(modelId)}:generateContent`, {
         method: "POST",
@@ -295,12 +296,12 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
+      rawBody = await res.text();
     } catch (err) {
       const e = new Error(`Gemini [${spec}:${label}] network error: ${err?.message || err}`, { cause: err });
       e.isProviderTransportError = true;
       throw e;
     }
-    const rawBody = await res.text();
     let j = {};
     try { j = rawBody ? JSON.parse(rawBody) : {}; } catch {}
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
@@ -327,6 +328,7 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
       messages: [{ role: "user", content: prompt }],
     };
     let res;
+    let rawBody;
     try {
       res = await fetch(`${base}/v1/messages`, {
         method: "POST",
@@ -338,12 +340,12 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
+      rawBody = await res.text();
     } catch (err) {
       const e = new Error(`Anthropic [${spec}:${label}] network error: ${err?.message || err}`, { cause: err });
       e.isProviderTransportError = true;
       throw e;
     }
-    const rawBody = await res.text();
     let j = {};
     try { j = rawBody ? JSON.parse(rawBody) : {}; } catch {}
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));
@@ -392,6 +394,7 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
     let res;
+    let rawBody;
     try {
       res = await fetch(`${base}/chat/completions`, {
         method: "POST",
@@ -399,12 +402,12 @@ export async function callImpulseModel(prompt, rawSpec = "claude:opus:low", labe
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
+      rawBody = await res.text();
     } catch (err) {
       const e = new Error(`${provider} [${spec}:${label}] network error: ${err?.message || err}`, { cause: err });
       e.isProviderTransportError = true;
       throw e;
     }
-    const rawBody = await res.text();
     let j = {};
     try { j = rawBody ? JSON.parse(rawBody) : {}; } catch {}
     const sec = Number(((performance.now() - t0) / 1000).toFixed(2));

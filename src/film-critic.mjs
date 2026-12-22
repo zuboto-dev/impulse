@@ -216,7 +216,7 @@ async function callClaudeCliVisionCritic(prompt, imgPaths) {
 
 async function callGeminiApiVisionCritic(prompt, imgPaths) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) throw new CriticTransportError("GEMINI_API_KEY missing");
+  if (!apiKey) throw new Error("GEMINI_API_KEY missing");
   const model = process.env.IMPULSE_CRITIC_GEMINI_MODEL || "gemini-2.5-flash";
   const base = (process.env.IMPULSE_GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
@@ -253,7 +253,7 @@ async function callGeminiApiVisionCritic(prompt, imgPaths) {
 
 async function callOpenAiApiVisionCritic(prompt, imgPaths) {
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new CriticTransportError("OPENAI_API_KEY missing");
+  if (!apiKey) throw new Error("OPENAI_API_KEY missing");
   const model = process.env.IMPULSE_CRITIC_OPENAI_MODEL || "gpt-4o-mini";
   const base = (process.env.IMPULSE_OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
   const content = [{ type: "text", text: prompt }];
@@ -324,7 +324,7 @@ export async function critiqueSceneFrames({ scene, layoutId, visualIdentity, mid
     if (["off", "none", "false", "self", "agy", "auto"].includes(mode)) {
       return { skipped: true, pass: true, reason: "critic handled by host agent or disabled" };
     }
-    throw new CriticTransportError(`Requested Vision Film Critic "${criticMode}" is unavailable (CLI not installed or required API key unset). Use --critic self or --critic off to skip.`);
+    throw new Error(`Requested Vision Film Critic "${criticMode}" is unavailable (CLI not installed or required API key unset). Use --critic self or --critic off to skip.`);
   }
 
   const t0 = performance.now();

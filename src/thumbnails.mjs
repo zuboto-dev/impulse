@@ -13,6 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { IMPULSE_THEMES, normalizeThemeId, getThemeSpec } from "./themes.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
+import { launchHeadlessChromeCdp } from "./cdp-transport.mjs";
 
 const TRAILING_STOP_WORDS = new Set([
   "a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "by", "from",
@@ -2551,7 +2552,7 @@ export async function generateImpulseThumbnails({
   let ws = null;
 
   try {
-    chrome = spawn(
+    ({ chrome, ws } = await launchHeadlessChromeCdp(
       chromeBin,
       [
         "--headless=new",
@@ -2560,43 +2561,11 @@ export async function generateImpulseThumbnails({
         ...getChromeSandboxArgs(),
         "--disable-dev-shm-usage",
         "--hide-scrollbars",
-        "--remote-debugging-port=0",
         `--user-data-dir=${tmpDir}`,
         "--window-size=1280,1280",
-        "about:blank",
       ],
-      { stdio: ["ignore", "ignore", "pipe"] }
-    );
-
-    const browserWsUrl = await new Promise((resolve, reject) => {
-      let stderr = "";
-      const timer = setTimeout(
-        () => reject(new Error(`Chrome CDP startup timeout: ${stderr.slice(-260)}`)),
-        12000
-      );
-      chrome.stderr.on("data", (d) => {
-        stderr += d.toString();
-        const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) {
-          clearTimeout(timer);
-          resolve(m[1]);
-        }
-      });
-      chrome.on("error", (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      chrome.on("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited early (${code}): ${stderr.slice(-260)}`));
-      });
-    });
-
-    ws = new WebSocket(browserWsUrl);
-    await new Promise((res, rej) => {
-      ws.onopen = res;
-      ws.onerror = rej;
-    });
+      { timeoutMs: 12000 },
+    ));
 
     let msgId = 1;
     const pending = new Map();

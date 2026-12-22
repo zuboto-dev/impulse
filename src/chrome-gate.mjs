@@ -4,7 +4,7 @@
  * (Apache-2.0)
  *
  * Zero hardcoded user paths: auto-detects Chrome/Chromium across macOS, Linux, and IMPULSE_CHROME_BIN.
- * Uses --remote-debugging-port=0 and reuses 1 persistent Chrome process across scenes & repair rounds.
+ * Uses --remote-debugging-pipe (POSIX fd 3/4) by default and reuses 1 persistent Chrome process across scenes & repair rounds.
  */
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -14,6 +14,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { IMPULSE_VIEWPORTS, IMPULSE_LAYOUTS, MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
 import { INTAKE_BUDGETS, normalizeIntakeBudget } from "./story-craft.mjs";
+import { launchHeadlessChromeCdp } from "./cdp-transport.mjs";
 
 export function getChromeSandboxArgs() {
   return process.env.IMPULSE_CHROME_NO_SANDBOX === "1" || process.env.CI === "true"
@@ -578,7 +579,7 @@ body{margin:0;background:#0f172a;font-family:system-ui,-apple-system,sans-serif;
 }
 
 /**
- * Persistent Headless Chrome CDP pool (uses --remote-debugging-port=0, zero port collisions,
+ * Persistent Headless Chrome CDP pool (uses --remote-debugging-pipe on POSIX, zero loopback TCP ports,
  * reuses 1 browser across all scenes & repair rounds using isolated tabs).
  */
 export async function createChromeAuditPool() {
@@ -586,33 +587,14 @@ export async function createChromeAuditPool() {
   if (!chromeBin) throw new Error("Chrome/Chromium binary not found; set IMPULSE_CHROME_BIN");
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "impulse-qa-pool-"));
 
-  const chrome = spawn(
+  const { chrome, ws } = await launchHeadlessChromeCdp(
     chromeBin,
     [
       "--headless=new", "--disable-gpu", "--mute-audio", ...getChromeSandboxArgs(), "--disable-dev-shm-usage",
-      "--remote-debugging-port=0", `--user-data-dir=${tmpDir}`,
-      "--window-size=1080,1120", "about:blank",
+      `--user-data-dir=${tmpDir}`, "--window-size=1080,1120",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] }
+    { timeoutMs: 12000 },
   );
-
-  const browserWsUrl = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => reject(new Error("Chrome CDP startup timeout: " + stderr.slice(-260))), 12000);
-    chrome.stderr.on("data", (d) => {
-      stderr += d.toString();
-      const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    });
-    chrome.on("error", (err) => { clearTimeout(timer); reject(err); });
-    chrome.on("exit", (code) => { clearTimeout(timer); reject(new Error(`Chrome exited early (${code}): ${stderr.slice(-260)}`)); });
-  });
-
-  const ws = new WebSocket(browserWsUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 
   let msgId = 1;
   const pending = new Map();

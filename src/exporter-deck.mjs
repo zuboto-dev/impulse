@@ -26,6 +26,7 @@ import { pathToFileURL } from "node:url";
 import { deflateRawSync } from "node:zlib";
 import { MOTION_KIT_BROWSER_SOURCE } from "./motion-kit.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
+import { launchHeadlessChromeCdp } from "./cdp-transport.mjs";
 import { getThemeSpec, normalizeThemeId } from "./themes.mjs";
 import { resolveHeadTailConfig } from "./story-craft.mjs";
 
@@ -621,7 +622,7 @@ async function withChromeSession(fn, { chromeBinary } = {}) {
   let sessionId = null;
 
   try {
-    chrome = spawn(
+    ({ chrome, ws } = await launchHeadlessChromeCdp(
       chromeBin,
       [
         "--headless=new",
@@ -630,43 +631,11 @@ async function withChromeSession(fn, { chromeBinary } = {}) {
         ...getChromeSandboxArgs(),
         "--disable-dev-shm-usage",
         "--hide-scrollbars",
-        "--remote-debugging-port=0",
         `--user-data-dir=${userDataDir}`,
         "--window-size=1920,1080",
-        "about:blank",
       ],
-      { stdio: ["ignore", "ignore", "pipe"] }
-    );
-
-    const browserWsUrl = await new Promise((resolve, reject) => {
-      let stderr = "";
-      const timer = setTimeout(
-        () => reject(new Error(`Chrome CDP startup timeout: ${stderr.slice(-280)}`)),
-        15000
-      );
-      chrome.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-        const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m) {
-          clearTimeout(timer);
-          resolve(m[1]);
-        }
-      });
-      chrome.on("error", (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      chrome.on("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited early (${code}): ${stderr.slice(-280)}`));
-      });
-    });
-
-    ws = new WebSocket(browserWsUrl);
-    await new Promise((res, rej) => {
-      ws.onopen = res;
-      ws.onerror = rej;
-    });
+      { timeoutMs: 15000 },
+    ));
 
     let msgId = 1;
     const pending = new Map();

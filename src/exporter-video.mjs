@@ -33,6 +33,7 @@ import {
   renderBackgroundMusicWav,
   resolveSceneTransition,
 } from "./motion-kit.mjs";
+import { launchHeadlessChromeCdp } from "./cdp-transport.mjs";
 import { detectChromeBinary, getChromeSandboxArgs } from "./chrome-gate.mjs";
 import { getThemeSpec } from "./themes.mjs";
 import { ENDING_ARCHETYPES, normalizeEndingArchetype } from "./story-craft.mjs";
@@ -757,7 +758,7 @@ async function launchChromeCdp({ tmpDir, winW = 1320, winH = 1320 }) {
   const profileDir = path.join(tmpDir, "chrome-profile");
   await fs.mkdir(profileDir, { recursive: true });
 
-  const chrome = spawn(
+  const { chrome, ws } = await launchHeadlessChromeCdp(
     chromeBin,
     [
       "--headless=new",
@@ -769,43 +770,11 @@ async function launchChromeCdp({ tmpDir, winW = 1320, winH = 1320 }) {
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
-      "--remote-debugging-port=0",
       `--user-data-dir=${profileDir}`,
       `--window-size=${winW},${winH}`,
-      "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] }
+    { timeoutMs: 15000 },
   );
-
-  const browserWsUrl = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(
-      () => reject(new Error(`Chrome CDP startup timeout: ${stderr.slice(-300)}`)),
-      15000
-    );
-    chrome.stderr.on("data", (d) => {
-      stderr += d.toString();
-      const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    });
-    chrome.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    chrome.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}): ${stderr.slice(-300)}`));
-    });
-  });
-
-  const ws = new WebSocket(browserWsUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = (ev) => reject(new Error(`Chrome CDP WebSocket error: ${ev?.message || "connection failed"}`));
-  });
 
   let msgId = 1;
   const pending = new Map();
